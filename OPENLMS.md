@@ -45,6 +45,27 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
 - **Live Ruby development.** Class caching is enabled by default for fast responses; set
   `OPENLMS_RELOAD=1` (and optionally `OPENLMS_LOG_LEVEL=debug`) while editing Ruby files.
 
+## Built-in Better Canvas and Tasks for Canvas
+
+OpenLMS ships two open-source student extensions as part of every page, built from their
+real repos rather than reimplemented:
+
+| Extension | Upstream | License | What you get |
+|---|---|---|---|
+| Better Canvas 5.12.6 | [ksucpea/bettercanvas](https://github.com/ksucpea/bettercanvas) | AGPL-3.0 | dark mode and themes, card colors/images, per-card due lists, grade pills, GPA calculator, dashboard notes, better to-do list, custom fonts, reminders |
+| Tasks for Canvas 1.4.0 | [jtcheng26/canvas-task-extension](https://github.com/jtcheng26/canvas-task-extension) | MIT | the concentric task-ring sidebar with day/week/month periods, check-off, custom tasks |
+
+- Open their settings from **Better Canvas** and **Tasks for Canvas** in the left navigation
+  (or the gear in the Tasks sidebar). Settings live in the app's local storage.
+- The dashboard defaults to Canvas's customizable widget dashboard (Course work, Announcements,
+  People, Course grades). **Switch to old dashboard view** brings back the card dashboard, where
+  Better Canvas's card features apply. Turning on Better Canvas dark mode also switches the
+  widget dashboard to its dark theme.
+- `public/openlms/extensions/runtime.js` gives each extension the small part of the
+  `chrome.*` API it uses (storage, messages, i18n), so the upstream code runs unmodified.
+- Update or rebuild: bump the pinned commits in `script/openlms/build-extensions` and run it
+  (needs `git`, `node`, `npm`). Tests: `node --test test/openlms/`.
+
 ## What was trimmed from upstream Canvas
 
 - **4 institutional plugins removed:** `academic_benchmark`, `account_reports`,

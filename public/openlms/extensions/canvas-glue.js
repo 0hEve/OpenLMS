@@ -1,0 +1,93 @@
+/*
+ * OpenLMS glue between the built-in extensions and Canvas's widget dashboard.
+ * Loaded deferred, before the Tasks for Canvas content script.
+ *
+ * - Tasks for Canvas mounts next to Canvas's classic To Do sidebar. The widget
+ *   dashboard has none, so give it the same anchor in the right column.
+ * - Better Canvas dark mode restyles classic Canvas pages; the widget dashboard
+ *   has its own dark theme. Whenever Better Canvas dark mode changes (on any
+ *   page), switch that theme to match. The dashboard's own theme toggle still
+ *   works: it is only overridden by a later Better Canvas change.
+ */
+;(function () {
+  'use strict'
+  var env = window.ENV || {}
+  var isWidgetDashboard = !!(env.PREFERENCES && 'widget_dashboard_config' in env.PREFERENCES)
+  if (!isWidgetDashboard || window.top !== window || !window.OpenLMSExtensions) return
+
+  var rightSide = document.getElementById('right-side')
+  if (rightSide && !rightSide.querySelector('.Sidebar__TodoListContainer')) {
+    var anchor = document.createElement('div')
+    anchor.className = 'Sidebar__TodoListContainer openlms-tasks-anchor'
+    rightSide.appendChild(anchor)
+    document.body.classList.add('with-right-side')
+  }
+
+  var darkModeAvailable = !!(env.DASHBOARD_FEATURES && env.DASHBOARD_FEATURES.widget_dashboard_dark_mode)
+  if (!darkModeAvailable) return
+  var chrome = window.OpenLMSExtensions.chrome('bettercanvas')
+  var widgetDark = !!env.WIDGET_DASHBOARD_DARK_MODE
+
+  function csrfToken() {
+    var match = document.cookie.match(/(?:^|;\s*)_csrf_token=([^;]+)/)
+    return match ? decodeURIComponent(match[1]) : ''
+  }
+
+  function reloadWhenSettingsClosed() {
+    var runtime = window.OpenLMSExtensions
+    if (!runtime.isSettingsOpen()) {
+      window.location.reload()
+      return
+    }
+    document.addEventListener('openlms-ext-settings-closed', function () {
+      window.location.reload()
+    })
+  }
+
+  // Better Canvas dark_mode value the widget theme was last matched to.
+  var SYNCED_KEY = 'openlms.widgetDarkSyncedTo'
+  function lastSynced() {
+    try {
+      return window.localStorage.getItem(SYNCED_KEY)
+    } catch (_e) {
+      return null
+    }
+  }
+  function rememberSynced(dark) {
+    try {
+      window.localStorage.setItem(SYNCED_KEY, String(dark))
+    } catch (_e) {}
+  }
+
+  function syncWidgetTheme(dark) {
+    dark = !!dark
+    rememberSynced(dark)
+    if (dark === widgetDark) return
+    widgetDark = dark
+    fetch('/api/v1/users/self/settings', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken()},
+      body: JSON.stringify({widget_dashboard_dark_mode: dark}),
+    })
+      .then(function (response) {
+        if (response.ok) reloadWhenSettingsClosed()
+      })
+      .catch(function (e) {
+        console.warn('[openlms] could not update dashboard theme', e)
+      })
+  }
+
+  chrome.storage.sync.get(['dark_mode'], function (result) {
+    var dark = !!result.dark_mode
+    if (lastSynced() === null) {
+      // first run: adopt the theme the dashboard already has
+      rememberSynced(dark)
+    } else if (lastSynced() !== String(dark)) {
+      syncWidgetTheme(dark) // Better Canvas changed since the last match
+    }
+  })
+  chrome.storage.onChanged.addListener(function (changes) {
+    if (changes.dark_mode) syncWidgetTheme(changes.dark_mode.newValue)
+  })
+})()

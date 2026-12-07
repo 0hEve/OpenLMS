@@ -281,6 +281,10 @@ widget_dashboard:
   description: |-
     When enabled, this allows learners to add, remove, and rearrange dashboard widgets.
   applies_to: RootAccount
+  environments:
+    # OpenLMS runs as development; the widget dashboard is its default.
+    development:
+      state: allowed_on
 
 widget_dashboard_dark_mode:
   state: hidden
