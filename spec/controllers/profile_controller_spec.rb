@@ -626,6 +626,23 @@ describe ProfileController do
         get "settings"
         expect(response).to redirect_to(login_url)
       end
+
+      context "with rendered views" do
+        render_views
+
+        it "hides login/integration sections without triggering the email verification banner" do
+          allow(OpenLms).to receive(:local_request?).and_return(true)
+          get "settings"
+
+          expect(response).to be_successful
+          expect(response.body).not_to include("verify your email address")
+          expect(response.body).not_to include("Ways to Log In")
+          expect(response.body).not_to include("Web Services")
+          expect(response.body).not_to include("Approved Integrations")
+          expect(response.body).to include("profile_pic_dialog")
+          expect(response.body).to include("Feature Options")
+        end
+      end
     end
   end
 end

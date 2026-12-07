@@ -109,8 +109,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
 
                 try stack.start()
-                self.splash?.setStatus("Signing you in…")
-                self.log("status: Signing you in…")
+                let openingStatus = stack.isSingleUser ? "Opening OpenLMS…" : "Signing you in…"
+                self.splash?.setStatus(openingStatus)
+                self.log("status: \(openingStatus)")
                 let url = stack.startUrl()
 
                 DispatchQueue.main.async {

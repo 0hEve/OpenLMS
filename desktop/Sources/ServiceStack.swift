@@ -289,10 +289,16 @@ final class ServiceStack {
         return try String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // First page to open. In single-user mode Canvas signs local requests in by
-    // itself, so the token handshake is only a bonus; fall back to the home page.
+    // Mirrors script/openlms/run (`OPENLMS_SINGLE_USER="${OPENLMS_SINGLE_USER:-1}"`).
+    var isSingleUser: Bool {
+        let value = env["OPENLMS_SINGLE_USER"] ?? ""
+        return value.isEmpty || value == "1"
+    }
+
+    // First page to open. In single-user mode Canvas signs local requests in
+    // directly at `/`, so skip the `/login/session_token` handshake.
     func startUrl() -> URL {
-        if let url = try? sessionUrl() { return url }
+        if !isSingleUser, let url = try? sessionUrl() { return url }
         return URL(string: "\(baseUrl)/")!
     }
 

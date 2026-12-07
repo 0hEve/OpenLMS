@@ -269,7 +269,8 @@
   </tr>
 </table>
 <% end %>
-<% if @current_user.registered? && !OpenLms.single_user? %>
+<% if @current_user.registered? %>
+<% unless OpenLms.single_user? %>
 <div style="<%= hidden unless @pseudonyms.length > 1 %> margin-bottom: 20px;">
 <h2><%= t('headers.ways_to_log_in', "Ways to Log In") %></h2>
 <table class="summary pseudonym_list">
@@ -297,6 +298,7 @@
   <a href="#" class="add"><%= t('links.add_account', "Add Account") %></a>
 </div>
 </div>
+<% end %>
 
 <% if @user.associated_root_accounts.any? { |a| a.feature_enabled?(:allow_opt_out_of_inbox) } %>
 <h2><%= t('headers.inbox_opt_out', "Conversations Inbox Opt-out" ) %></h2>
@@ -306,6 +308,7 @@
 </p>
 <% end %>
 
+<% unless OpenLms.single_user? %>
 <% unless (@domain_root_account && @domain_root_account.service_enabled?(:none)) %>
 <a name="registered_web_services"></a>
 <h2><%= t('headers.web_services', "Web Services") %></h2>
@@ -425,6 +428,7 @@ TEXT
   <div id='access_token_details_mount_point'></div>
   <div id='new_access_token_mount_point'></div>
 </div>
+<% end %>
 
 <h2 aria-hidden=true><%= t('Feature Options') %></h2>
 <div class="feature-flag-wrapper">
