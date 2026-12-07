@@ -112,3 +112,8 @@ coverage-karma
 /.devcontainer/*
 /!.devcontainer/.keep
 .claude/scheduled_tasks.lock
+
+# OpenLMS: built-in extensions, built by script/openlms/setup extensions
+/public/openlms/extensions/bettercanvas/
+/public/openlms/extensions/tasks-for-canvas/
+/public/openlms/extensions/VERSIONS

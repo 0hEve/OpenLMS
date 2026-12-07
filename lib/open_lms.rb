@@ -29,6 +29,12 @@ module OpenLms
         request.headers["Sec-Fetch-Site"] != "cross-site"
     end
 
+    # Whether script/openlms/build-extensions has installed the built-in
+    # browser extensions (the build output is not committed).
+    def extensions_built?
+      Rails.public_path.join("openlms/extensions/VERSIONS").exist?
+    end
+
     # Cache-busting version for the built-in browser extensions served from
     # public/openlms/extensions (see script/openlms/build-extensions). Static
     # files are cached for a day, so their URLs change whenever they do.

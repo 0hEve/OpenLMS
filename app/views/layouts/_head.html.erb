@@ -84,8 +84,8 @@
   <% end -%>
   <% if @include_recaptcha %><script src="https://www.google.com/recaptcha/api.js?render=explicit&hl=<%= I18n.locale %>" async></script><% end %>
   <% deferred_js_bundle :usage_metrics if (load_usage_metrics? || load_consented_usage_metrics?) %>
-  <% if @current_user %>
-    <%# OpenLMS: built-in Better Canvas and Tasks for Canvas (upstream builds, see script/openlms/build-extensions) %>
+  <% if @current_user && OpenLms.extensions_built? %>
+    <%# OpenLMS: built-in Better Canvas and Tasks for Canvas (script/openlms/setup extensions) %>
     <% ext_v = OpenLms.extensions_version %>
     <link rel="stylesheet" href="/openlms/extensions/runtime.css?v=<%= ext_v %>" media="all">
     <link rel="stylesheet" href="/openlms/extensions/bettercanvas/css/content.css?v=<%= ext_v %>" media="all">

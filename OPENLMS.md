@@ -63,8 +63,10 @@ real repos rather than reimplemented:
   widget dashboard to its dark theme.
 - `public/openlms/extensions/runtime.js` gives each extension the small part of the
   `chrome.*` API it uses (storage, messages, i18n), so the upstream code runs unmodified.
-- Update or rebuild: bump the pinned commits in `script/openlms/build-extensions` and run it
-  (needs `git`, `node`, `npm`). Tests: `node --test test/openlms/`.
+- Setup builds them (`script/openlms/setup extensions`, also part of `setup assets`); the build
+  output in `public/openlms/extensions/` is not committed. Existing installs: run
+  `script/openlms/setup extensions` once and relaunch. To update, bump the pinned commits in
+  `script/openlms/build-extensions` (needs `git`, `node`, `npm`). Tests: `node --test test/openlms/`.
 
 ## What was trimmed from upstream Canvas
 

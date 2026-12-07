@@ -2,7 +2,7 @@
 //   node --test test/openlms/
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {existsSync, readFileSync} from 'node:fs'
 import vm from 'node:vm'
 
 const root = new URL('../../public/openlms/extensions/', import.meta.url)
@@ -152,7 +152,8 @@ test('settings page messages reach the Canvas page listeners', async () => {
   assert.equal(await chrome.tabs.sendMessage(tab.id, {message: 'unknown'}), undefined)
 })
 
-test('generated wrappers give each extension its own chrome object', () => {
+test('generated wrappers give each extension its own chrome object', t => {
+  if (!existsSync(new URL('VERSIONS', root))) return t.skip('run script/openlms/build-extensions first')
   for (const file of [
     'bettercanvas/js/openlms-content.js',
     'tasks-for-canvas/openlms-content.js',
