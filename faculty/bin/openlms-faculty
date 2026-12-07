@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+import {
+  FacultyOrchestrator,
+  evaluatePathAccess,
+  listCourseWorkspaces,
+  provisionCourseWorkspace,
+  provisionFacultyRoot,
+} from "../src/index.mjs";
+
+function parseArgs(argv) {
+  const positionals = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token.startsWith("--")) {
+      const key = token.slice(2);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        if (flags[key] !== undefined) {
+          flags[key] = Array.isArray(flags[key]) ? [...flags[key], next] : [flags[key], next];
+        } else {
+          flags[key] = next;
+        }
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positionals.push(token);
+    }
+  }
+  return { command: positionals[0] || "help", positionals: positionals.slice(1), flags };
+}
+
+function asArray(val) {
+  if (!val) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+function printUsage() {
+  console.log(`Usage: openlms-faculty <command> [options]
+
+Commands:
+  init [--root <dir>]
+      Initialize the faculty root and Dean workspace.
+
+  provision --course-id <id> --title <name> [--code <code>] [--student <id>]
+            [--deadline <iso>] [--weekly-hours <n>] [--buffer-days <n>]
+            [--source <dir>]... [--provider claude-code|codex-app-server] [--root <dir>]
+      Create or refresh an isolated dual-provider course workspace.
+
+  list [--root <dir>]
+      List provisioned course workspaces.
+
+  check-sandbox --course-id <id> --title <name> --path <target> [--mode read|write]
+                [--source <dir>]... [--root <dir>]
+      Verify whether a course bot's sandbox allows reading or writing <target>.
+
+  dispatch --course-id <id> --title <name> --event <type> [--student <id>]
+           [--provider claude-code|codex-app-server] [--root <dir>]
+      Run a placeholder provider turn for an event against a course bot.
+`);
+}
+
+async function main() {
+  const { command, flags } = parseArgs(process.argv.slice(2));
+  const facultyRoot = flags.root || null;
+
+  if (command === "help" || command === "--help" || command === "-h") {
+    printUsage();
+    return;
+  }
+
+  if (command === "init") {
+    const info = provisionFacultyRoot({ facultyRoot });
+    console.log(JSON.stringify({ ok: true, ...info, deanPolicy: undefined }, null, 2));
+    return;
+  }
+
+  if (command === "list") {
+    console.log(JSON.stringify(listCourseWorkspaces({ facultyRoot }), null, 2));
+    return;
+  }
+
+  if (command === "provision") {
+    const ws = provisionCourseWorkspace({
+      courseId: flags["course-id"],
+      title: flags.title,
+      courseCode: flags.code || "",
+      studentIds: asArray(flags.student).length > 0 ? asArray(flags.student) : ["student-1"],
+      goal: flags.goal || "",
+      deadlineAt: flags.deadline || null,
+      weeklyHours: flags["weekly-hours"] ? Number(flags["weekly-hours"]) : 6,
+      bufferDays: flags["buffer-days"] ? Number(flags["buffer-days"]) : 28,
+      sourceFolders: asArray(flags.source),
+      provider: flags.provider || "claude-code",
+      facultyRoot,
+    });
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          botId: ws.botId,
+          courseDir: ws.courseDir,
+          writableRoots: ws.policy.writableRoots,
+          readOnlyRoots: ws.policy.readOnlyRoots,
+          mountedSources: ws.mountedSources,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (command === "check-sandbox") {
+    const ws = provisionCourseWorkspace({
+      courseId: flags["course-id"],
+      title: flags.title,
+      courseCode: flags.code || "",
+      sourceFolders: asArray(flags.source),
+      facultyRoot,
+    });
+    const verdict = evaluatePathAccess(ws.policy, flags.path, flags.mode || "read");
+    console.log(JSON.stringify(verdict, null, 2));
+    if (!verdict.allowed) process.exitCode = 2;
+    return;
+  }
+
+  if (command === "dispatch") {
+    const orchestrator = new FacultyOrchestrator({
+      facultyRoot,
+      defaultProvider: flags.provider || "claude-code",
+    });
+    orchestrator.registerCourse({
+      courseId: flags["course-id"],
+      title: flags.title,
+      courseCode: flags.code || "",
+      sourceFolders: asArray(flags.source),
+      studentIds: asArray(flags.student).length > 0 ? asArray(flags.student) : ["student-1"],
+    });
+    const result = await orchestrator.dispatchEvent({
+      courseId: flags["course-id"],
+      studentId: asArray(flags.student)[0] || "student-1",
+      type: flags.event || "course.created",
+      title: flags.summary || flags.event || "CLI Event",
+      summary: flags.summary || "",
+    });
+    console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          botId: result.botId,
+          eventType: result.eventType,
+          provider: result.run?.provider,
+          placeholder: result.run?.placeholder,
+          output: result.run?.output,
+          bufferStatus: result.bufferStatus,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.error(`Unknown command: ${command}`);
+  printUsage();
+  process.exitCode = 64;
+}
+
+main().catch((err) => {
+  console.error(err.message);
+  process.exit(1);
+});
