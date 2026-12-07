@@ -449,145 +449,74 @@ test("announcements, discussions, and replies hit discussion_topics endpoints", 
   }
 });
 
-test("document inspection and semantic annotation MCP tools work end-to-end", async () => {
+test("document tools inspect, annotate in one batch, update and delete", async () => {
   const received = [];
   const mock = await startMockCanvas({
     "GET /api/v1/users/self": { id: 1, name: "AI Professor" },
     "GET /api/v1/accounts/1/users": [{ id: 2, name: "Student", email: "student@openlms.local" }],
-    "GET /api/v1/courses/10/assignments/20/submissions/2": {
-      id: 300,
-      attachments: [{ id: 400, display_name: "solution.pdf" }],
-    },
-    "GET /api/v1/files/400/document_map": {
-      attachment_id: 400,
-      display_name: "solution.pdf",
-      page_count: 1,
-      viewer_url: "/openlms_docviewer/sessions/tok",
-      pages: [{ page: 0, page_number: 1, text: "Merge Sort runs in O(n log n).", lines: [] }],
+    "GET /api/v1/courses/10/assignments/20/submissions/2": { id: 300, attachments: [{ id: 400, display_name: "solution.pdf" }] },
+    "GET /api/v1/files/400/annotations": ({ url }) => {
+      received.push(["inspect", url.searchParams]);
+      return {
+        file: { id: 400, name: "solution.pdf" },
+        submission_id: 300,
+        viewer_url: "http://127.0.0.1/openlms_docviewer/sessions/tok",
+        pages: [{ page: 1, text: "1: Merge Sort runs in O(n log n)." }],
+        annotations: [],
+      };
     },
     "POST /api/v1/files/400/annotations": ({ body }) => {
       received.push(["create", body]);
-      return {
-        id: 901,
-        attachment_id: 400,
-        submission_id: body.submission_id,
-        annotation_type: body.annotation_type,
-        page: 0,
-        color: "#16A34A",
-        contents: body.contents,
-        geometry: { selectedText: body.quote, category: body.category },
-      };
+      return { created: body.annotations.map((a, i) => ({ id: 900 + i, type: a.type, comment: a.comment })), viewer_url: "v" };
     },
-    "POST /api/v1/files/400/annotations/batch": ({ body }) => {
-      received.push(["batch", body]);
-      return {
-        created_count: body.annotations.length,
-        warnings: [],
-        viewer_url: "/openlms_docviewer/sessions/tok",
-        annotations: body.annotations.map((a, i) => ({
-          id: 910 + i,
-          attachment_id: 400,
-          annotation_type: a.annotation_type,
-          page: 0,
-          contents: a.contents,
-          geometry: { selectedText: a.quote, category: a.category },
-        })),
-      };
-    },
-    "GET /api/v1/files/400/annotations": [
-      { id: 901, attachment_id: 400, annotation_type: "highlight", page: 0, contents: "Nice bound!" },
-    ],
-    "PATCH /api/v1/files/400/annotations/901": ({ body }) => {
+    "PUT /api/v1/files/400/annotations/900": ({ body }) => {
       received.push(["update", body]);
-      return { id: 901, attachment_id: 400, annotation_type: "highlight", page: 0, contents: body.contents };
+      return { id: 900, comment: body.comment };
     },
-    "DELETE /api/v1/files/400/annotations/901": { deleted: true, id: 901 },
+    "DELETE /api/v1/files/400/annotations/900": { deleted: true, id: 900 },
   });
+
+  const call = async (server, name, args) => {
+    const resp = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+    assert.equal(resp.result.isError, false, resp.result.content[0].text);
+    return JSON.parse(resp.result.content[0].text);
+  };
 
   try {
     const server = createTestServer(mock.baseUrl);
+    const names = (await server.handleMessage({ jsonrpc: "2.0", id: 9, method: "tools/list" })).result.tools.map((t) => t.name);
+    assert.deepEqual(names.filter((n) => n.includes("document")), [
+      "inspect_document",
+      "annotate_document",
+      "update_document_annotation",
+      "delete_document_annotation",
+    ]);
 
-    const mapResp = await server.handleMessage({
-      jsonrpc: "2.0",
-      id: 20,
-      method: "tools/call",
-      params: {
-        name: "inspect_document",
-        arguments: { course_id: 10, assignment_id: 20 },
-      },
+    const doc = await call(server, "inspect_document", { course_id: 10, assignment_id: 20 });
+    assert.equal(doc.file_id, 400);
+    assert.match(doc.pages[0].text, /Merge Sort/);
+    assert.equal(received[0][1].get("submission_id"), "300");
+    assert.equal(received[0][1].get("include_text"), "true");
+
+    const saved = await call(server, "annotate_document", {
+      course_id: 10,
+      assignment_id: 20,
+      replace_mine: true,
+      annotations: [
+        { quote: "O(n log n)", category: "praise", comment: "Tight bound" },
+        { type: "point", page: 1, line: 1, comment: "Why?" },
+      ],
     });
-    assert.equal(mapResp.result.isError, false);
-    const mapData = JSON.parse(mapResp.result.content[0].text);
-    assert.equal(mapData.attachment_id, 400);
-    assert.equal(mapData.submission_id, 300);
-    assert.ok(mapData.full_viewer_url.endsWith("/openlms_docviewer/sessions/tok"));
+    assert.equal(saved.saved, 2);
+    const [, body] = received[1];
+    assert.equal(body.submission_id, 300);
+    assert.equal(body.replace_mine, true);
+    assert.equal(body.annotations[0].type, "highlight", "type defaults to highlight");
+    assert.equal(body.annotations[1].type, "point");
 
-    const annResp = await server.handleMessage({
-      jsonrpc: "2.0",
-      id: 21,
-      method: "tools/call",
-      params: {
-        name: "annotate_document",
-        arguments: {
-          course_id: 10,
-          assignment_id: 20,
-          annotation_type: "highlight",
-          quote: "O(n log n)",
-          category: "praise",
-          contents: "Tight bound!",
-        },
-      },
-    });
-    assert.equal(annResp.result.isError, false);
-    assert.equal(JSON.parse(annResp.result.content[0].text).annotation.id, 901);
-
-    const batchResp = await server.handleMessage({
-      jsonrpc: "2.0",
-      id: 22,
-      method: "tools/call",
-      params: {
-        name: "batch_annotate_document",
-        arguments: {
-          file_id: 400,
-          replace_mine: true,
-          annotations: [
-            { annotation_type: "highlight", quote: "Merge Sort", category: "rubric", contents: "Criterion 1 met" },
-            { annotation_type: "point", quote: "O(n log n)", category: "praise", contents: "Exact" },
-          ],
-        },
-      },
-    });
-    assert.equal(batchResp.result.isError, false);
-    assert.equal(JSON.parse(batchResp.result.content[0].text).created_count, 2);
-
-    const updResp = await server.handleMessage({
-      jsonrpc: "2.0",
-      id: 23,
-      method: "tools/call",
-      params: {
-        name: "update_document_annotation",
-        arguments: { file_id: 400, annotation_id: 901, contents: "Revised comment" },
-      },
-    });
-    assert.equal(updResp.result.isError, false);
-    assert.equal(JSON.parse(updResp.result.content[0].text).annotation.contents, "Revised comment");
-
-    const delResp = await server.handleMessage({
-      jsonrpc: "2.0",
-      id: 24,
-      method: "tools/call",
-      params: {
-        name: "delete_document_annotation",
-        arguments: { file_id: 400, annotation_id: 901 },
-      },
-    });
-    assert.equal(delResp.result.isError, false);
-    assert.equal(JSON.parse(delResp.result.content[0].text).deleted, true);
-
-    assert.equal(received[0][0], "create");
-    assert.equal(received[0][1].quote, "O(n log n)");
-    assert.equal(received[1][0], "batch");
-    assert.equal(received[1][1].replace_mine, true);
+    assert.equal((await call(server, "update_document_annotation", { file_id: 400, annotation_id: 900, comment: "Revised" })).comment, "Revised");
+    assert.deepEqual(received[2][1], { comment: "Revised" });
+    assert.equal((await call(server, "delete_document_annotation", { file_id: 400, annotation_id: 900 })).deleted, true);
   } finally {
     await mock.close();
   }

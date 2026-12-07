@@ -1,356 +1,147 @@
 import { omitUndefined, requireParam } from "../helpers.mjs";
 
-const ANNOTATION_TYPES = [
-  "highlight",
-  "point",
-  "area",
-  "freetext",
-  "strikeout",
-  "ink",
-  "comment_reply",
-];
+// Agent workflow: inspect_document (numbered text + existing feedback) ->
+// annotate_document (quote-anchored batch) -> update/delete as needed.
+// Pages and lines are 1-indexed everywhere.
 
-const CATEGORIES = ["praise", "rubric", "suggestion", "issue", "question"];
+const TYPES = ["highlight", "strikeout", "point", "area", "freetext"];
+const CATEGORIES = ["praise", "issue", "suggestion", "question", "rubric"];
 
-async function resolveTargetFile(client, args) {
-  let fileId = args.file_id;
-  let submissionId = args.submission_id;
+const TARGET = {
+  file_id: { type: "integer", description: "File to annotate. Or pass course_id + assignment_id instead." },
+  course_id: { type: "integer", description: "With assignment_id: target the learner's uploaded submission file." },
+  assignment_id: { type: "integer" },
+  user_id: { type: "integer", description: "Student whose submission to open (defaults to the local learner)." },
+  attachment_index: { type: "integer", description: "Which uploaded file on the submission (0-based, default 0)." },
+  submission_id: { type: "integer", description: "Scope to a submission when you pass file_id directly." },
+  annotation_context: { type: "string", description: "Student-annotation assignments only: the attempt's launch id." },
+};
 
-  if (!fileId && args.course_id && args.assignment_id) {
-    const userId = args.user_id || (await client.getLearner()).id;
-    const sub = await client.get(
-      `/courses/${args.course_id}/assignments/${args.assignment_id}/submissions/${userId}`,
-      { include: ["submission_history"] },
-    );
-    submissionId = submissionId || sub?.id;
-    const attachments = Array.isArray(sub?.attachments) ? sub.attachments : [];
-    const target = attachments[args.attachment_index || 0];
-    if (!target?.id) {
-      throw new Error(
-        `No uploaded file attachments found on submission for course ${args.course_id}, assignment ${args.assignment_id}.`,
-      );
-    }
-    fileId = target.id;
+const ANCHOR = {
+  quote: { type: "string", description: "Exact text from the document (case, spacing and curly quotes are ignored). Keep it short and distinctive." },
+  page: { type: "integer", description: "1-based page. Narrows a quote; required with line." },
+  line: { type: "integer", description: "1-based line number from inspect_document, as an alternative to quote." },
+  occurrence: { type: "integer", description: "Which match to use when the quote appears more than once (default 1)." },
+};
+
+const ITEM = {
+  type: "object",
+  properties: {
+    type: { type: "string", enum: TYPES, description: "highlight (default) marks text; strikeout flags wrong text; point drops a numbered comment pin; area boxes a region; freetext writes on the page." },
+    comment: { type: "string", description: "Feedback the learner reads in the sidebar." },
+    category: { type: "string", enum: CATEGORIES, description: "Badge and color: praise=green, issue=red, suggestion=blue, question=orange, rubric=purple." },
+    rubric_criterion: { type: "string", description: "Rubric criterion this comment supports." },
+    ...ANCHOR,
+    reply_to: { type: "integer", description: "Reply to an existing annotation (e.g. a learner question) instead of anchoring new markup." },
+    geometry: { type: "object", description: "Images only: normalized 0..1 {x, y, width, height} (area) or {x, y} (point), with page." },
+    color: { type: "string", description: "#RRGGBB override; normally let category pick it." },
+  },
+};
+
+async function resolveTarget(client, args) {
+  if (args.file_id) return { fileId: args.file_id, submissionId: args.submission_id };
+  if (!(args.course_id && args.assignment_id)) {
+    throw new Error("Pass file_id, or course_id + assignment_id to target the learner's submission file.");
   }
-
-  if (!fileId) {
+  const userId = args.user_id || (await client.getLearner()).id;
+  const sub = await client.get(`/courses/${args.course_id}/assignments/${args.assignment_id}/submissions/${userId}`);
+  const files = Array.isArray(sub?.attachments) ? sub.attachments : [];
+  const file = files[args.attachment_index || 0];
+  if (!file?.id) {
     throw new Error(
-      "Provide either file_id, or course_id + assignment_id to automatically target the student's uploaded submission attachment.",
+      `Submission for assignment ${args.assignment_id} has no uploaded file${files.length ? ` at index ${args.attachment_index}` : ""}. Files: ${files.map((f, i) => `${i}=${f.display_name}`).join(", ") || "none"}.`,
     );
   }
-
-  return { fileId, submissionId };
+  return { fileId: file.id, submissionId: sub.id };
 }
 
-function summarizeAnnotation(a) {
-  if (!a) return null;
-  return omitUndefined({
-    id: a.id,
-    attachment_id: a.attachment_id,
-    submission_id: a.submission_id,
-    annotation_context: a.annotation_context,
-    parent_id: a.parent_id,
-    annotation_type: a.annotation_type,
-    page: a.page,
-    color: a.color,
-    category: a.geometry?.category,
-    rubric_criterion: a.geometry?.rubric_criterion,
-    quote: a.geometry?.selectedText,
-    contents: a.contents,
-    author_name: a.author_name,
-    geometry: a.geometry,
-    created_at: a.created_at,
-  });
-}
+const scopeQuery = (target, args) =>
+  omitUndefined({ submission_id: target.submissionId, annotation_context: args.annotation_context });
 
 export function createAnnotationTools(client) {
   return [
     {
       name: "inspect_document",
       description:
-        "Extract structured per-page text, line indices, normalized bounding boxes, and the live viewer URL from an uploaded PDF, text, or Office document so you can read it and anchor annotations semantically by quote. Pass either file_id OR course_id + assignment_id (to inspect the learner's uploaded submission file directly).",
+        "Read an uploaded PDF, text or Word document before giving feedback. Returns numbered text per page, the feedback already on it (including learner replies you may want to answer), and the viewer_url the learner sees. Use the numbers with annotate_document's page + line, or quote the text directly.",
       annotations: { readOnlyHint: true },
       inputSchema: {
         type: "object",
         properties: {
-          file_id: { type: "integer", description: "OpenLMS attachment/file ID." },
-          course_id: {
-            type: "integer",
-            description: "Optional: resolve file_id from a student submission when paired with assignment_id.",
-          },
-          assignment_id: {
-            type: "integer",
-            description: "Optional: resolve file_id from a student submission when paired with course_id.",
-          },
-          user_id: {
-            type: "integer",
-            description: "Optional student user ID (defaults to local learner when resolving a submission).",
-          },
-          submission_id: {
-            type: "integer",
-            description: "Optional submission ID to scope annotations and viewer session.",
-          },
-          annotation_context: {
-            type: "string",
-            description: "Optional Canvadocs annotation_context launch ID for student_annotation assignments.",
-          },
-          include_words: {
-            type: "boolean",
-            description: "Include per-word bounding boxes (default false; line-level boxes are always returned).",
-          },
+          ...TARGET,
+          include_text: { type: "boolean", description: "Include page text (default true). Set false to just re-check annotations." },
         },
       },
       handler: async (args) => {
-        const { fileId, submissionId } = await resolveTargetFile(client, args);
-        const map = await client.get(
-          `/files/${fileId}/document_map`,
-          omitUndefined({
-            submission_id: submissionId,
-            annotation_context: args.annotation_context,
-            include_words: args.include_words,
-          }),
-        );
-        return {
-          ...map,
-          submission_id: submissionId || null,
-          full_viewer_url: map.viewer_url ? `${client.baseUrl}${map.viewer_url}` : null,
-        };
-      },
-    },
-
-    {
-      name: "list_document_annotations",
-      description:
-        "List all active annotations and threaded learner/faculty replies on a document or submission attachment.",
-      annotations: { readOnlyHint: true },
-      inputSchema: {
-        type: "object",
-        properties: {
-          file_id: { type: "integer" },
-          course_id: { type: "integer" },
-          assignment_id: { type: "integer" },
-          user_id: { type: "integer" },
-          submission_id: { type: "integer" },
-          annotation_context: { type: "string" },
-        },
-      },
-      handler: async (args) => {
-        const { fileId, submissionId } = await resolveTargetFile(client, args);
-        const list = await client.get(
-          `/files/${fileId}/annotations`,
-          omitUndefined({
-            submission_id: submissionId,
-            annotation_context: args.annotation_context,
-          }),
-        );
-        const annotations = Array.isArray(list) ? list : [];
-        return {
-          file_id: fileId,
-          submission_id: submissionId || null,
-          count: annotations.length,
-          annotations: annotations.map(summarizeAnnotation),
-        };
+        const target = await resolveTarget(client, args);
+        const data = await client.get(`/files/${target.fileId}/annotations`, {
+          ...scopeQuery(target, args),
+          include_text: args.include_text !== false,
+        });
+        return { file_id: target.fileId, ...data };
       },
     },
 
     {
       name: "annotate_document",
       description:
-        "Create a single agent-steered annotation on a PDF or document. Preferred usage: pass `quote` (exact text snippet from inspect_document) instead of manual coordinates—OpenLMS automatically computes exact normalized bounding boxes on the PDF! Also supports threaded replies (`annotation_type='comment_reply'` + `parent_id`) and optional category/rubric badges.",
-      inputSchema: {
-        type: "object",
-        required: ["annotation_type"],
-        properties: {
-          file_id: { type: "integer" },
-          course_id: { type: "integer" },
-          assignment_id: { type: "integer" },
-          user_id: { type: "integer" },
-          submission_id: { type: "integer" },
-          annotation_context: { type: "string" },
-          annotation_type: { type: "string", enum: ANNOTATION_TYPES },
-          quote: {
-            type: "string",
-            description:
-              "Exact phrase or passage from the document to anchor this annotation to (resolved automatically to PDF coordinates).",
-          },
-          page: {
-            type: "integer",
-            description: "Optional 0-indexed page number (auto-detected from quote if omitted).",
-          },
-          occurrence: {
-            type: "integer",
-            description: "1-indexed occurrence when quote appears multiple times (default: 1).",
-          },
-          contents: {
-            type: "string",
-            description: "Feedback comment, explanation, or inline freetext body.",
-          },
-          category: {
-            type: "string",
-            enum: CATEGORIES,
-            description: "Semantic feedback badge (auto-selects color if color is omitted).",
-          },
-          rubric_criterion: {
-            type: "string",
-            description: "Optional rubric criterion name linked to this annotation.",
-          },
-          color: {
-            type: "string",
-            description: "Optional #RRGGBB hex color override.",
-          },
-          parent_id: {
-            type: "integer",
-            description: "Required when annotation_type='comment_reply'.",
-          },
-          geometry: {
-            type: "object",
-            description: "Optional explicit normalized (0..1) geometry override when not anchoring by quote.",
-          },
-        },
-      },
-      handler: async (args) => {
-        const { fileId, submissionId } = await resolveTargetFile(client, args);
-        const annotationType = requireParam(args, "annotation_type");
-        const created = await client.post(
-          `/files/${fileId}/annotations`,
-          omitUndefined({
-            submission_id: submissionId,
-            annotation_context: args.annotation_context,
-            annotation_type: annotationType,
-            quote: args.quote,
-            page: args.page,
-            occurrence: args.occurrence,
-            contents: args.contents,
-            category: args.category,
-            rubric_criterion: args.rubric_criterion,
-            color: args.color,
-            parent_id: args.parent_id,
-            geometry: args.geometry,
-          }),
-        );
-        return { annotation: summarizeAnnotation(created) };
-      },
-    },
-
-    {
-      name: "batch_annotate_document",
-      description:
-        "Apply a complete set of AI Faculty annotations to a PDF/document in a single atomic call (e.g., an entire rubric grading pass). Each item can anchor semantically by `quote` without computing coordinates. Set `replace_mine=true` to cleanly replace your previous annotations on a re-grade.",
+        "Add feedback to a document in one call: a single comment or a whole grading pass. Anchor each item by quoting the document (or page + line from inspect_document); OpenLMS finds the exact position. All-or-nothing: if any quote is not found, nothing is saved and the error lists the closest lines so you can fix and retry. Set replace_mine to swap out your earlier feedback when re-grading.",
       inputSchema: {
         type: "object",
         required: ["annotations"],
         properties: {
-          file_id: { type: "integer" },
-          course_id: { type: "integer" },
-          assignment_id: { type: "integer" },
-          user_id: { type: "integer" },
-          submission_id: { type: "integer" },
-          annotation_context: { type: "string" },
-          replace_mine: {
-            type: "boolean",
-            description: "If true, soft-deletes your prior top-level annotations on this document scope before inserting the new batch.",
-          },
-          annotations: {
-            type: "array",
-            minItems: 1,
-            items: {
-              type: "object",
-              required: ["annotation_type"],
-              properties: {
-                annotation_type: { type: "string", enum: ANNOTATION_TYPES },
-                quote: { type: "string" },
-                page: { type: "integer" },
-                occurrence: { type: "integer" },
-                contents: { type: "string" },
-                category: { type: "string", enum: CATEGORIES },
-                rubric_criterion: { type: "string" },
-                color: { type: "string" },
-                parent_id: { type: "integer" },
-                geometry: { type: "object" },
-              },
-            },
-          },
+          ...TARGET,
+          annotations: { type: "array", minItems: 1, items: ITEM },
+          replace_mine: { type: "boolean", description: "Delete your previous feedback on this document first (idempotent re-grade)." },
         },
       },
       handler: async (args) => {
-        const { fileId, submissionId } = await resolveTargetFile(client, args);
-        const items = requireParam(args, "annotations");
-        const result = await client.post(
-          `/files/${fileId}/annotations/batch`,
-          omitUndefined({
-            submission_id: submissionId,
-            annotation_context: args.annotation_context,
-            replace_mine: args.replace_mine,
-            annotations: items,
-          }),
-        );
-        return {
-          file_id: fileId,
-          submission_id: submissionId || null,
-          created_count: result.created_count,
-          warnings: result.warnings || [],
-          viewer_url: result.viewer_url ? `${client.baseUrl}${result.viewer_url}` : null,
-          annotations: (result.annotations || []).map(summarizeAnnotation),
-        };
+        const target = await resolveTarget(client, args);
+        const items = requireParam(args, "annotations").map((item) => ({ type: "highlight", ...item }));
+        const result = await client.post(`/files/${target.fileId}/annotations`, {
+          ...scopeQuery(target, args),
+          replace_mine: args.replace_mine,
+          annotations: items,
+        });
+        return { file_id: target.fileId, saved: result.created.length, annotations: result.created, viewer_url: result.viewer_url };
       },
     },
 
     {
       name: "update_document_annotation",
-      description:
-        "Update an existing annotation's comment, category, rubric tag, color, or re-anchor it to a new quote.",
+      description: "Edit one annotation: change its comment, category or rubric criterion, or move it by giving a new quote (or page + line).",
       inputSchema: {
         type: "object",
         required: ["file_id", "annotation_id"],
         properties: {
           file_id: { type: "integer" },
           annotation_id: { type: "integer" },
-          contents: { type: "string" },
-          category: { type: "string", enum: CATEGORIES },
-          rubric_criterion: { type: "string" },
-          color: { type: "string" },
-          quote: { type: "string" },
-          page: { type: "integer" },
-          occurrence: { type: "integer" },
-          geometry: { type: "object" },
+          comment: ITEM.properties.comment,
+          category: ITEM.properties.category,
+          rubric_criterion: ITEM.properties.rubric_criterion,
+          color: ITEM.properties.color,
+          ...ANCHOR,
         },
       },
       handler: async (args) => {
-        const fileId = requireParam(args, "file_id");
-        const annotationId = requireParam(args, "annotation_id");
-        const updated = await client.patch(
-          `/files/${fileId}/annotations/${annotationId}`,
-          omitUndefined({
-            contents: args.contents,
-            category: args.category,
-            rubric_criterion: args.rubric_criterion,
-            color: args.color,
-            quote: args.quote,
-            page: args.page,
-            occurrence: args.occurrence,
-            geometry: args.geometry,
-          }),
-        );
-        return { annotation: summarizeAnnotation(updated) };
+        const { file_id: fileId, annotation_id: annotationId, ...changes } = args;
+        requireParam(args, "file_id");
+        requireParam(args, "annotation_id");
+        return client.put(`/files/${fileId}/annotations/${annotationId}`, omitUndefined(changes));
       },
     },
 
     {
       name: "delete_document_annotation",
-      description: "Delete an annotation (and its replies) from a document.",
+      description: "Delete one annotation and its replies.",
+      annotations: { destructiveHint: true },
       inputSchema: {
         type: "object",
         required: ["file_id", "annotation_id"],
-        properties: {
-          file_id: { type: "integer" },
-          annotation_id: { type: "integer" },
-        },
+        properties: { file_id: { type: "integer" }, annotation_id: { type: "integer" } },
       },
-      handler: async (args) => {
-        const fileId = requireParam(args, "file_id");
-        const annotationId = requireParam(args, "annotation_id");
-        return client.delete(`/files/${fileId}/annotations/${annotationId}`);
-      },
+      handler: async (args) =>
+        client.delete(`/files/${requireParam(args, "file_id")}/annotations/${requireParam(args, "annotation_id")}`),
     },
   ];
 }

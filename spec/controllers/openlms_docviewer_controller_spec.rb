@@ -45,7 +45,7 @@ describe OpenlmsDocviewerController do
       user_session(@student)
       get :show, params: { token: signed_token }
       expect(response).to be_successful
-      expect(response.body).to include("openlms-docviewer-config")
+      expect(response.body).to include("dv-config")
       expect(response.body).to include("Lecture 1.pdf")
     end
 
@@ -85,68 +85,36 @@ describe OpenlmsDocviewerController do
     end
   end
 
-  describe "annotations CRUD" do
-    it "creates, lists, updates, replies to, and deletes annotations" do
+  describe "annotations" do
+    let!(:feedback) do
+      DocumentAnnotation.create!(attachment: @attachment,
+                                 user: @teacher,
+                                 annotation_type: "highlight",
+                                 contents: "Check proof",
+                                 geometry: { "rects" => [{ "x" => 0.1, "y" => 0.1, "width" => 0.3, "height" => 0.02 }] })
+    end
+
+    it "lists feedback and lets the learner reply to and delete their reply" do
       user_session(@student)
       token = signed_token
 
-      post :annotations_create,
-           params: {
-             token:,
-             annotation_type: "point",
-             page: 0,
-             color: "#E11D48",
-             contents: "Check proof",
-             geometry: { x: 0.4, y: 0.5 }
-           },
-           as: :json
+      post :annotations_create, params: { token:, parent_id: feedback.id, contents: "Makes sense now" }, as: :json
       expect(response).to have_http_status(:created)
-      created = response.parsed_body["annotation"]
-      expect(created["contents"]).to eq("Check proof")
-
-      post :annotations_create,
-           params: {
-             token:,
-             annotation_type: "comment_reply",
-             parent_id: created["id"],
-             contents: "Makes sense now"
-           },
-           as: :json
-      expect(response).to have_http_status(:created)
+      reply_id = response.parsed_body.dig("annotation", "id")
 
       get :annotations_index, params: { token: }, as: :json
-      expect(response).to be_successful
-      expect(response.parsed_body["annotations"].size).to eq(2)
+      expect(response.parsed_body["annotations"].pluck("annotation_type")).to eq(%w[highlight comment_reply])
 
-      patch :annotations_update,
-            params: {
-              token:,
-              id: created["id"],
-              contents: "Updated proof note",
-              color: "#2563EB"
-            },
-            as: :json
-      expect(response).to be_successful
-      expect(response.parsed_body["annotation"]["contents"]).to eq("Updated proof note")
-      expect(response.parsed_body["annotation"]["color"]).to eq("#2563EB")
+      delete :annotations_destroy, params: { token:, id: feedback.id }, as: :json
+      expect(response).to have_http_status(:forbidden)
 
-      delete :annotations_destroy, params: { token:, id: created["id"] }, as: :json
+      delete :annotations_destroy, params: { token:, id: reply_id }, as: :json
       expect(response).to be_successful
-
-      get :annotations_index, params: { token: }, as: :json
-      expect(response.parsed_body["annotations"]).to be_empty
     end
 
-    it "forbids creating annotations when read_only is true" do
+    it "forbids replies when the session is read-only" do
       user_session(@student)
-      post :annotations_create,
-           params: {
-             token: signed_token("read_only" => true),
-             annotation_type: "point",
-             page: 0,
-             contents: "Should fail"
-           },
-           as: :json
+      post :annotations_create, params: { token: signed_token("read_only" => true), parent_id: feedback.id, contents: "No" }, as: :json
       expect(response).to have_http_status(:forbidden)
     end
   end

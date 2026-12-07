@@ -17,7 +17,7 @@ source script/openlms/env.sh
 step="${1:-all}"
 say() { printf '\n\033[1;34m[openlms]\033[0m %s\n' "$*"; }
 
-BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq)
+BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq poppler)
 
 setup_deps() {
   say "Homebrew packages"

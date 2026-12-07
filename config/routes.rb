@@ -2598,14 +2598,11 @@ CanvasRails::Application.routes.draw do
     get "/canvadoc_session", controller: "canvadoc_sessions", action: "show", as: :canvadoc_session
     post "/canvadoc_session", controller: "canvadoc_sessions", action: "create"
 
-    # OpenLMS local document inspection & annotations REST API (agent-first for AI faculty & MCP)
+    # OpenLMS: agent-facing document annotations (Faculty MCP)
     scope(controller: :document_annotations_api) do
-      get "files/:file_id/document_map", action: :document_map, as: :file_document_map_api
-      get "files/:file_id/preview_session", action: :preview_session, as: :file_preview_session_api
       get "files/:file_id/annotations", action: :index, as: :file_annotations_api
       post "files/:file_id/annotations", action: :create
-      post "files/:file_id/annotations/batch", action: :batch_create, as: :file_annotations_batch_api
-      patch "files/:file_id/annotations/:id", action: :update, as: :file_annotation_api
+      put "files/:file_id/annotations/:id", action: :update, as: :file_annotation_api
       delete "files/:file_id/annotations/:id", action: :destroy
     end
 
@@ -3190,17 +3187,16 @@ CanvasRails::Application.routes.draw do
     end
   end
 
-  # OpenLMS local inline document viewer, annotations & agent simulator
+  # OpenLMS: local document viewer (stands in for Instructure's DocViewer)
   scope "/openlms_docviewer", controller: :openlms_docviewer, format: false do
-    get "/simulator", action: :simulator, as: :openlms_docviewer_simulator
-    post "/simulator/run_tool", action: :simulator_run_tool, as: :openlms_docviewer_simulator_run_tool
-    get "/assets/:asset", action: :asset, constraints: { asset: /[^\/]+/ }, as: :openlms_docviewer_asset
-    get "/sessions/:token", action: :show, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_session
-    get "/sessions/:token/content", action: :content, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_content
-    get "/sessions/:token/download", action: :download, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_download
-    get "/sessions/:token/annotations", action: :annotations_index, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_annotations
-    post "/sessions/:token/annotations", action: :annotations_create, constraints: { token: /[^\/]+/ }
-    patch "/sessions/:token/annotations/:id", action: :annotations_update, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_annotation
-    delete "/sessions/:token/annotations/:id", action: :annotations_destroy, constraints: { token: /[^\/]+/ }
+    get "/assets/:asset", action: :asset, constraints: { asset: %r{[^/]+} }, as: :openlms_docviewer_asset
+    scope constraints: { token: %r{[^/]+} } do
+      get "/sessions/:token", action: :show, as: :openlms_docviewer_session
+      get "/sessions/:token/content", action: :content, as: :openlms_docviewer_content
+      get "/sessions/:token/download", action: :download, as: :openlms_docviewer_download
+      get "/sessions/:token/annotations", action: :annotations_index, as: :openlms_docviewer_annotations
+      post "/sessions/:token/annotations", action: :annotations_create
+      delete "/sessions/:token/annotations/:id", action: :annotations_destroy
+    end
   end
 end

@@ -103,14 +103,18 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 ### Files
 - `list_files` / `upload_file` (handles Canvas's 3-step upload from local `file_path` or inline `content`) / `delete_file`
 
-### Document Inspection & Semantic Annotations (Agent-First DocViewer)
-- `inspect_document` — Extract structured per-page text, line indices, normalized bounding boxes, and live viewer URL from any uploaded PDF/text/Office file (pass `file_id` OR `course_id` + `assignment_id` to inspect a student's submission attachment directly)
-- `list_document_annotations` — List active AI Faculty annotations and threaded learner replies on a file or submission
-- `annotate_document` — Create a semantic quote-anchored annotation (`highlight`, `strikeout`, `point`, `area`, `freetext`, `ink`, or `comment_reply`) with optional `category` (`praise`, `rubric`, `suggestion`, `issue`, `question`) and `rubric_criterion` — OpenLMS resolves `quote` to exact normalized PDF coordinates automatically
-- `batch_annotate_document` — Apply an entire rubric grading or study annotation pass in one atomic call (supports `replace_mine: true` for clean re-runs)
-- `update_document_annotation` / `delete_document_annotation` — Edit, re-anchor, or delete existing annotations
+### Document feedback (inline DocViewer)
+- `inspect_document`: numbered page text, the feedback already on the file (including learner replies), and the learner's `viewer_url`. Pass `file_id`, or `course_id` + `assignment_id` for the learner's submission file.
+- `annotate_document`: one comment or a whole grading pass in one call. Anchor each item with a `quote` from the document (or `page` + `line`); OpenLMS finds the position. All-or-nothing: an unmatched quote saves nothing and the error lists the closest lines. `replace_mine: true` makes re-grading idempotent. `reply_to` answers a learner reply.
+- `update_document_annotation` / `delete_document_annotation`
 
-Interactive local MCP + DocViewer simulator (while OpenLMS is running): `http://localhost:3939/openlms_docviewer/simulator`
+Pages and lines are 1-based. Categories (`praise`, `issue`, `suggestion`, `question`, `rubric`) pick the badge and color.
+
+To try the tools against your running OpenLMS and watch the learner's viewer update:
+
+```bash
+mcp/bin/openlms-mcp-simulator   # http://127.0.0.1:3940
+```
 
 ## Testing
 

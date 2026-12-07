@@ -83,4 +83,19 @@ describe DocumentAnnotation do
     expect(DocumentAnnotation.for_document_scope(attachment_id: @attachment.id)).to eq([a1])
     expect(DocumentAnnotation.for_document_scope(attachment_id: @attachment.id, annotation_context: "ctx-1")).to eq([a2])
   end
+
+  it "serializes compactly for agents with 1-based pages and nested replies" do
+    parent = DocumentAnnotation.create!(attachment: @attachment,
+                                        user: @teacher,
+                                        annotation_type: "highlight",
+                                        page: 2,
+                                        contents: "Nice",
+                                        geometry: { "selectedText" => "Theorem 1", "category" => "praise", "rects" => [] })
+    DocumentAnnotation.create!(parent:, user: @student, annotation_type: "comment_reply", contents: "Thanks")
+
+    json = parent.reload.as_agent_json
+    expect(json).to include(type: "highlight", page: 3, quote: "Theorem 1", comment: "Nice", category: "praise")
+    expect(json).not_to have_key(:geometry)
+    expect(json[:replies].pluck(:comment)).to eq(["Thanks"])
+  end
 end
