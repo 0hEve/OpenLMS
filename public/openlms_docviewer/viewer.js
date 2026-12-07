@@ -39,7 +39,11 @@ function h(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
-    else if (k === 'style') for (const [prop, val] of Object.entries(v)) val != null && el.style.setProperty(prop.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`), val)
+    else if (k === 'style') {
+      for (const [prop, val] of Object.entries(v)) {
+        if (val != null) el.style.setProperty(prop.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`), val)
+      }
+    }
     else el.setAttribute(k, v === true ? '' : v)
   }
   el.append(...children.flat().filter(c => c != null && c !== false))
@@ -47,12 +51,13 @@ function h(tag, attrs = {}, ...children) {
 }
 
 async function api(url, {method = 'GET', body} = {}) {
-  const resp = await fetch(url, {
+  const init = {
     method,
     credentials: 'same-origin',
     headers: {Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
-    body: body && JSON.stringify(body),
-  })
+  }
+  if (body) init.body = JSON.stringify(body)
+  const resp = await fetch(url, init)
   const data = await resp.json().catch(() => ({}))
   if (!resp.ok) throw new Error(data.error || `Request failed (${resp.status})`)
   return data
