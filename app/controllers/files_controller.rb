@@ -772,8 +772,7 @@ class FilesController < ApplicationController
           @headers = false
           @show_left_side = false
         end
-        if attachment.content_type&.match(%r{\Avideo/|audio/}) || (attachment.canvadocable? ||
-          GoogleDocsPreview.previewable?(@domain_root_account, attachment))
+        if attachment.content_type&.match(%r{\Avideo/|audio/}) || attachment.canvadocable?
           attachment.context_module_action(@current_user, :read)
         end
         format.html do
@@ -816,13 +815,8 @@ class FilesController < ApplicationController
           # Right now we assume if they ask for json data on the attachment
           # then that means they have viewed or are about to view the file in
           # some form.
-          if @current_user &&
-             (attachment.canvadocable? ||
-              GoogleDocsPreview.previewable?(@domain_root_account, attachment))
+          if @current_user && attachment.canvadocable?
             attachment.context_module_action(@current_user, :read)
-          end
-          if GoogleDocsPreview.previewable?(@domain_root_account, attachment)
-            json[:attachment][:public_url] = GoogleDocsPreview.url_for(attachment)
           end
 
           json_include = if @attachment.context.is_a?(User) || @attachment.context.is_a?(Course)

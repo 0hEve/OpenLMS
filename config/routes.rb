@@ -2598,6 +2598,14 @@ CanvasRails::Application.routes.draw do
     get "/canvadoc_session", controller: "canvadoc_sessions", action: "show", as: :canvadoc_session
     post "/canvadoc_session", controller: "canvadoc_sessions", action: "create"
 
+    # OpenLMS local document annotations REST API (for AI faculty & client tools)
+    scope "/files/:file_id", controller: :document_annotations_api do
+      get "/annotations", action: :index, as: :file_annotations_api
+      post "/annotations", action: :create
+      patch "/annotations/:id", action: :update, as: :file_annotation_api
+      delete "/annotations/:id", action: :destroy
+    end
+
     scope(controller: :grading_period_sets) do
       get "accounts/:account_id/grading_period_sets", action: :index, as: :account_grading_period_sets
       post "accounts/:account_id/grading_period_sets", action: :create
@@ -3177,5 +3185,17 @@ CanvasRails::Application.routes.draw do
     scope(controller: :disable_post_to_sis_api) do
       put "courses/:course_id/disable_post_to_sis", action: "disable_post_to_sis", as: :disable_post_to_sis_course_assignments
     end
+  end
+
+  # OpenLMS local inline document viewer & interactive annotations
+  scope "/openlms_docviewer", controller: :openlms_docviewer, format: false do
+    get "/assets/:asset", action: :asset, constraints: { asset: /[^\/]+/ }, as: :openlms_docviewer_asset
+    get "/sessions/:token", action: :show, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_session
+    get "/sessions/:token/content", action: :content, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_content
+    get "/sessions/:token/download", action: :download, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_download
+    get "/sessions/:token/annotations", action: :annotations_index, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_annotations
+    post "/sessions/:token/annotations", action: :annotations_create, constraints: { token: /[^\/]+/ }
+    patch "/sessions/:token/annotations/:id", action: :annotations_update, constraints: { token: /[^\/]+/ }, as: :openlms_docviewer_annotation
+    delete "/sessions/:token/annotations/:id", action: :annotations_destroy, constraints: { token: /[^\/]+/ }
   end
 end

@@ -278,7 +278,7 @@
             ></td>
             <td class="file-upload-submission-attachment">
               <% unread_annotations = @current_user&.unread_submission_annotations?(@submission) %>
-              <% if attachment.canvadoc.try(:has_annotations?) %>
+              <% if attachment.canvadoc.try(:has_annotations?) || attachment.has_document_annotations?(submission_id: @submission.id) %>
                   <% preview_document = unread_annotations ?
                        t('Preview your submission and view teacher feedback. There are unread comments.') :
                        t('preview_crocodoc_document', 'Preview your submission and view teacher feedback, if available')

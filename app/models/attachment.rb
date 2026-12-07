@@ -121,6 +121,7 @@ class Attachment < ApplicationRecord
   has_many :attachment_upload_statuses
   has_one :last_attachment_upload_status, -> { order(created_at: :desc) }, class_name: "AttachmentUploadStatus"
   has_one :canvadoc
+  has_many :document_annotations, dependent: :destroy
   belongs_to :usage_rights
   has_many :canvadocs_annotation_contexts, inverse_of: :attachment
   has_one :master_content_tag, class_name: "MasterCourses::MasterContentTag", inverse_of: :attachment
@@ -2136,46 +2137,9 @@ class Attachment < ApplicationRecord
     !!@skip_media_object_creation
   end
 
-  MAX_CANVADOCS_ATTEMPTS = 5
-
-  def submit_to_canvadocs(attempt = 1, **opts)
-    return if Attachment.skip_3rd_party_submits?
-
-    if canvadocable?
-      doc = canvadoc || create_canvadoc
-      upload_opts = {
-        annotatable: opts[:wants_annotation],
-        preferred_plugins: opts[:preferred_plugins]
-      }
-
-      # Add canvas_metadata for submission attachments to enable word count updates
-      if assignment_submissions.present?
-        upload_opts[:canvas_metadata] = {
-          base_url: "#{HostUrl.protocol}://#{root_account.environment_specific_domain}",
-          attachment_jwt: CanvasSecurity.create_jwt({ id: }, 1.hour.from_now)
-        }
-      end
-
-      doc.upload(upload_opts)
-      update_attribute(:workflow_state, "processing")
-    end
-  rescue => e
-    warnable_errors = [
-      Canvadocs::BadGateway,
-      Canvadoc::UploadTimeout,
-      Canvadocs::ServerError,
-      Canvadocs::HeavyLoadError
-    ]
-    error_level = (warnable_errors.any? { |kls| e.is_a?(kls) }) ? :warn : :error
-    update_attribute(:workflow_state, "errored")
-    error_data = { type: :canvadocs, attachment_id: id, annotatable: opts[:wants_annotation] }
-    Canvas::Errors.capture(e, error_data, error_level)
-
-    if attempt <= MAX_CANVADOCS_ATTEMPTS
-      delay(n_strand: "canvadocs_retries",
-            run_at: (5 * attempt).minutes.from_now,
-            priority: Delayed::LOW_PRIORITY).submit_to_canvadocs(attempt + 1, **opts)
-    end
+  # OpenLMS renders documents locally via Openlms::Docviewer; no external upload is needed.
+  def submit_to_canvadocs(_attempt = 1, **_opts)
+    nil
   end
 
   def self.mimetype(filename)
@@ -2457,7 +2421,13 @@ class Attachment < ApplicationRecord
   end
 
   def canvadoc_available?
-    canvadoc.try(:available?)
+    canvadocable?
+  end
+
+  def has_document_annotations?(submission_id: nil)
+    rel = document_annotations.active
+    rel = rel.where(submission_id:) if submission_id.present?
+    rel.exists?
   end
 
   def canvadoc_url(user, opts = {}, access_token: nil)

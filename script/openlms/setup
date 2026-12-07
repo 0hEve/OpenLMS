@@ -32,9 +32,11 @@ setup_deps() {
   bundle config set --local build.idn-ruby "--with-idn-dir=$(brew --prefix libidn)"
   bundle _2.6.7_ check >/dev/null 2>&1 || bundle _2.6.7_ install --jobs 8
 
-  say "Yarn classic (private copy) + node packages"
+  say "Yarn classic (private copy) + local PDF.js + node packages"
   [ -x vendor/openlms-tools/node_modules/.bin/yarn ] ||
     npm install --prefix vendor/openlms-tools yarn@1.22.22 --no-audit --no-fund
+  [ -f vendor/openlms-tools/node_modules/pdfjs-dist/build/pdf.min.mjs ] ||
+    npm install --prefix vendor/openlms-tools pdfjs-dist@4.10.38 --no-audit --no-fund
   export PATH="$PWD/vendor/openlms-tools/node_modules/.bin:$PATH"
   yarn install --frozen-lockfile --network-timeout 600000
 }

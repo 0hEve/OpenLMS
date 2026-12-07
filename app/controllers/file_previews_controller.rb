@@ -49,13 +49,9 @@ class FilePreviewsController < ApplicationController
       @file.context_module_action(@current_user, :read) if @current_user
       log_asset_access(@file, "files", "files")
       # redirect to or render content for the file according to its type
-      # canvadocs
+      # local OpenLMS DocViewer
       if (url = @file.canvadoc_url(@current_user))
         redirect_to url
-      # google docs
-      elsif GoogleDocsPreview.previewable?(@domain_root_account, @file)
-        url = GoogleDocsPreview.url_for(@file)
-        redirect_to("//docs.google.com/viewer?" + { embedded: true, url: }.to_query)
       # images
       elsif @file.content_type&.start_with?("image/")
         render template: "file_previews/img_preview", layout: false

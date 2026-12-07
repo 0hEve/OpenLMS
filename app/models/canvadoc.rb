@@ -19,40 +19,9 @@
 #
 
 class Canvadoc < ApplicationRecord
-  class UploadTimeout < StandardError; end
-
-  include Canvadocs::Session
-
-  alias_method :session_url, :canvadocs_session_url
-
   belongs_to :attachment
 
   has_many :canvadocs_submissions, dependent: :destroy
-
-  def upload(opts = {})
-    return if document_id.present?
-
-    # Internal because canvadocs does not directly serve this URL to users but only
-    # uses it for its internal conversion and then serves the converted result
-    url = attachment.public_url(expires_in: 7.days, internal: true)
-
-    opts.delete(:annotatable) unless Canvadocs.annotations_supported?
-
-    response = Canvas.timeout_protection("canvadocs") do
-      canvadocs_api.upload(url, opts)
-    end
-
-    if response && response["id"]
-      self.document_id = response["id"]
-      self.process_state = response["status"]
-      self.has_annotations = opts[:annotatable]
-      save!
-    elsif response.nil?
-      raise UploadTimeout, "no response received (request timed out?)"
-    else
-      raise response.inspect
-    end
-  end
 
   def submissions
     # NOTE: submissions may be cross-shard, so we can't filter via join here
@@ -61,38 +30,12 @@ class Canvadoc < ApplicationRecord
       .filter_map(&:submission)
   end
 
-  def document_id
-    if ApplicationController.test_cluster?
-      # since PDF documents created in production DocViewer environments are not available in
-      # DocViewer beta environments, this treats as nil any document_id from any canvadoc record
-      # that was last updated before the last test cluster data refresh.  Put another way, we
-      # pretend here that any document_ids that came from prod data as part of the last data
-      # refresh are nil.  Nilling a document_id will cause canvas to request a new document
-      # conversion (and save the resulting document_id) if/when the document is next interacted
-      # with by a user on this test cluster.  This will create the document on the configured
-      # DocViewer test cluster for this region.
-      region = ApplicationController.region
-      if (refresh_timestamp = Setting.get("last_data_refresh_time_#{region}", nil)) && updated_at < Time.zone.parse(refresh_timestamp)
-        nil
-      else
-        self[:document_id]
-      end
-    else
-      self[:document_id]
-    end
-  end
-
   def available?
-    !!(document_id && process_state != "error" && Canvadocs.enabled?)
+    Canvadocs.enabled?
   end
 
   def has_annotations?
     Canvadocs.annotations_supported? || has_annotations == true
-  end
-
-  def self.jwt_secret
-    secret = DynamicSettings.find(service: "canvadoc", default_ttl: 5.minutes)["secret"]
-    Base64.decode64(secret) if secret
   end
 
   IWORK_MIME_TYPES = %w[
@@ -180,12 +123,5 @@ class Canvadoc < ApplicationRecord
     else
       DEFAULT_SUBMISSION_MIME_TYPES
     end
-  end
-
-  def self.canvadocs_api
-    raise "Canvadocs isn't enabled" unless Canvadocs.enabled?
-
-    Canvadocs::API.new(token: Canvadocs.config["api_key"],
-                       base_url: Canvadocs.config["base_url"])
   end
 end
