@@ -492,7 +492,6 @@ class Submission < ApplicationRecord
   after_save :clear_user_submissions_cache
   after_save :touch_graders
   after_save :update_assignment
-  after_save :submit_attachments_to_canvadocs
   after_save :queue_websnap
   after_save :aggregate_checkpoint_submissions, if: :checkpoint_changes?
   after_save :update_final_score
@@ -1636,39 +1635,6 @@ class Submission < ApplicationRecord
     gc.group_for(user) == gc.group_for(attachment.context)
   end
   private :attachment_fake_belongs_to_group
-
-  def submit_attachments_to_canvadocs
-    if saved_change_to_attachment_ids? && submission_type != "discussion_topic"
-      attachments.preload(:canvadoc).find_each do |a|
-        # associate previewable-document and submission for permission checks
-        if a.canvadocable? && Canvadocs.annotations_supported?
-          submit_to_canvadocs = true
-          a.create_canvadoc! unless a.canvadoc
-          a.shard.activate do
-            CanvadocsSubmission.find_or_create_by(submission_id: id, canvadoc_id: a.canvadoc.id)
-          end
-        end
-
-        next unless submit_to_canvadocs
-
-        opts = {
-          preferred_plugins: [Canvadocs::RENDER_PDFJS, Canvadocs::RENDER_BOX],
-          wants_annotation: true,
-        }
-
-        if context.root_account.settings[:canvadocs_prefer_office_online]
-          # Office 365 should take priority over pdfjs
-          opts[:preferred_plugins].unshift Canvadocs::RENDER_O365
-        end
-
-        a.delay(
-          n_strand: "canvadocs",
-          priority: Delayed::LOW_PRIORITY
-        )
-         .submit_to_canvadocs(1, **opts)
-      end
-    end
-  end
 
   def annotation_context(attempt: nil, in_progress: false, draft: false)
     if draft

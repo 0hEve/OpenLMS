@@ -48,4 +48,68 @@ describe DocumentAnnotationsApiController do
     expect(response).to be_successful
     expect(DocumentAnnotation.active.where(attachment: @attachment)).to be_empty
   end
+
+  it "enforces CanvadocsAnnotationContext permissions for student-annotation assignments" do
+    assignment = @course.assignments.create!(
+      title: "Annotate Me",
+      submission_types: "student_annotation",
+      annotatable_attachment: @attachment
+    )
+    submission = assignment.submission_for_student(@student)
+    submitted_context = submission.canvadocs_annotation_contexts.create!(
+      attachment: @attachment,
+      submission_attempt: 1
+    )
+    existing = DocumentAnnotation.create!(
+      attachment: @attachment,
+      submission:,
+      annotation_context: submitted_context.launch_id,
+      user: @student,
+      annotation_type: "point",
+      page: 0,
+      contents: "Original note"
+    )
+
+    user_session(@student)
+
+    # Student can read annotations on their submitted attempt
+    get :index,
+        params: { file_id: @attachment.id, submission_id: submission.id, annotation_context: submitted_context.launch_id },
+        as: :json
+    expect(response).to be_successful
+    expect(response.parsed_body.length).to eq(1)
+
+    # Student cannot create, update, or delete annotations on a submitted (non-draft) attempt
+    post :create,
+         params: {
+           file_id: @attachment.id,
+           submission_id: submission.id,
+           annotation_context: submitted_context.launch_id,
+           annotation_type: "point",
+           page: 0,
+           contents: "Attempted late edit"
+         },
+         as: :json
+    expect(response).to have_http_status(:forbidden)
+
+    patch :update, params: { file_id: @attachment.id, id: existing.id, contents: "Tampered" }, as: :json
+    expect(response).to have_http_status(:forbidden)
+
+    delete :destroy, params: { file_id: @attachment.id, id: existing.id }, as: :json
+    expect(response).to have_http_status(:forbidden)
+
+    # Teacher can annotate the submitted attempt
+    user_session(@teacher)
+    post :create,
+         params: {
+           file_id: @attachment.id,
+           submission_id: submission.id,
+           annotation_context: submitted_context.launch_id,
+           annotation_type: "point",
+           page: 0,
+           contents: "Instructor feedback"
+         },
+         as: :json
+    expect(response).to have_http_status(:created)
+  end
 end

@@ -253,6 +253,40 @@ function focusSidebarCard(id) {
   }
 }
 
+function toDisplayPoint(pt, rotation = state.rotation) {
+  const x = pt?.x || 0;
+  const y = pt?.y || 0;
+  switch (((rotation % 360) + 360) % 360) {
+    case 90:
+      return { x: 1 - y, y: x };
+    case 180:
+      return { x: 1 - x, y: 1 - y };
+    case 270:
+      return { x: y, y: 1 - x };
+    default:
+      return { x, y };
+  }
+}
+
+function toCanonicalPoint(pt, rotation = state.rotation) {
+  return toDisplayPoint(pt, (360 - (rotation % 360)) % 360);
+}
+
+function toDisplayRect(r, rotation = state.rotation) {
+  const p1 = toDisplayPoint({ x: r?.x || 0, y: r?.y || 0 }, rotation);
+  const p2 = toDisplayPoint(
+    { x: (r?.x || 0) + (r?.width || 0), y: (r?.y || 0) + (r?.height || 0) },
+    rotation,
+  );
+  const x = Math.min(p1.x, p2.x);
+  const y = Math.min(p1.y, p2.y);
+  return { x, y, width: Math.abs(p2.x - p1.x), height: Math.abs(p2.y - p1.y) };
+}
+
+function toCanonicalRect(r, rotation = state.rotation) {
+  return toDisplayRect(r, (360 - (rotation % 360)) % 360);
+}
+
 /* -------------------- Rendering Annotations on Pages -------------------- */
 
 function renderAllAnnotationLayers() {
@@ -284,10 +318,11 @@ function renderPageAnnotations(pageIndex) {
     const g = ann.geometry || {};
 
     if (ann.annotation_type === 'point') {
+      const pt = toDisplayPoint(g);
       const pin = document.createElement('div');
       pin.className = `dv-ann-point${selected ? ' selected' : ''}`;
-      pin.style.left = `${(g.x || 0) * 100}%`;
-      pin.style.top = `${(g.y || 0) * 100}%`;
+      pin.style.left = `${pt.x * 100}%`;
+      pin.style.top = `${pt.y * 100}%`;
       pin.title = ann.contents || `${ann.author_name} (Point)`;
       pin.innerHTML = `
         <svg viewBox="0 0 24 24">
@@ -303,16 +338,17 @@ function renderPageAnnotations(pageIndex) {
       layer.appendChild(pin);
     } else if (ann.annotation_type === 'highlight' || ann.annotation_type === 'strikeout') {
       const rects = Array.isArray(g.rects) ? g.rects : [];
-      rects.forEach(r => {
+      rects.forEach(rawRect => {
+        const r = toDisplayRect(rawRect);
         const box = document.createElement('div');
         box.className =
           ann.annotation_type === 'highlight'
             ? `dv-ann-highlight-rect${selected ? ' selected' : ''}`
             : `dv-ann-strikeout-rect${selected ? ' selected' : ''}`;
-        box.style.left = `${(r.x || 0) * 100}%`;
-        box.style.top = `${(r.y || 0) * 100}%`;
-        box.style.width = `${(r.width || 0) * 100}%`;
-        box.style.height = `${(r.height || 0) * 100}%`;
+        box.style.left = `${r.x * 100}%`;
+        box.style.top = `${r.y * 100}%`;
+        box.style.width = `${r.width * 100}%`;
+        box.style.height = `${r.height * 100}%`;
         if (ann.annotation_type === 'highlight') {
           box.style.backgroundColor = color;
         } else {
@@ -326,12 +362,13 @@ function renderPageAnnotations(pageIndex) {
         layer.appendChild(box);
       });
     } else if (ann.annotation_type === 'area') {
+      const r = toDisplayRect(g);
       const box = document.createElement('div');
       box.className = `dv-ann-area${selected ? ' selected' : ''}`;
-      box.style.left = `${(g.x || 0) * 100}%`;
-      box.style.top = `${(g.y || 0) * 100}%`;
-      box.style.width = `${(g.width || 0) * 100}%`;
-      box.style.height = `${(g.height || 0) * 100}%`;
+      box.style.left = `${r.x * 100}%`;
+      box.style.top = `${r.y * 100}%`;
+      box.style.width = `${r.width * 100}%`;
+      box.style.height = `${r.height * 100}%`;
       box.style.borderColor = color;
       box.title = ann.contents || `${ann.author_name} (Area)`;
       box.addEventListener('click', e => {
@@ -340,10 +377,11 @@ function renderPageAnnotations(pageIndex) {
       });
       layer.appendChild(box);
     } else if (ann.annotation_type === 'freetext') {
+      const pt = toDisplayPoint(g);
       const el = document.createElement('div');
       el.className = `dv-ann-freetext${selected ? ' selected' : ''}`;
-      el.style.left = `${(g.x || 0) * 100}%`;
-      el.style.top = `${(g.y || 0) * 100}%`;
+      el.style.left = `${pt.x * 100}%`;
+      el.style.top = `${pt.y * 100}%`;
       el.style.color = color;
       el.textContent = ann.contents || '(Empty text)';
       el.addEventListener('click', e => {
@@ -366,7 +404,10 @@ function renderPageAnnotations(pageIndex) {
       strokes.forEach(points => {
         if (!Array.isArray(points) || points.length < 2) return;
         const d = points
-          .map((pt, i) => `${i === 0 ? 'M' : 'L'} ${(pt.x * 1000).toFixed(1)} ${(pt.y * 1000).toFixed(1)}`)
+          .map((rawPt, i) => {
+            const pt = toDisplayPoint(rawPt);
+            return `${i === 0 ? 'M' : 'L'} ${(pt.x * 1000).toFixed(1)} ${(pt.y * 1000).toFixed(1)}`;
+          })
           .join(' ');
         const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         path.setAttribute('d', d);
@@ -565,12 +606,14 @@ function attachPageInteractions(pageEl, pageIndex) {
     const clientRects = Array.from(range.getClientRects()).filter(r => r.width > 1 && r.height > 1);
     if (clientRects.length === 0) return;
 
-    const rects = clientRects.map(r => ({
-      x: Math.max(0, (r.left - pageRect.left) / pageRect.width),
-      y: Math.max(0, (r.top - pageRect.top) / pageRect.height),
-      width: Math.min(1, r.width / pageRect.width),
-      height: Math.min(1, r.height / pageRect.height),
-    }));
+    const rects = clientRects.map(r =>
+      toCanonicalRect({
+        x: Math.max(0, (r.left - pageRect.left) / pageRect.width),
+        y: Math.max(0, (r.top - pageRect.top) / pageRect.height),
+        width: Math.min(1, r.width / pageRect.width),
+        height: Math.min(1, r.height / pageRect.height),
+      }),
+    );
     const selectedText = sel.toString().trim().slice(0, 400);
     sel.removeAllRanges();
 
@@ -594,13 +637,14 @@ function attachPageInteractions(pageEl, pageIndex) {
     const start = getRelativePoint(e);
 
     if (state.tool === 'point') {
+      const canonical = toCanonicalPoint(start);
       createAnnotation(
         {
           annotation_type: 'point',
           page: pageIndex,
           color: state.color,
           contents: '',
-          geometry: { x: start.x, y: start.y },
+          geometry: { x: canonical.x, y: canonical.y },
         },
         { openEditor: true },
       );
@@ -624,12 +668,13 @@ function attachPageInteractions(pageEl, pageIndex) {
         const val = editor.value.trim();
         editor.remove();
         if (!val) return;
+        const canonical = toCanonicalPoint(start);
         createAnnotation({
           annotation_type: 'freetext',
           page: pageIndex,
           color: state.color,
           contents: val,
-          geometry: { x: start.x, y: start.y },
+          geometry: { x: canonical.x, y: canonical.y },
         });
       };
       editor.addEventListener('blur', commit);
@@ -671,13 +716,14 @@ function attachPageInteractions(pageEl, pageIndex) {
         const width = Math.abs(cur.x - start.x);
         const height = Math.abs(cur.y - start.y);
         if (width < 0.008 || height < 0.008) return;
+        const canonicalRect = toCanonicalRect({ x, y, width, height });
         createAnnotation(
           {
             annotation_type: 'area',
             page: pageIndex,
             color: state.color,
             contents: '',
-            geometry: { x, y, width, height },
+            geometry: canonicalRect,
           },
           { openEditor: true },
         );
@@ -718,12 +764,13 @@ function attachPageInteractions(pageEl, pageIndex) {
         window.removeEventListener('mouseup', onUp);
         livePath.remove();
         if (points.length < 2) return;
+        const canonicalPoints = points.map(pt => toCanonicalPoint(pt));
         createAnnotation({
           annotation_type: 'ink',
           page: pageIndex,
           color: state.color,
           contents: '',
-          geometry: { strokes: [points], strokeWidth: 0.003 },
+          geometry: { strokes: [canonicalPoints], strokeWidth: 0.003 },
         });
       };
 

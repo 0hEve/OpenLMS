@@ -33,4 +33,12 @@ describe CanvadocSessionsController do
     expect(response).to have_http_status(:found)
     expect(response.location).to include("/openlms_docviewer/sessions/")
   end
+
+  it "saves file-upload submissions with previewable PDFs without calling cloud Canvadocs" do
+    assignment = @course.assignments.create!(title: "HW1", submission_types: "online_upload")
+    student_pdf = attachment_model(context: @student, filename: "hw1.pdf", content_type: "application/pdf")
+    submission = assignment.submit_homework(@student, submission_type: "online_upload", attachments: [student_pdf])
+    expect(submission).to be_persisted
+    expect(submission.attachments).to include(student_pdf)
+  end
 end
