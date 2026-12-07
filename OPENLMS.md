@@ -53,4 +53,24 @@ Yarn 1, ports, secrets).
 |---|---|
 | `script/openlms/` | env, setup, service runner, token bootstrap |
 | `config/openlms/` | config templates copied into `config/` by setup |
+| `public/openlms/` | built-in Better Canvas + concentric Tasks Wheel UI (`better-canvas.js`, `better-canvas.css`, `better-canvas-early.js`) |
 | `desktop/` | Electron shell (`src/main.js`, `src/services.js`) and app installer |
+
+## Better Canvas & Tasks Wheel
+
+OpenLMS includes a built-in, clean-room implementation of Better Canvas and the
+Tasks for Canvas radial progress wheel (no browser extension required; works in
+both `OpenLMS.app` and `http://localhost:3939`):
+
+- **Tasks Wheel sidebar**: concentric color-coded completion rings for every
+  subject, clickable ring filtering, period switching (`1W` / `2W` / `1M`),
+  Open / Done / News tabs, one-click completion via Canvas Planner Overrides,
+  inline custom tasks via Planner Notes, hover previews, and completion confetti.
+- **Better Canvas enhancements**: customizable Dark Mode (8 presets, color
+  pickers, macOS system appearance sync, night schedule, dark-mode fixer),
+  dashboard card due lists, live grade badges, interactive GPA calculator,
+  dashboard notes, gradient/condensed cards, card color palettes, custom fonts,
+  per-course card customization, color-coded favicons, due-soon reminders, and
+  custom CSS + JSON import/export.
+- Open settings anytime via the **Better** button in Canvas's left rail,
+  **View → Better Canvas Settings…**, or `⌘,`.

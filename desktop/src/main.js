@@ -188,6 +188,23 @@ function buildMenu() {
           click: () => mainWindow?.loadURL(`${stack.baseUrl}/calendar`),
         },
         {type: 'separator'},
+        {
+          label: 'Better Canvas Settings…',
+          accelerator: 'CmdOrCtrl+,',
+          click: () =>
+            mainWindow?.webContents
+              .executeJavaScript('window.OpenLMSBetterCanvas?.openSettings()')
+              .catch(() => {}),
+        },
+        {
+          label: 'Toggle Dark Mode',
+          accelerator: 'CmdOrCtrl+Shift+D',
+          click: () =>
+            mainWindow?.webContents
+              .executeJavaScript('window.OpenLMSBetterCanvas?.toggleDarkMode()')
+              .catch(() => {}),
+        },
+        {type: 'separator'},
         {role: 'reload'},
         {role: 'forceReload'},
         {role: 'toggleDevTools'},

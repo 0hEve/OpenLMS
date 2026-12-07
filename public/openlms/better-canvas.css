@@ -1,0 +1,1704 @@
+/* ==========================================================================
+ * OpenLMS Better Canvas + Tasks Wheel
+ * Clean-room native stylesheet for Canvas LMS enhancements.
+ * ========================================================================== */
+
+:root {
+  --olms-background-0: #161618;
+  --olms-background-1: #1e1f22;
+  --olms-background-2: #2a2c31;
+  --olms-borders: #383b42;
+  --olms-text-0: #f4f5f7;
+  --olms-text-1: #d8dce3;
+  --olms-text-2: #9aa1ad;
+  --olms-links: #56caf0;
+  --olms-sidebar: #141518;
+  --olms-sidebar-text: #f4f5f7;
+  --olms-accent: #56caf0;
+  --olms-danger: #e04f5f;
+  --olms-success: #2ea86b;
+  --olms-radius: 8px;
+}
+
+/* --------------------------------------------------------------------------
+ * 1. Aesthetic & Layout Toggles (instant attribute-driven CSS)
+ * -------------------------------------------------------------------------- */
+html[data-olms-condensed="true"] .ic-DashboardCard__header_hero {
+  height: 64px !important;
+}
+html[data-olms-condensed="true"] .ic-DashboardCard__header-subtitle,
+html[data-olms-condensed="true"] .ic-DashboardCard__header-term {
+  display: none !important;
+}
+
+html[data-olms-remlogo="true"] .ic-app-header__logomark-container {
+  display: none !important;
+}
+
+html[data-olms-no-overlay="true"] .ic-DashboardCard__header_image .ic-DashboardCard__header_hero {
+  opacity: 0 !important;
+}
+html[data-olms-no-overlay="true"] .ic-DashboardCard__header-button-bg {
+  opacity: 1 !important;
+}
+
+html[data-olms-hide-feedback="true"] .recent_feedback,
+html[data-olms-hide-feedback="true"] .events_list.recent_feedback {
+  display: none !important;
+}
+
+html[data-olms-full-width="true"] .ic-Layout-wrapper {
+  max-width: 100% !important;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. Comprehensive Dark Mode
+ * -------------------------------------------------------------------------- */
+html[data-olms-dark="true"],
+html[data-olms-dark="true"] body,
+html[data-olms-dark="true"] #application,
+html[data-olms-dark="true"] #wrapper,
+html[data-olms-dark="true"] #main,
+html[data-olms-dark="true"] #content-wrapper,
+html[data-olms-dark="true"] #content,
+html[data-olms-dark="true"] #left-side,
+html[data-olms-dark="true"] #right-side,
+html[data-olms-dark="true"] #right-side-wrapper,
+html[data-olms-dark="true"] .ic-app-course-menu,
+html[data-olms-dark="true"] .ic-Dashboard-header__layout,
+html[data-olms-dark="true"] .ic-Dashboard-header__title,
+html[data-olms-dark="true"] .ic-app-nav-toggle-and-crumbs,
+html[data-olms-dark="true"] #breadcrumbs,
+html[data-olms-dark="true"] .header-bar,
+html[data-olms-dark="true"] .toolbarView .headerBar,
+html[data-olms-dark="true"] .ic-app-footer,
+html[data-olms-dark="true"] .PlannerHeader-styles__root,
+html[data-olms-dark="true"] .Day-styles__root,
+html[data-olms-dark="true"] .EmptyDays-styles__root,
+html[data-olms-dark="true"] .Grouping-styles__title,
+html[data-olms-dark="true"] .Grouping-styles__title::after,
+html[data-olms-dark="true"] .module-sequence-footer .module-sequence-footer-content,
+html[data-olms-dark="true"] .pages.show .page-title,
+html[data-olms-dark="true"] .navigation-tray-container,
+html[data-olms-dark="true"] #nav-tray-portal > span > span,
+html[data-olms-dark="true"] .conversations .panel,
+html[data-olms-dark="true"] .message-list .messages > li,
+html[data-olms-dark="true"] .outcomes-browser .outcomes-content,
+html[data-olms-dark="true"] .outcomes-browser .outcomes-main,
+html[data-olms-dark="true"] .outcomes-browser .outcomes-sidebar,
+html[data-olms-dark="true"] #calendar-app .fc-month-view .fc-body,
+html[data-olms-dark="true"] #calendar-app .fc-agendaWeek-view .fc-body,
+html[data-olms-dark="true"] #calendar-drag-and-drop-container .fc-month-view .fc-body,
+html[data-olms-dark="true"] #calendar-drag-and-drop-container .fc-agendaWeek-view .fc-body,
+html[data-olms-dark="true"] #minical,
+html[data-olms-dark="true"] #context-list-holder,
+html[data-olms-dark="true"] #calendar-list-holder,
+html[data-olms-dark="true"] #other-calendars-list-holder,
+html[data-olms-dark="true"] #undated-events,
+html[data-olms-dark="true"] .ui-widget-content,
+html[data-olms-dark="true"] .ui-dialog,
+html[data-olms-dark="true"] .ui-dialog .ui-dialog-titlebar,
+html[data-olms-dark="true"] .ui-dialog .ui-dialog-buttonpane,
+html[data-olms-dark="true"] .ui-tabs .ui-tabs-panel,
+html[data-olms-dark="true"] .dropdown-menu,
+html[data-olms-dark="true"] .popover,
+html[data-olms-dark="true"] .tox .tox-menubar,
+html[data-olms-dark="true"] .tox .tox-toolbar,
+html[data-olms-dark="true"] .tox .tox-toolbar__primary,
+html[data-olms-dark="true"] .tox .tox-toolbar__overflow,
+html[data-olms-dark="true"] .tox:not(.tox-tinymce-inline) .tox-editor-header,
+html[data-olms-dark="true"] .tox .tox-statusbar,
+html[data-olms-dark="true"] .assignment-student-header,
+html[data-olms-dark="true"] .submission-details-comments .comments,
+html[data-olms-dark="true"] .discussion_entry,
+html[data-olms-dark="true"] .discussion-entries .entry,
+html[data-olms-dark="true"] .ic-discussion-row,
+html[data-olms-dark="true"] .pinned-discussions-v2__wrapper,
+html[data-olms-dark="true"] .unpinned-discussions-v2__wrapper,
+html[data-olms-dark="true"] .closed-for-comments-discussions-v2__wrapper,
+html[data-olms-dark="true"] .question,
+html[data-olms-dark="true"] .question_editing,
+html[data-olms-dark="true"] .quiz-submission,
+html[data-olms-dark="true"] .rubric_container .rubric_title,
+html[data-olms-dark="true"] .item-group-container,
+html[data-olms-dark="true"] .item-group-condensed .ig-row,
+html[data-olms-dark="true"] .ig-list .ig-row,
+html[data-olms-dark="true"] .ig-list .ig-row.ig-row-empty,
+html[data-olms-dark="true"] .unpublished_courses_redesign .ic-DashboardCard__box__header,
+html[data-olms-dark="true"] #announcementWrapper > div > div,
+html[data-olms-dark="true"] .ic-notification__content {
+  background-color: var(--olms-background-0) !important;
+  color: var(--olms-text-1) !important;
+}
+
+/* Elevated surfaces (cards, inputs, buttons, headers, striped tables) */
+html[data-olms-dark="true"] .ic-DashboardCard,
+html[data-olms-dark="true"] .ic-DashboardCard__header_content,
+html[data-olms-dark="true"] .item-group-condensed .ig-header,
+html[data-olms-dark="true"] .ig-header,
+html[data-olms-dark="true"] .ic-Table.ic-Table--striped tbody tr:nth-child(odd),
+html[data-olms-dark="true"] thead th,
+html[data-olms-dark="true"] .Button,
+html[data-olms-dark="true"] .btn,
+html[data-olms-dark="true"] .ui-button,
+html[data-olms-dark="true"] .ui-state-default,
+html[data-olms-dark="true"] .question .header,
+html[data-olms-dark="true"] .discussion-reply-box,
+html[data-olms-dark="true"] .form-dialog .form-controls,
+html[data-olms-dark="true"] .outcomes-browser .outcomes-toolbar,
+html[data-olms-dark="true"] .slick-header-column,
+html[data-olms-dark="true"] .odd .slick-cell,
+html[data-olms-dark="true"] #gradebook_header,
+html[data-olms-dark="true"] #assignments-student-footer,
+html[data-olms-dark="true"] .tox .tox-menu,
+html[data-olms-dark="true"] .list-view a.active,
+html[data-olms-dark="true"] .agenda-day.agenda-today,
+html[data-olms-dark="true"] .mini_calendar .day.has_event,
+html[data-olms-dark="true"] code,
+html[data-olms-dark="true"] pre,
+html[data-olms-dark="true"] input[type="text"],
+html[data-olms-dark="true"] input[type="search"],
+html[data-olms-dark="true"] input[type="email"],
+html[data-olms-dark="true"] input[type="password"],
+html[data-olms-dark="true"] input[type="number"],
+html[data-olms-dark="true"] input[type="date"],
+html[data-olms-dark="true"] input[type="time"],
+html[data-olms-dark="true"] input[type="url"],
+html[data-olms-dark="true"] input[type="datetime-local"],
+html[data-olms-dark="true"] select,
+html[data-olms-dark="true"] textarea,
+html[data-olms-dark="true"] .uneditable-input,
+html[data-olms-dark="true"] .ac-input-box {
+  background-color: var(--olms-background-1) !important;
+  color: var(--olms-text-0) !important;
+}
+
+/* Hover / active elevated surfaces */
+html[data-olms-dark="true"] .Button:hover,
+html[data-olms-dark="true"] .btn:hover,
+html[data-olms-dark="true"] .ig-list .ig-row:hover,
+html[data-olms-dark="true"] .ic-Table.ic-Table--hover-row tbody tr:hover,
+html[data-olms-dark="true"] .dropdown-menu li > a:hover,
+html[data-olms-dark="true"] .dropdown-menu li > a:focus,
+html[data-olms-dark="true"] .ef-item-row:hover,
+html[data-olms-dark="true"] .stream-details tr:hover,
+html[data-olms-dark="true"] .stream_header:hover,
+html[data-olms-dark="true"] .context_module_item.context_module_item_hover,
+html[data-olms-dark="true"] #calendar-app .fc-month-view .fc-today,
+html[data-olms-dark="true"] .mini_calendar .day.today,
+html[data-olms-dark="true"] .Button--active,
+html[data-olms-dark="true"] .Button.active,
+html[data-olms-dark="true"] .btn.active,
+html[data-olms-dark="true"] .ui-tabs .ui-tabs-nav li.ui-tabs-active {
+  background-color: var(--olms-background-2) !important;
+}
+
+/* Preserve primary / danger / success buttons in dark mode */
+html[data-olms-dark="true"] .Button--primary,
+html[data-olms-dark="true"] .btn-primary {
+  background-color: var(--olms-links) !important;
+  color: #0b0d10 !important;
+  border-color: var(--olms-links) !important;
+}
+
+/* Borders */
+html[data-olms-dark="true"] .ic-DashboardCard,
+html[data-olms-dark="true"] .ic-Dashboard-header__layout,
+html[data-olms-dark="true"] .ic-app-nav-toggle-and-crumbs,
+html[data-olms-dark="true"] .header-bar,
+html[data-olms-dark="true"] .item-group-container,
+html[data-olms-dark="true"] .item-group-condensed .ig-header,
+html[data-olms-dark="true"] .item-group-condensed .ig-row,
+html[data-olms-dark="true"] .ig-list .ig-row,
+html[data-olms-dark="true"] .ic-Table td,
+html[data-olms-dark="true"] .ic-Table th,
+html[data-olms-dark="true"] .table td,
+html[data-olms-dark="true"] .table th,
+html[data-olms-dark="true"] .table-bordered,
+html[data-olms-dark="true"] .Button,
+html[data-olms-dark="true"] .btn,
+html[data-olms-dark="true"] .ui-widget-content,
+html[data-olms-dark="true"] .dropdown-menu,
+html[data-olms-dark="true"] .dropdown-menu .divider,
+html[data-olms-dark="true"] .fc-unthemed td,
+html[data-olms-dark="true"] .fc-unthemed th,
+html[data-olms-dark="true"] .fc-unthemed .fc-row,
+html[data-olms-dark="true"] .fc-unthemed tbody,
+html[data-olms-dark="true"] .fc-unthemed thead,
+html[data-olms-dark="true"] .fc-unthemed .fc-divider,
+html[data-olms-dark="true"] #right-side h2,
+html[data-olms-dark="true"] #right-side .h2,
+html[data-olms-dark="true"] .ic-app-footer,
+html[data-olms-dark="true"] .module-sequence-footer .module-sequence-footer-content,
+html[data-olms-dark="true"] .discussion-entries .entry,
+html[data-olms-dark="true"] .question,
+html[data-olms-dark="true"] .rubric_container td,
+html[data-olms-dark="true"] .rubric_container th,
+html[data-olms-dark="true"] .ef-directory-header,
+html[data-olms-dark="true"] .ef-header,
+html[data-olms-dark="true"] .ef-footer,
+html[data-olms-dark="true"] input[type="text"],
+html[data-olms-dark="true"] input[type="search"],
+html[data-olms-dark="true"] input[type="email"],
+html[data-olms-dark="true"] input[type="password"],
+html[data-olms-dark="true"] input[type="number"],
+html[data-olms-dark="true"] input[type="date"],
+html[data-olms-dark="true"] input[type="time"],
+html[data-olms-dark="true"] input[type="url"],
+html[data-olms-dark="true"] select,
+html[data-olms-dark="true"] textarea {
+  border-color: var(--olms-borders) !important;
+}
+
+html[data-olms-dark="true"] .ic-DashboardCard {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45) !important;
+  border: 1px solid var(--olms-borders) !important;
+}
+
+/* Text hierarchy */
+html[data-olms-dark="true"] h1,
+html[data-olms-dark="true"] h2,
+html[data-olms-dark="true"] h3,
+html[data-olms-dark="true"] h4,
+html[data-olms-dark="true"] h5,
+html[data-olms-dark="true"] h6,
+html[data-olms-dark="true"] .ic-Dashboard-header__title,
+html[data-olms-dark="true"] .ig-header .name,
+html[data-olms-dark="true"] .ig-list .ig-row a.ig-title,
+html[data-olms-dark="true"] .user_content,
+html[data-olms-dark="true"] .user_content p,
+html[data-olms-dark="true"] .user_content li,
+html[data-olms-dark="true"] .Button,
+html[data-olms-dark="true"] .btn {
+  color: var(--olms-text-0) !important;
+}
+
+html[data-olms-dark="true"] .ic-DashboardCard__header-subtitle,
+html[data-olms-dark="true"] .ic-DashboardCard__header-term,
+html[data-olms-dark="true"] .muted,
+html[data-olms-dark="true"] .ToDoSidebarItem__Info,
+html[data-olms-dark="true"] .PlannerItem-styles__due,
+html[data-olms-dark="true"] .PlannerItem-styles__score,
+html[data-olms-dark="true"] .student_assignment .context,
+html[data-olms-dark="true"] .message-list .summary {
+  color: var(--olms-text-2) !important;
+}
+
+/* Links */
+html[data-olms-dark="true"] a:not(.ic-app-header__menu-list-link):not(.Button--primary):not(.olms-btn-primary):not(.olms-card-grade),
+html[data-olms-dark="true"] #nav-tray-portal a {
+  color: var(--olms-links);
+}
+
+/* Global Navigation Sidebar */
+html[data-olms-dark="true"] .ic-app-header {
+  background: var(--olms-sidebar) !important;
+  border-right: 1px solid var(--olms-borders) !important;
+}
+html[data-olms-dark="true"] .ic-app-header__menu-list-link,
+html[data-olms-dark="true"] .ic-app-header__menu-list-link .menu-item__text,
+html[data-olms-dark="true"] .ic-app-header__menu-list-item.ic-app-header__menu-list-item--active .menu-item__text,
+html[data-olms-dark="true"] .menu-item-icon-container {
+  color: var(--olms-sidebar-text) !important;
+}
+html[data-olms-dark="true"] .ic-app-header__menu-list-link svg,
+html[data-olms-dark="true"] .ic-app-header__menu-list-item.ic-app-header__menu-list-item--active svg {
+  fill: var(--olms-sidebar-text) !important;
+}
+html[data-olms-dark="true"] .ic-app-header__menu-list-item.ic-app-header__menu-list-item--active .ic-app-header__menu-list-link,
+html[data-olms-dark="true"] .ic-app-header__menu-list-link:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+}
+html[data-olms-dark="true"] .ic-app-header__logomark-container,
+html[data-olms-dark="true"] .ic-DashboardCard__header-button,
+html[data-olms-dark="true"] .ic-app-header__secondary-navigation {
+  background: transparent !important;
+  border: none !important;
+}
+html[data-olms-dark="true"] .ic-DashboardCard__action-layout svg {
+  fill: var(--olms-text-1) !important;
+}
+html[data-olms-dark="true"] #right-side .events_list .event-details::after,
+html[data-olms-dark="true"] #right-side .events_list .todo-details::after,
+html[data-olms-dark="true"] #right-side .to-do-list .event-details::after,
+html[data-olms-dark="true"] #right-side .to-do-list .todo-details::after {
+  display: none !important;
+}
+html[data-olms-dark="true"] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+html[data-olms-dark="true"] ::-webkit-scrollbar-track {
+  background: var(--olms-background-0);
+}
+html[data-olms-dark="true"] ::-webkit-scrollbar-thumb {
+  background: var(--olms-background-2);
+  border-radius: 5px;
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Tasks Wheel & Assignment Tracker Sidebar (#olms-tasks-root)
+ * -------------------------------------------------------------------------- */
+#olms-tasks-root {
+  --tw-bg: #ffffff;
+  --tw-card-bg: #ffffff;
+  --tw-card-hover: #f8fafc;
+  --tw-text: #2d3b45;
+  --tw-muted: #5f6c75;
+  --tw-border: #dde3e7;
+  --tw-ring-track: rgba(130, 140, 150, 0.15);
+  --tw-shadow: 0 2px 6px rgba(15, 23, 42, 0.12);
+  --tw-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.18);
+
+  font-family: inherit;
+  color: var(--tw-text);
+  margin-bottom: 24px;
+  position: relative;
+  box-sizing: border-box;
+}
+
+html[data-olms-dark="true"] #olms-tasks-root {
+  --tw-bg: var(--olms-background-0);
+  --tw-card-bg: var(--olms-background-1);
+  --tw-card-hover: var(--olms-background-2);
+  --tw-text: var(--olms-text-0);
+  --tw-muted: var(--olms-text-2);
+  --tw-border: var(--olms-borders);
+  --tw-ring-track: rgba(255, 255, 255, 0.11);
+  --tw-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  --tw-shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+#olms-tasks-root * {
+  box-sizing: border-box;
+}
+
+.olms-tw-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--tw-border);
+  margin-bottom: 8px;
+}
+
+.olms-tw-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--tw-text) !important;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.olms-tw-period-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.olms-tw-nav-btn {
+  background: transparent !important;
+  border: none !important;
+  color: var(--tw-muted) !important;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+.olms-tw-nav-btn:hover {
+  background: var(--tw-ring-track) !important;
+  color: var(--tw-text) !important;
+}
+
+.olms-tw-range {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tw-text);
+  white-space: nowrap;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.olms-tw-range:hover {
+  background: var(--tw-ring-track);
+}
+
+.olms-tw-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.olms-tw-period-pills {
+  display: inline-flex;
+  background: var(--tw-ring-track);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.olms-tw-period-pill {
+  border: none !important;
+  background: transparent !important;
+  color: var(--tw-muted) !important;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.olms-tw-period-pill.active {
+  background: var(--tw-card-bg) !important;
+  color: var(--tw-text) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.olms-tw-today-btn {
+  border: 1px solid var(--tw-border) !important;
+  background: var(--tw-card-bg) !important;
+  color: var(--tw-text) !important;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.olms-tw-today-btn:hover {
+  background: var(--tw-card-hover) !important;
+}
+
+/* Course Dropdown */
+.olms-tw-dropdown-wrap {
+  position: relative;
+  margin-bottom: 8px;
+}
+
+.olms-tw-dropdown-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--tw-card-bg) !important;
+  border: 1px solid var(--tw-border) !important;
+  border-radius: 6px;
+  color: var(--tw-text) !important;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.olms-tw-dropdown-trigger:hover {
+  background: var(--tw-card-hover) !important;
+}
+
+.olms-tw-dropdown-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.olms-tw-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.olms-tw-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: var(--tw-card-bg);
+  border: 1px solid var(--tw-border);
+  border-radius: 7px;
+  box-shadow: var(--tw-shadow-hover);
+  z-index: 50;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  display: none;
+}
+
+.olms-tw-dropdown-menu.open {
+  display: block;
+}
+
+.olms-tw-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none !important;
+  background: transparent !important;
+  color: var(--tw-text) !important;
+  font-size: 12.5px;
+  border-radius: 5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.olms-tw-dropdown-item:hover,
+.olms-tw-dropdown-item.selected {
+  background: var(--tw-ring-track) !important;
+}
+
+.olms-tw-dropdown-item-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.olms-tw-dropdown-count {
+  font-size: 11px;
+  color: var(--tw-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* Concentric Radial Progress Wheel */
+.olms-tw-wheel-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0 8px;
+  user-select: none;
+}
+
+.olms-tw-wheel-svg {
+  display: block;
+  overflow: visible;
+}
+
+.olms-tw-ring-group {
+  cursor: pointer;
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+
+.olms-tw-ring-group:hover {
+  filter: brightness(1.12);
+}
+
+.olms-tw-ring-group.dimmed {
+  opacity: 0.2;
+}
+
+.olms-tw-ring-bg {
+  fill: none;
+}
+
+.olms-tw-ring-fg {
+  fill: none;
+  stroke-linecap: round;
+  transform-origin: center;
+  transform: rotate(-90deg);
+  transition: stroke-dashoffset 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.olms-tw-wheel-center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  width: 98px;
+  pointer-events: none;
+}
+
+.olms-tw-wheel-pct {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.olms-tw-wheel-sub {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.olms-tw-wheel-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tw-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+/* Subject Legend Chips below wheel */
+.olms-tw-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.olms-tw-legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--tw-border) !important;
+  background: var(--tw-card-bg) !important;
+  color: var(--tw-text) !important;
+  cursor: pointer;
+  max-width: 125px;
+  transition: transform 0.12s, border-color 0.15s;
+}
+
+.olms-tw-legend-chip:hover {
+  transform: translateY(-1px);
+}
+
+.olms-tw-legend-chip.active {
+  box-shadow: 0 0 0 1.5px currentColor;
+}
+
+.olms-tw-legend-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Sub-tabs (Unfinished / Completed / Announcements) */
+.olms-tw-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--tw-border);
+  margin: 6px 0 8px;
+  gap: 2px;
+}
+
+.olms-tw-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 4px;
+  font-size: 12px;
+  font-weight: 700;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  color: var(--tw-muted) !important;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+  white-space: nowrap;
+}
+
+.olms-tw-tab:hover {
+  color: var(--tw-text) !important;
+}
+
+.olms-tw-tab.active {
+  color: var(--tw-text) !important;
+  border-bottom-color: var(--olms-links) !important;
+}
+
+.olms-tw-tab-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--tw-ring-track);
+  color: var(--tw-text);
+  line-height: 1.3;
+}
+
+/* Date Group Headings */
+.olms-tw-date-heading {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tw-muted);
+  margin: 10px 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.olms-tw-date-heading.overdue {
+  color: var(--olms-danger);
+}
+
+/* Task Cards (matching Tasks for Canvas signature look) */
+.olms-tw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.olms-tw-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-height: 64px;
+  background: var(--tw-card-bg);
+  border-radius: 6px;
+  box-shadow: var(--tw-shadow);
+  transition: box-shadow 0.18s ease, transform 0.18s ease, opacity 0.25s ease;
+  overflow: visible;
+}
+
+.olms-tw-card:hover {
+  box-shadow: var(--tw-shadow-hover);
+  transform: translateY(-1px);
+}
+
+.olms-tw-card.leaving {
+  opacity: 0;
+  transform: translateX(16px);
+}
+
+.olms-tw-card-bar {
+  width: 38px;
+  min-width: 38px;
+  border-radius: 6px 0 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.olms-tw-card-bar svg {
+  width: 20px;
+  height: 20px;
+  fill: #ffffff;
+}
+
+.olms-tw-card-body {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px 7px 9px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.olms-tw-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.olms-tw-card-course {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.olms-tw-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.olms-tw-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none !important;
+  background: transparent !important;
+  color: var(--tw-muted) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.15s, color 0.15s;
+}
+
+.olms-tw-icon-btn:hover {
+  background: var(--tw-ring-track) !important;
+  color: var(--tw-text) !important;
+}
+
+.olms-tw-icon-btn.check:hover {
+  color: var(--olms-success) !important;
+}
+
+.olms-tw-icon-btn.del:hover {
+  color: var(--olms-danger) !important;
+}
+
+.olms-tw-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--tw-text) !important;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.3;
+  display: block;
+}
+
+.olms-tw-card-title:hover {
+  text-decoration: underline;
+}
+
+.olms-tw-card-meta {
+  font-size: 11px;
+  color: var(--tw-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.olms-tw-card-meta strong {
+  color: var(--tw-text);
+  font-weight: 700;
+}
+
+.olms-tw-card-meta .olms-due-badge {
+  display: inline-block;
+  background: var(--olms-danger);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-weight: 700;
+  font-size: 10px;
+  margin-right: 4px;
+}
+
+/* Hover Preview Popover */
+.olms-hover-preview {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 12px);
+  width: 320px;
+  max-height: 220px;
+  overflow: hidden;
+  background: var(--tw-card-bg);
+  color: var(--tw-text);
+  border: 1px solid var(--tw-border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  z-index: 200;
+  pointer-events: none;
+  display: none;
+}
+
+.olms-hover-preview.visible {
+  display: block;
+}
+
+.olms-hover-preview-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 6px;
+  color: var(--tw-text);
+}
+
+.olms-hover-preview-body {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tw-muted);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Empty state & View More */
+.olms-tw-empty {
+  text-align: center;
+  padding: 16px 10px;
+  font-size: 12.5px;
+  color: var(--tw-muted);
+}
+
+.olms-tw-view-more {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--olms-links) !important;
+  cursor: pointer;
+  background: none !important;
+  border: none !important;
+  padding: 2px 0;
+}
+
+/* Create Task Button & Inline Form */
+.olms-tw-add-btn {
+  width: 100%;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--tw-border) !important;
+  background: transparent !important;
+  color: var(--tw-muted) !important;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: all 0.15s;
+}
+
+.olms-tw-add-btn:hover {
+  border-color: var(--olms-links) !important;
+  color: var(--tw-text) !important;
+  background: var(--tw-ring-track) !important;
+}
+
+.olms-tw-create-form {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 7px;
+  background: var(--tw-card-bg);
+  border: 1px solid var(--tw-border);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.olms-tw-create-form input,
+.olms-tw-create-form select {
+  width: 100% !important;
+  height: 32px !important;
+  padding: 4px 8px !important;
+  font-size: 12.5px !important;
+  border-radius: 5px !important;
+  border: 1px solid var(--tw-border) !important;
+  background: var(--tw-bg) !important;
+  color: var(--tw-text) !important;
+  margin: 0 !important;
+}
+
+.olms-tw-create-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.olms-tw-create-row input {
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  font-size: 11.5px !important;
+  padding: 4px 6px !important;
+}
+
+.olms-tw-create-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.olms-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1 !important;
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.olms-btn:hover {
+  background: #eef2f6 !important;
+}
+
+html[data-olms-dark="true"] .olms-btn {
+  border-color: var(--olms-borders) !important;
+  background: var(--olms-background-2) !important;
+  color: var(--olms-text-0) !important;
+}
+
+html[data-olms-dark="true"] .olms-btn:hover {
+  background: #363942 !important;
+}
+
+.olms-btn-primary,
+html[data-olms-dark="true"] .olms-btn-primary {
+  background: var(--olms-links) !important;
+  border-color: var(--olms-links) !important;
+  color: #0b0d10 !important;
+}
+
+/* Confetti Layer */
+.olms-confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 99999;
+  overflow: hidden;
+}
+
+.olms-confetti-piece {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  animation: olms-confetti-fall 1.15s cubic-bezier(0.15, 0.7, 0.3, 1) forwards;
+}
+
+@keyframes olms-confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) rotate(var(--rot)) scale(0.6);
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Better Canvas Dashboard Features (Card Assignments, Grades, Notes, GPA)
+ * -------------------------------------------------------------------------- */
+.olms-card-grade {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: rgba(255, 255, 255, 0.94) !important;
+  color: #1f2937 !important;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  text-decoration: none !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  z-index: 3;
+  transition: opacity 0.2s ease, transform 0.15s ease;
+}
+
+html[data-olms-dark="true"] .olms-card-grade {
+  background: rgba(22, 22, 24, 0.9) !important;
+  color: var(--olms-text-0) !important;
+  border: 1px solid var(--olms-borders);
+}
+
+.olms-card-grade:hover {
+  transform: scale(1.04);
+}
+
+.olms-card-grade.olms-hover-only {
+  opacity: 0;
+}
+
+.ic-DashboardCard:hover .olms-card-grade.olms-hover-only {
+  opacity: 1;
+}
+
+.olms-card-assignments {
+  border-top: 1px solid rgba(128, 128, 128, 0.18);
+  padding: 6px 0 8px;
+  font-size: 12.5px;
+}
+
+.olms-card-assignments-hdr {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 16px 4px;
+  opacity: 0.7;
+}
+
+.olms-card-due-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 16px;
+  transition: background 0.15s;
+}
+
+.olms-card-due-row:hover {
+  background: rgba(128, 128, 128, 0.1);
+}
+
+.olms-card-due-row.completed .olms-card-due-link {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+
+.olms-card-due-link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: none;
+  color: inherit !important;
+  font-weight: 500;
+}
+
+.olms-card-due-link:hover {
+  text-decoration: underline;
+}
+
+.olms-card-due-date {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.14);
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.olms-card-due-date.overdue {
+  background: var(--olms-danger);
+  color: #ffffff;
+}
+
+.olms-card-due-empty {
+  padding: 2px 16px 4px;
+  opacity: 0.55;
+  font-size: 12px;
+}
+
+/* Dashboard Notes */
+.olms-dashboard-notes-wrap {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: var(--olms-radius);
+  border: 1px solid #d5dce0;
+  background: #ffffff;
+}
+
+html[data-olms-dark="true"] .olms-dashboard-notes-wrap {
+  background: var(--olms-background-1);
+  border-color: var(--olms-borders);
+}
+
+.olms-dashboard-notes-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.7;
+  margin: 0 0 6px;
+}
+
+.olms-dashboard-notes {
+  width: 100%;
+  min-height: 68px;
+  border: 1px solid rgba(128, 128, 128, 0.22) !important;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+/* GPA Calculator Card & Inline Panel */
+.olms-gpa-card {
+  width: 262px;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: space-between;
+  vertical-align: top;
+  margin: 36px 0 0 36px;
+  padding: 16px;
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+  box-sizing: border-box;
+}
+
+html[data-olms-dark="true"] .ic-DashboardCard__header-title span {
+  color: var(--olms-text-0) !important;
+}
+
+html[data-olms-dark="true"] .olms-gpa-card,
+html[data-olms-dark="true"] .olms-gpa-editor {
+  background: var(--olms-background-1);
+  border: 1px solid var(--olms-borders);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.olms-gpa-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 0 0 10px;
+}
+
+.olms-gpa-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.olms-gpa-metric-val {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.olms-gpa-metric-lbl {
+  font-size: 11px;
+  opacity: 0.7;
+  margin-top: 2px;
+}
+
+.olms-gpa-editor {
+  margin: 12px 0 20px;
+  padding: 16px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #d5dce0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.olms-gpa-row {
+  display: grid;
+  grid-template-columns: 34px 1fr 84px 76px 128px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+  font-size: 13px;
+}
+
+.olms-gpa-row:last-child {
+  border-bottom: none;
+}
+
+.olms-gpa-letter {
+  font-weight: 800;
+  font-size: 14px;
+  text-align: center;
+}
+
+.olms-gpa-row input,
+.olms-gpa-row select {
+  height: 28px !important;
+  padding: 2px 6px !important;
+  margin: 0 !important;
+  font-size: 12.5px !important;
+  border-radius: 4px !important;
+}
+
+/* Due-Soon Toast Reminders */
+#olms-reminders {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 9500;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 340px;
+}
+
+.olms-reminder-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #ffffff;
+  color: #1f2937;
+  border: 1px solid #d5dce0;
+  border-left: 4px solid var(--olms-danger);
+  border-radius: 8px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+html[data-olms-dark="true"] .olms-reminder-toast {
+  background: var(--olms-background-1);
+  color: var(--olms-text-0);
+  border-color: var(--olms-borders);
+  border-left-color: var(--olms-danger);
+}
+
+/* --------------------------------------------------------------------------
+ * 5. Global Nav Trigger & Settings Slide-Over Drawer (#olms-bc-drawer)
+ * -------------------------------------------------------------------------- */
+#olms-nav-better-canvas .menu-item-icon-container svg {
+  width: 24px;
+  height: 24px;
+}
+
+#olms-bc-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 10000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+#olms-bc-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#olms-bc-drawer {
+  --dr-bg: #ffffff;
+  --dr-surface: #f4f6f8;
+  --dr-border: #dce1e6;
+  --dr-text: #1c242b;
+  --dr-muted: #5d6974;
+  --dr-accent: #0f7ab4;
+
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 420px;
+  max-width: 94vw;
+  height: 100vh;
+  background: var(--dr-bg);
+  color: var(--dr-text);
+  z-index: 10001;
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.3);
+  transform: translateX(100%);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex;
+  flex-direction: column;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+html[data-olms-dark="true"] #olms-bc-drawer {
+  --dr-bg: var(--olms-background-0);
+  --dr-surface: var(--olms-background-1);
+  --dr-border: var(--olms-borders);
+  --dr-text: var(--olms-text-0);
+  --dr-muted: var(--olms-text-2);
+  --dr-accent: var(--olms-links);
+}
+
+#olms-bc-drawer.open {
+  transform: translateX(0);
+}
+
+#olms-bc-drawer * {
+  box-sizing: border-box;
+}
+
+.olms-dr-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--dr-border);
+}
+
+.olms-dr-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dr-text) !important;
+}
+
+.olms-dr-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(86, 202, 240, 0.16);
+  color: var(--dr-accent);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.olms-dr-close {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: none !important;
+  background: transparent !important;
+  color: var(--dr-muted) !important;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.olms-dr-close:hover {
+  background: var(--dr-surface) !important;
+  color: var(--dr-text) !important;
+}
+
+.olms-dr-tabs {
+  display: flex;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--dr-border);
+  gap: 4px;
+}
+
+.olms-dr-tab {
+  flex: 1;
+  padding: 10px 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  color: var(--dr-muted) !important;
+  cursor: pointer;
+}
+
+.olms-dr-tab.active {
+  color: var(--dr-accent) !important;
+  border-bottom-color: var(--dr-accent) !important;
+}
+
+.olms-dr-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 18px 28px;
+}
+
+.olms-dr-section {
+  background: var(--dr-surface);
+  border: 1px solid var(--dr-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.olms-dr-section-title {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dr-muted);
+  margin: 0 0 10px;
+}
+
+.olms-dr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.olms-dr-row + .olms-dr-row {
+  border-top: 1px solid rgba(128, 128, 128, 0.12);
+}
+
+.olms-dr-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dr-text);
+}
+
+.olms-dr-desc {
+  font-size: 11.5px;
+  color: var(--dr-muted);
+  margin-top: 1px;
+}
+
+/* Toggle Switch */
+.olms-switch {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.olms-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+
+.olms-switch-track {
+  position: absolute;
+  inset: 0;
+  background: rgba(128, 128, 128, 0.35);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.18s;
+}
+
+.olms-switch-track::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: 3px;
+  top: 3px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.18s;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.olms-switch input:checked + .olms-switch-track {
+  background: var(--dr-accent);
+}
+
+.olms-switch input:checked + .olms-switch-track::after {
+  transform: translateX(16px);
+}
+
+/* Preset Swatches & Palettes */
+.olms-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.olms-preset-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--dr-border) !important;
+  background: var(--dr-bg) !important;
+  color: var(--dr-text) !important;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.olms-preset-btn:hover {
+  border-color: var(--dr-accent) !important;
+}
+
+.olms-swatches {
+  display: flex;
+  gap: 3px;
+}
+
+.olms-swatch {
+  height: 14px;
+  flex: 1;
+  border-radius: 3px;
+  border: 1px solid rgba(128, 128, 128, 0.25);
+}
+
+.olms-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.olms-color-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.olms-color-item input[type="color"] {
+  width: 34px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: 1px solid var(--dr-border) !important;
+  border-radius: 4px !important;
+  cursor: pointer;
+}
+
+.olms-dr-input,
+.olms-dr-select,
+.olms-dr-textarea {
+  width: 100% !important;
+  padding: 6px 9px !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--dr-border) !important;
+  background: var(--dr-bg) !important;
+  color: var(--dr-text) !important;
+  font-size: 12.5px !important;
+  margin: 0 !important;
+}
+
+.olms-dr-textarea {
+  min-height: 96px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}
+
+.olms-dr-range-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.olms-dr-range-row input[type="range"] {
+  flex: 1;
+}
+
+.olms-card-edit-item {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--dr-bg);
+  border: 1px solid var(--dr-border);
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.olms-card-edit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}

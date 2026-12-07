@@ -84,4 +84,8 @@
   <% end -%>
   <% if @include_recaptcha %><script src="https://www.google.com/recaptcha/api.js?render=explicit&hl=<%= I18n.locale %>" async></script><% end %>
   <% deferred_js_bundle :usage_metrics if (load_usage_metrics? || load_consented_usage_metrics?) %>
+  <%# OpenLMS: built-in Better Canvas + Tasks Wheel enhancements %>
+  <script src="/openlms/better-canvas-early.js"></script>
+  <link rel="stylesheet" href="/openlms/better-canvas.css" media="all">
+  <script src="/openlms/better-canvas.js" defer></script>
 </head>
