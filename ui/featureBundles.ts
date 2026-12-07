@@ -23,6 +23,7 @@ const featureBundles: {
   accessibility_checker: () => import('./features/accessibility/accessibility_checker/index'),
   accessibility_course_statistics: () =>
     import('./features/accessibility/accessibility_course_statistics/index'),
+  account_notification_settings: () => import('./features/account_notification_settings/index'),
   account_settings: () => import('./features/account_settings/index'),
   ai_experiences_show: () => import('./features/ai_experiences_show/index'),
   announcements_on_home_page: () => import('./features/announcements_on_home_page/index'),

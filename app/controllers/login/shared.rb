@@ -54,6 +54,12 @@ module Login::Shared
     end
   end
 
+  # OpenLMS single-user mode: there is no account to sign in to or out of,
+  # so send login and logout pages back to the dashboard.
+  def skip_sign_in_for_single_user
+    redirect_to dashboard_url if OpenLms.single_user? && @current_user
+  end
+
   def reset_session_for_login
     reset_session_saving_keys(:return_to,
                               :oauth,

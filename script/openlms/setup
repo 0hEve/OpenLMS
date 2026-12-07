@@ -4,7 +4,8 @@
 #   script/openlms/setup            # everything
 #   script/openlms/setup deps       # brew + gems + node packages only
 #   script/openlms/setup config     # render config files only
-#   script/openlms/setup db         # database + first admin only
+#   script/openlms/setup db         # database + AI professor + student only
+#   script/openlms/setup identities # student + AI professor logins and tokens only
 #   script/openlms/setup assets     # compile optimized js/css only
 #
 # Safe to re-run: every step checks whether it is already done.
@@ -98,15 +99,19 @@ setup_db() {
     say "Database $db exists; running pending migrations"
     bundle exec rake db:migrate
   else
-    say "Creating database $db and the first admin (this takes a few minutes)"
+    say "Creating database $db and the AI professor admin (this takes a few minutes)"
     bundle exec rake db:create
-    CANVAS_LMS_ADMIN_EMAIL="${OPENLMS_ADMIN_EMAIL:-you@openlms.local}" \
+    CANVAS_LMS_ADMIN_EMAIL="${OPENLMS_PROFESSOR_EMAIL:-professor@openlms.local}" \
     CANVAS_LMS_ADMIN_PASSWORD="$OPENLMS_ADMIN_PASSWORD" \
     CANVAS_LMS_ACCOUNT_NAME="${OPENLMS_ACCOUNT_NAME:-OpenLMS}" \
     CANVAS_LMS_STATS_COLLECTION=opt_out \
       bundle exec rake db:initial_setup
   fi
-  say "Desktop sign-in token"
+  setup_identities
+}
+
+setup_identities() {
+  say "Student and AI professor identities"
   OPENLMS_USER_NAME="${OPENLMS_USER_NAME:-$(id -F 2>/dev/null || echo You)}" \
   OPENLMS_LOCALE="${OPENLMS_LOCALE:-en}" \
     bundle exec rails runner script/openlms/ensure_tokens.rb
@@ -126,6 +131,12 @@ case "$step" in
   deps) setup_deps ;;
   config) write_config ;;
   db) setup_db ;;
+  identities)
+    write_config
+    start_backing_services
+    trap stop_backing_services EXIT
+    setup_identities
+    ;;
   assets) setup_assets ;;
   all)
     setup_deps
@@ -133,5 +144,5 @@ case "$step" in
     setup_assets
     say "Done. Open OpenLMS from your Dock (or install it with desktop/scripts/install-app.sh)."
     ;;
-  *) echo "usage: script/openlms/setup [deps|config|db|assets|all]" >&2; exit 64 ;;
+  *) echo "usage: script/openlms/setup [deps|config|db|identities|assets|all]" >&2; exit 64 ;;
 esac

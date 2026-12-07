@@ -21,7 +21,7 @@ import {useScope as createI18nScope} from '@canvas/i18n'
 import {List} from '@instructure/ui-list'
 import {Link} from '@instructure/ui-link'
 import {Spinner} from '@instructure/ui-spinner'
-import LogoutButton from '../LogoutButton'
+import LogoutButton, {hasLogout} from '../LogoutButton'
 import HighContrastModeToggle from '../trays/HighContrastModeToggle'
 import {ActiveText} from './utils'
 import profileQuery from '../queries/profileQuery'
@@ -52,9 +52,11 @@ export default function CoursesList() {
             </Link>
           </List.Item>
         ))}
-      <List.Item>
-        <LogoutButton />
-      </List.Item>
+      {hasLogout() && (
+        <List.Item>
+          <LogoutButton />
+        </List.Item>
+      )}
       <List.Item>
         <HighContrastModeToggle isMobile={true} />
       </List.Item>

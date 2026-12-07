@@ -165,6 +165,8 @@ export interface EnvCommon {
   LTI_LAUNCH_FRAME_ALLOWANCES: string[]
   LTI_TOOL_SCOPES?: {[key: string]: string[]}
   DEEP_LINKING_POST_MESSAGE_ORIGIN: string
+  /** OpenLMS single-user mode: no sign-in or sign-out surfaces */
+  OPENLMS_SINGLE_USER?: boolean
   CAREER_THEME_URL?: string
   CAREER_DARK_THEME_URL?: string
   comment_library_suggestions_enabled: boolean

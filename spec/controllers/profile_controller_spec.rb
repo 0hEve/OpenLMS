@@ -586,4 +586,63 @@ describe ProfileController do
       end
     end
   end
+
+  context "in OpenLMS single-user mode" do
+    before do
+      allow(OpenLms).to receive(:single_user?).and_return(true)
+    end
+
+    describe "GET communication" do
+      it "does not ask a remember-me session for its password" do
+        user_session(@user)
+        session[:used_remember_me_token] = true
+        get "communication"
+        expect(response).to be_successful
+      end
+
+      it "still asks for a password when single-user mode is off" do
+        allow(OpenLms).to receive(:single_user?).and_return(false)
+        user_session(@user)
+        session[:used_remember_me_token] = true
+        get "communication"
+        expect(response).to redirect_to(login_url)
+      end
+    end
+
+    describe "GET settings" do
+      before do
+        allow(OpenLms).to receive(:local_pseudonym).and_return(@pseudonym)
+      end
+
+      it "signs a local request in as the local learner" do
+        allow(OpenLms).to receive(:local_request?).and_return(true)
+        get "settings"
+        expect(response).to be_successful
+        expect(assigns[:current_user]).to eql(@user)
+      end
+
+      it "sends a non-local request to the login page" do
+        allow(OpenLms).to receive(:local_request?).and_return(false)
+        get "settings"
+        expect(response).to redirect_to(login_url)
+      end
+
+      context "with rendered views" do
+        render_views
+
+        it "hides login/integration sections without triggering the email verification banner" do
+          allow(OpenLms).to receive(:local_request?).and_return(true)
+          get "settings"
+
+          expect(response).to be_successful
+          expect(response.body).not_to include("verify your email address")
+          expect(response.body).not_to include("Ways to Log In")
+          expect(response.body).not_to include("Web Services")
+          expect(response.body).not_to include("Approved Integrations")
+          expect(response.body).to include("profile_pic_dialog")
+          expect(response.body).to include("Feature Options")
+        end
+      end
+    end
+  end
 end

@@ -25,8 +25,18 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
 
 - **Your data stays put.** Database, uploaded files, logs and per-install secrets live in
   `~/Library/Application Support/OpenLMS`. Deleting the app keeps your data.
-- **Auto sign-in.** Setup issues an API token for your account. On launch the app trades
-  it for a browser session through `GET /login/session_token`, so you never see a login form.
+- **You are the student; the AI is the professor.** Setup (`script/openlms/ensure_tokens.rb`)
+  keeps two local identities:
+  - `student@openlms.local` is you. It has no admin roles, so Canvas shows the learner view.
+  - `professor@openlms.local` ("AI Professor") is the account admin that authors courses
+    and grades. Its API token lives in `tokens/professor.token` for the local AI agent runtime.
+
+  Older installs move their single admin (`you@openlms.local`) to the student login on the
+  next launch and keep all their data.
+- **No sign-in.** `script/openlms/run web` turns on single-user mode (`OPENLMS_SINGLE_USER=1`,
+  see `lib/open_lms.rb`): every request to `localhost`/`127.0.0.1` runs as the student, so
+  there is no login page, Logout button or password re-prompt. The login code is still there;
+  run with `OPENLMS_SINGLE_USER=0` to bring Canvas accounts back.
 - **Clean shutdown.** Quitting the app stops every service it started (plus any running
   on-demand job worker). If a port is already open when you launch, the app reuses it and
   leaves it running on quit.
@@ -70,7 +80,7 @@ Yarn 1, `PGGSSENCMODE=disable`, ports, secrets).
 
 | Path | What |
 |---|---|
-| `script/openlms/` | `env.sh`, `setup`, `run`, `worker.rb`, `ensure_tokens.rb` |
+| `script/openlms/` | `env.sh`, `setup`, `run`, `worker.rb`, `ensure_tokens.rb` (student + AI professor) |
 | `config/openlms/` | local config templates (`database`, `redis`, `logging`, `dynamic_settings`, etc.) |
 | `config/environments/development-openlms.rb` | local Rails performance tuning (cached classes, lean middleware) |
 | `config/initializers/openlms_jobs.rb` | on-demand background job worker trigger |

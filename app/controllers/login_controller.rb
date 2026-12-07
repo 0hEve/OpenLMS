@@ -22,6 +22,7 @@ class LoginController < ApplicationController
   include Login::Shared
 
   before_action :forbid_on_files_domain, except: :clear_file_session
+  before_action :skip_sign_in_for_single_user, only: %i[new destroy logout_landing]
   before_action :run_login_hooks, only: :new
   before_action :fix_ms_office_redirects, only: :new
   skip_before_action :require_reacceptance_of_terms

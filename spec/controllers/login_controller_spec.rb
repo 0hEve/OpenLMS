@@ -304,4 +304,34 @@ describe LoginController do
       expect(response).to render_template(:logout_confirm)
     end
   end
+
+  context "in OpenLMS single-user mode" do
+    before do
+      allow(OpenLms).to receive(:single_user?).and_return(true)
+      user_session(user_with_pseudonym(active: true))
+    end
+
+    describe "GET new" do
+      it "redirects to the dashboard, even for a remember-me session" do
+        session[:used_remember_me_token] = true
+        get "new"
+        expect(response).to redirect_to(dashboard_url)
+      end
+    end
+
+    describe "DELETE destroy" do
+      it "redirects to the dashboard without logging out" do
+        delete "destroy"
+        expect(response).to redirect_to(dashboard_url)
+        expect(@user.reload.last_logged_out).to be_nil
+      end
+    end
+
+    describe "GET logout_landing" do
+      it "redirects to the dashboard instead of asking to log out" do
+        get "logout_landing"
+        expect(response).to redirect_to(dashboard_url)
+      end
+    end
+  end
 end

@@ -25,6 +25,7 @@ class Login::CanvasController < ApplicationController
 
   before_action :validate_auth_type
   before_action :forbid_on_files_domain
+  before_action :skip_sign_in_for_single_user, only: %i[new create]
   before_action :run_login_hooks, only: [:new, :create]
   before_action :fix_ms_office_redirects, only: :new
   skip_before_action :require_user, only: %i[new create]

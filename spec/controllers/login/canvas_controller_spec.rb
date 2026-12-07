@@ -863,4 +863,18 @@ describe Login::CanvasController do
       end
     end
   end
+
+  context "in OpenLMS single-user mode" do
+    before do
+      allow(OpenLms).to receive(:single_user?).and_return(true)
+      user_session(user_with_pseudonym(active: true))
+    end
+
+    describe "GET new" do
+      it "redirects to the dashboard instead of showing the login form" do
+        get "new"
+        expect(response).to redirect_to(dashboard_url)
+      end
+    end
+  end
 end

@@ -245,6 +245,8 @@ module AuthenticationMethods
         end
       end
 
+      load_pseudonym_for_single_user unless @current_pseudonym
+
       if params[:login_success] == "1" && !@current_pseudonym
         # they just logged in successfully, but we can't find the pseudonym now?
         # sounds like somebody hates cookies.
@@ -344,6 +346,21 @@ module AuthenticationMethods
     @current_user
   end
   private :load_user
+
+  # OpenLMS single-user mode: sign local requests in as the local learner
+  # instead of sending them to a login page. See lib/open_lms.rb.
+  def load_pseudonym_for_single_user
+    return unless OpenLms.single_user? && OpenLms.local_request?(request)
+
+    pseudonym = OpenLms.local_pseudonym
+    return unless pseudonym
+
+    @pseudonym_session = PseudonymSession.new(pseudonym)
+    @pseudonym_session.non_explicit_session = true
+    @pseudonym_session.save!
+    @current_pseudonym = pseudonym
+  end
+  private :load_pseudonym_for_single_user
 
   def require_user
     if @current_user && @current_pseudonym
