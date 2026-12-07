@@ -103,6 +103,15 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 ### Files
 - `list_files` / `upload_file` (handles Canvas's 3-step upload from local `file_path` or inline `content`) / `delete_file`
 
+### Document Inspection & Semantic Annotations (Agent-First DocViewer)
+- `inspect_document` — Extract structured per-page text, line indices, normalized bounding boxes, and live viewer URL from any uploaded PDF/text/Office file (pass `file_id` OR `course_id` + `assignment_id` to inspect a student's submission attachment directly)
+- `list_document_annotations` — List active AI Faculty annotations and threaded learner replies on a file or submission
+- `annotate_document` — Create a semantic quote-anchored annotation (`highlight`, `strikeout`, `point`, `area`, `freetext`, `ink`, or `comment_reply`) with optional `category` (`praise`, `rubric`, `suggestion`, `issue`, `question`) and `rubric_criterion` — OpenLMS resolves `quote` to exact normalized PDF coordinates automatically
+- `batch_annotate_document` — Apply an entire rubric grading or study annotation pass in one atomic call (supports `replace_mine: true` for clean re-runs)
+- `update_document_annotation` / `delete_document_annotation` — Edit, re-anchor, or delete existing annotations
+
+Interactive local MCP + DocViewer simulator (while OpenLMS is running): `http://localhost:3939/openlms_docviewer/simulator`
+
 ## Testing
 
 ```bash

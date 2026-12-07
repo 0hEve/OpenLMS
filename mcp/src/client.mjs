@@ -250,6 +250,11 @@ export class OpenLMSClient {
     return data;
   }
 
+  async patch(apiPath, body, query) {
+    const { data } = await this.request("PATCH", apiPath, { body, query });
+    return data;
+  }
+
   async delete(apiPath, query, body) {
     const { data } = await this.request("DELETE", apiPath, { query, body });
     return data;

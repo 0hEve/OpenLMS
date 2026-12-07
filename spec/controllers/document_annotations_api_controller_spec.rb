@@ -112,4 +112,63 @@ describe DocumentAnnotationsApiController do
          as: :json
     expect(response).to have_http_status(:created)
   end
+
+  it "extracts document_map and resolves semantic quote-anchored and batch annotations" do
+    text_att = attachment_model(
+      context: @course,
+      display_name: "solution.txt",
+      uploaded_data: stub_file_data(
+        "solution.txt",
+        "Problem 1: Merge Sort\nThe recurrence is T(n) = 2T(n/2) + O(n).\nBy Master Theorem Case 2, T(n) = Theta(n log n).\n",
+        "text/plain"
+      )
+    )
+    user_session(@teacher)
+
+    get :document_map, params: { file_id: text_att.id }, as: :json
+    expect(response).to be_successful
+    expect(response.parsed_body["page_count"]).to eq(1)
+    expect(response.parsed_body["pages"].first["text"]).to include("Master Theorem Case 2")
+
+    post :create,
+         params: {
+           file_id: text_att.id,
+           annotation_type: "highlight",
+           quote: "T(n) = 2T(n/2) + O(n)",
+           category: "praise",
+           rubric_criterion: "Recurrence Setup",
+           contents: "Exact recurrence!"
+         },
+         as: :json
+    expect(response).to have_http_status(:created)
+    body = response.parsed_body
+    expect(body["color"]).to eq("#16A34A")
+    expect(body["geometry"]["rects"]).to be_present
+    expect(body["geometry"]["category"]).to eq("praise")
+    expect(body["geometry"]["rubric_criterion"]).to eq("Recurrence Setup")
+
+    post :batch_create,
+         params: {
+           file_id: text_att.id,
+           replace_mine: true,
+           annotations: [
+             {
+               annotation_type: "point",
+               quote: "Merge Sort",
+               category: "rubric",
+               contents: "Clear title"
+             },
+             {
+               annotation_type: "area",
+               quote: "Master Theorem Case 2",
+               category: "suggestion",
+               contents: "State why a=2, b=2 gives c_crit=1"
+             }
+           ]
+         },
+         as: :json
+    expect(response).to have_http_status(:created)
+    expect(response.parsed_body["created_count"]).to eq(2)
+    expect(DocumentAnnotation.active.where(attachment: text_att).count).to eq(2)
+  end
 end

@@ -75,6 +75,9 @@
 
       <div class="dv-toolbar-group">
         <% if @viewer_config[:enableAnnotations] %>
+          <button type="button" id="dv-refresh-annotations" class="dv-btn" title="Refresh AI Annotations" aria-label="Refresh Annotations">
+            <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
           <button type="button" id="dv-toggle-sidebar" class="dv-btn active" title="Toggle Annotations Sidebar">
             <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span id="dv-sidebar-count">0</span>
@@ -94,8 +97,9 @@
       <aside id="dv-sidebar" class="dv-sidebar" aria-label="Document Annotations">
         <div class="dv-sidebar-header">
           <span>Annotations</span>
-          <span style="font-weight:400;font-size:11px;color:var(--dv-muted);"><%= @attachment.display_name %></span>
+          <span style="font-weight:400;font-size:11px;color:var(--dv-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;"><%= @attachment.display_name %></span>
         </div>
+        <div id="dv-category-filters" class="dv-filter-bar" aria-label="Filter annotations by category"></div>
         <div id="dv-sidebar-body" class="dv-sidebar-body"></div>
       </aside>
     </div>

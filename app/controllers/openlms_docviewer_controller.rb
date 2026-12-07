@@ -1,17 +1,133 @@
 # frozen_string_literal: true
 
+require "open3"
+
 class OpenlmsDocviewerController < ApplicationController
   skip_before_action :require_user
   skip_after_action :verify_same_origin_request, only: %i[asset content]
-  before_action :load_docviewer_session, except: [:asset]
+  before_action :load_docviewer_session, except: %i[asset simulator simulator_run_tool]
 
   ALLOWED_PDFJS_ASSETS = {
     "pdf.min.mjs" => "application/javascript; charset=utf-8",
     "pdf.worker.min.mjs" => "application/javascript; charset=utf-8"
   }.freeze
 
+  SIMULATOR_ALLOWED_TOOLS = %w[
+    inspect_document
+    list_document_annotations
+    annotate_document
+    batch_annotate_document
+    update_document_annotation
+    delete_document_annotation
+    list_courses
+    list_assignments
+    list_submissions
+    get_submission
+    grade_submission
+    list_files
+  ].freeze
+
   def token_auth_allowed?
     true
+  end
+
+  def simulator
+    return head :not_found unless Rails.env.development? || Rails.env.test?
+
+    @documents = load_simulator_documents
+    selected_id = params[:file_id].presence&.to_i
+    selected_sub_id = params[:submission_id].presence&.to_i
+    @selected_doc = @documents.find do |d|
+      if selected_id
+        d[:file_id] == selected_id && (selected_sub_id.nil? || d[:submission_id] == selected_sub_id)
+      else
+        d[:submission_id].present?
+      end
+    end || @documents.first
+
+    @simulator_config = {
+      documents: @documents,
+      selected: @selected_doc,
+      runToolUrl: openlms_docviewer_simulator_run_tool_path,
+      allowedTools: SIMULATOR_ALLOWED_TOOLS
+    }
+
+    render template: "openlms_docviewer/simulator", layout: false
+  end
+
+  def simulator_run_tool
+    return head :not_found unless Rails.env.development? || Rails.env.test?
+
+    tool_name = params[:tool_name].to_s
+    unless SIMULATOR_ALLOWED_TOOLS.include?(tool_name)
+      return render json: { error: "Unsupported tool: #{tool_name}" }, status: :bad_request
+    end
+
+    arguments = params[:arguments].is_a?(ActionController::Parameters) ? params[:arguments].to_unsafe_h : (params[:arguments] || {})
+    mcp_bin = Rails.root.join("mcp/bin/openlms-mcp").to_s
+    return render json: { error: "MCP server binary not found at #{mcp_bin}" }, status: :internal_server_error unless File.exist?(mcp_bin)
+
+    rpc_requests = [
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "openlms-docviewer-simulator", version: "1.0.0" }
+        }
+      },
+      {
+        jsonrpc: "2.0",
+        method: "notifications/initialized"
+      },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: tool_name,
+          arguments:
+        }
+      }
+    ]
+
+    stdin_data = "#{rpc_requests.map { |r| JSON.generate(r) }.join("\n")}\n"
+    env = {
+      "OPENLMS_URL" => request.base_url,
+      "OPENLMS_HOME" => ENV.fetch("OPENLMS_HOME", File.expand_path("~/Library/Application Support/OpenLMS"))
+    }
+
+    stdout, stderr, status = Open3.capture3(env, "node", mcp_bin, stdin_data:)
+    responses = stdout.lines.filter_map do |line|
+      JSON.parse(line)
+    rescue JSON::ParserError
+      nil
+    end
+    tool_response = responses.find { |r| r["id"] == 2 }
+
+    unless tool_response
+      return render json: {
+        error: "MCP process did not return a tool response",
+        exit_status: status.exitstatus,
+        stderr: stderr.to_s.truncate(1000)
+      }, status: :bad_gateway
+    end
+
+    text_payload = tool_response.dig("result", "content", 0, "text")
+    parsed_result = begin
+      JSON.parse(text_payload)
+    rescue StandardError
+      text_payload
+    end
+
+    render json: {
+      request: rpc_requests.last,
+      mcp_response: tool_response,
+      is_error: !!tool_response.dig("result", "isError"),
+      result: parsed_result
+    }
   end
 
   def asset
@@ -41,7 +157,9 @@ class OpenlmsDocviewerController < ApplicationController
       pdfjsWorkerUrl: openlms_docviewer_asset_path(asset: "pdf.worker.min.mjs"),
       enableAnnotations: @enable_annotations,
       readOnly: @read_only,
-      canAnnotate: @enable_annotations && !@read_only && @viewer_user.present?,
+      canAnnotate: @enable_annotations && !@read_only && @viewer_user.present? && (@can_moderate || @annotation_context.present?),
+      canReply: @enable_annotations && !@read_only && @viewer_user.present?,
+      canModerate: @can_moderate,
       currentUser: if @viewer_user
                      {
                        id: @viewer_user.id,
@@ -50,7 +168,8 @@ class OpenlmsDocviewerController < ApplicationController
                    else
                      nil
                    end,
-      colorPalette: DocumentAnnotation::COLOR_PALETTE
+      colorPalette: DocumentAnnotation::COLOR_PALETTE,
+      categoryColors: Openlms::DocumentTextExtractor::CATEGORY_COLORS
     }
 
     render template: "openlms_docviewer/show", layout: false
@@ -238,5 +357,80 @@ class OpenlmsDocviewerController < ApplicationController
   rescue => e
     Rails.logger.warn("[openlms_docviewer] failed reading attachment #{attachment.id}: #{e.message}")
     nil
+  end
+
+  def load_simulator_documents
+    viewer_user = @current_user || User.active.first
+    docs = []
+
+    Submission.active.where.not(attachment_ids: [nil, ""]).preload(:assignment, :user).order(updated_at: :desc).limit(20).each do |sub|
+      course = sub.assignment&.course
+      next if course.nil? || course.deleted?
+
+      sub.attachments.not_deleted.each do |att|
+        next unless att.canvadocable?
+
+        token = Openlms::Docviewer.sign_session(
+          "attachment_id" => att.id,
+          "user_id" => viewer_user&.id,
+          "submission_id" => sub.id,
+          "annotation_context" => nil,
+          "enable_annotations" => true,
+          "read_only" => false,
+          "can_moderate" => false,
+          "enrollment_type" => "student",
+          "anonymous_instructor_annotations" => false
+        )
+        docs << {
+          label: "[Submission] #{course.name} — #{sub.assignment.title}: #{att.display_name}",
+          kind: "submission",
+          course_id: course.id,
+          course_name: course.name,
+          assignment_id: sub.assignment_id,
+          assignment_title: sub.assignment.title,
+          submission_id: sub.id,
+          file_id: att.id,
+          display_name: att.display_name,
+          content_type: att.content_type,
+          viewer_url: openlms_docviewer_session_path(token:),
+          canvas_url: "/courses/#{course.id}/assignments/#{sub.assignment_id}/submissions/#{sub.user_id}"
+        }
+      end
+    end
+
+    Attachment.not_deleted.where(context_type: "Course").order(id: :desc).limit(25).each do |att|
+      next unless att.canvadocable?
+
+      course = Course.find_by(id: att.context_id)
+      next if course.nil? || course.deleted?
+
+      token = Openlms::Docviewer.sign_session(
+        "attachment_id" => att.id,
+        "user_id" => viewer_user&.id,
+        "submission_id" => nil,
+        "annotation_context" => nil,
+        "enable_annotations" => true,
+        "read_only" => false,
+        "can_moderate" => false,
+        "enrollment_type" => "student",
+        "anonymous_instructor_annotations" => false
+      )
+      docs << {
+        label: "[Course File] #{course.name}: #{att.display_name}",
+        kind: "course_file",
+        course_id: course.id,
+        course_name: course.name,
+        assignment_id: nil,
+        assignment_title: nil,
+        submission_id: nil,
+        file_id: att.id,
+        display_name: att.display_name,
+        content_type: att.content_type,
+        viewer_url: openlms_docviewer_session_path(token:),
+        canvas_url: "/courses/#{course.id}/files/#{att.id}"
+      }
+    end
+
+    docs
   end
 end

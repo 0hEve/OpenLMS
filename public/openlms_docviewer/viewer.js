@@ -32,6 +32,7 @@ const state = {
   annotations: [],
   selectedId: null,
   editingId: null,
+  categoryFilter: 'all',
   sidebarOpen: true,
   pageEls: new Map(),
 };
@@ -41,6 +42,8 @@ const els = {
   sidebar: document.getElementById('dv-sidebar'),
   sidebarBody: document.getElementById('dv-sidebar-body'),
   sidebarCount: document.getElementById('dv-sidebar-count'),
+  categoryFilters: document.getElementById('dv-category-filters'),
+  refreshAnnotationsBtn: document.getElementById('dv-refresh-annotations'),
   pageInput: document.getElementById('dv-page-input'),
   pageTotal: document.getElementById('dv-page-total'),
   prevPage: document.getElementById('dv-prev-page'),
@@ -427,7 +430,38 @@ function renderPageAnnotations(pageIndex) {
 /* -------------------- Comments Sidebar -------------------- */
 
 function renderSidebar() {
-  const topLevel = state.annotations.filter(a => a.annotation_type !== 'comment_reply');
+  const allTopLevel = state.annotations.filter(a => a.annotation_type !== 'comment_reply');
+  const categoriesPresent = Array.from(
+    new Set(allTopLevel.map(a => a.geometry?.category).filter(Boolean)),
+  );
+  if (state.categoryFilter !== 'all' && !categoriesPresent.includes(state.categoryFilter)) {
+    state.categoryFilter = 'all';
+  }
+
+  if (els.categoryFilters) {
+    if (categoriesPresent.length > 0) {
+      els.categoryFilters.innerHTML = ['all', ...categoriesPresent]
+        .map(
+          cat =>
+            `<button type="button" class="dv-filter-chip${state.categoryFilter === cat ? ' active' : ''}" data-filter-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`,
+        )
+        .join('');
+      els.categoryFilters.querySelectorAll('[data-filter-cat]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.categoryFilter = btn.dataset.filterCat;
+          renderSidebar();
+        });
+      });
+    } else {
+      els.categoryFilters.innerHTML = '';
+    }
+  }
+
+  const topLevel =
+    state.categoryFilter === 'all'
+      ? allTopLevel
+      : allTopLevel.filter(a => a.geometry?.category === state.categoryFilter);
+
   const repliesByParent = new Map();
   state.annotations
     .filter(a => a.annotation_type === 'comment_reply')
@@ -437,13 +471,13 @@ function renderSidebar() {
     });
 
   if (els.sidebarCount) {
-    els.sidebarCount.textContent = String(topLevel.length);
+    els.sidebarCount.textContent = String(allTopLevel.length);
   }
 
   if (topLevel.length === 0) {
     els.sidebarBody.innerHTML = config.canAnnotate
-      ? `<div class="dv-empty-state">No annotations yet.<br/>Choose a tool above (Point, Highlight, Free Text, Strikeout, Draw, or Area) to annotate this document.</div>`
-      : `<div class="dv-empty-state">No annotations on this document.</div>`;
+      ? `<div class="dv-empty-state">No annotations yet.<br/>AI Faculty annotations posted via MCP appear here live, or use the toolbar above to annotate.</div>`
+      : `<div class="dv-empty-state">No AI Faculty annotations on this document yet.</div>`;
     return;
   }
 
@@ -466,6 +500,10 @@ function renderSidebar() {
     });
 
     const quote = ann.geometry?.selectedText;
+    const category = ann.geometry?.category;
+    const rubricCriterion = ann.geometry?.rubric_criterion;
+    const catColor = (config.categoryColors && category && config.categoryColors[category]) || color;
+    const canReply = config.canReply !== undefined ? config.canReply : config.canAnnotate;
     const actionsHtml =
       config.canAnnotate && (ann.can_edit || ann.can_delete)
         ? `<div class="dv-card-actions">
@@ -497,7 +535,7 @@ function renderSidebar() {
             <span class="dv-card-author">${escapeHtml(r.author_name)}</span>
             <div class="dv-card-meta">
               <span>${escapeHtml(formatTime(r.created_at))}</span>
-              ${config.canAnnotate && r.can_delete ? `<button type="button" class="dv-icon-btn danger" data-reply-delete="${r.id}">×</button>` : ''}
+              ${canReply && r.can_delete ? `<button type="button" class="dv-icon-btn danger" data-reply-delete="${r.id}">×</button>` : ''}
             </div>
           </div>
           <div class="dv-card-body">${escapeHtml(r.contents)}</div>
@@ -506,9 +544,9 @@ function renderSidebar() {
       )
       .join('');
 
-    const replyFormHtml = config.canAnnotate
+    const replyFormHtml = canReply
       ? `<form class="dv-reply-form" data-reply-form="${ann.id}">
-           <input type="text" class="dv-reply-input" placeholder="Reply..." />
+           <input type="text" class="dv-reply-input" placeholder="Reply to thread..." />
            <button type="submit" class="dv-btn-sm primary">Reply</button>
          </form>`
       : '';
@@ -518,13 +556,15 @@ function renderSidebar() {
         <div>
           <span class="dv-card-author">${escapeHtml(ann.author_name)}</span>
           <span class="dv-card-badge">${escapeHtml(TOOL_LABELS[ann.annotation_type] || ann.annotation_type)} · p.${ann.page + 1}</span>
+          ${category ? `<span class="dv-category-pill" style="background:${escapeHtml(catColor)};">${escapeHtml(category)}</span>` : ''}
         </div>
         ${actionsHtml}
       </div>
       <div class="dv-card-meta">${escapeHtml(formatTime(ann.created_at))}</div>
+      ${rubricCriterion ? `<div class="dv-rubric-tag">Rubric: ${escapeHtml(rubricCriterion)}</div>` : ''}
       ${quote ? `<div class="dv-card-quote">"${escapeHtml(quote)}"</div>` : ''}
       ${bodyHtml}
-      ${replies.length > 0 || config.canAnnotate ? `<div class="dv-replies">${repliesHtml}${replyFormHtml}</div>` : ''}
+      ${replies.length > 0 || canReply ? `<div class="dv-replies">${repliesHtml}${replyFormHtml}</div>` : ''}
     `;
 
     card.querySelector('[data-action="edit"]')?.addEventListener('click', e => {
@@ -1001,6 +1041,19 @@ function bindControls() {
   els.rotateBtn.addEventListener('click', () => {
     state.rotation = (state.rotation + 90) % 360;
     rerenderDocument();
+  });
+
+  els.refreshAnnotationsBtn?.addEventListener('click', () => {
+    loadAnnotations().then(() => showToast('Annotations refreshed'));
+  });
+
+  window.addEventListener('message', e => {
+    if (e.origin !== window.location.origin) return;
+    if (e.data?.type === 'openlms:reload_annotations') {
+      loadAnnotations();
+    } else if (e.data?.type === 'openlms:select_annotation' && e.data.id) {
+      selectAnnotation(Number(e.data.id), { scrollPage: true, scrollSidebar: true });
+    }
   });
 
   els.toggleSidebarBtn?.addEventListener('click', () => {
