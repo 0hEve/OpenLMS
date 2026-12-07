@@ -90,6 +90,17 @@ describe('ProfileTray', () => {
     getByText('Sample Student')
   })
 
+  it('renders the Logout button', () => {
+    const {getByRole} = render(<ProfileTray />)
+    expect(getByRole('button', {name: 'Logout'})).toBeInTheDocument()
+  })
+
+  it('hides the Logout button in OpenLMS single-user mode', () => {
+    window.ENV.OPENLMS_SINGLE_USER = true
+    const {queryByRole} = render(<ProfileTray />)
+    expect(queryByRole('button', {name: 'Logout'})).not.toBeInTheDocument()
+  })
+
   it('renders external tool tabs with correct target attributes', () => {
     queryClient.setQueryData(['profile'], profileTabs)
     const {getByText} = render(<ProfileTray />)

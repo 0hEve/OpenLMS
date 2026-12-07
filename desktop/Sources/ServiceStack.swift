@@ -39,6 +39,10 @@ final class ServiceStack {
             "USER": NSUserName(),
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"
         ]
+        // Let a caller turn single-user mode off (OPENLMS_SINGLE_USER=0).
+        if let singleUser = ProcessInfo.processInfo.environment["OPENLMS_SINGLE_USER"] {
+            proc.environment?["OPENLMS_SINGLE_USER"] = singleUser
+        }
         let pipe = Pipe()
         let errPipe = Pipe()
         proc.standardOutput = pipe
@@ -73,10 +77,15 @@ final class ServiceStack {
         return hasSecrets && hasToken && hasDbYml && (hasProdJs || hasDevJs)
     }
 
-    func runSetup(onLine: @escaping (String) -> Void) throws {
+    // Installs from before the student / AI professor split have no professor token.
+    func hasIdentities() -> Bool {
+        FileManager.default.fileExists(atPath: (home as NSString).appendingPathComponent("tokens/professor.token"))
+    }
+
+    func runSetup(step: String = "all", onLine: @escaping (String) -> Void) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: (repo as NSString).appendingPathComponent("script/openlms/setup"))
-        proc.arguments = ["all"]
+        proc.arguments = [step]
         proc.currentDirectoryURL = URL(fileURLWithPath: repo)
         proc.environment = env
 
@@ -278,6 +287,13 @@ final class ServiceStack {
     func desktopToken() throws -> String {
         let path = (home as NSString).appendingPathComponent("tokens/desktop.token")
         return try String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // First page to open. In single-user mode Canvas signs local requests in by
+    // itself, so the token handshake is only a bonus; fall back to the home page.
+    func startUrl() -> URL {
+        if let url = try? sessionUrl() { return url }
+        return URL(string: "\(baseUrl)/")!
     }
 
     func sessionUrl(returnTo: String? = nil) throws -> URL {

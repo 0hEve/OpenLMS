@@ -283,6 +283,7 @@ class ApplicationController < ActionController::Base
           group_information:,
           DOMAIN_ROOT_ACCOUNT_ID: @domain_root_account&.global_id,
           DOMAIN_ROOT_ACCOUNT_UUID: @domain_root_account&.uuid,
+          OPENLMS_SINGLE_USER: OpenLms.single_user?,
           CAREER_THEME_URL: nil,
           CAREER_DARK_THEME_URL: nil,
           k12: k12?,
@@ -1305,6 +1306,9 @@ class ApplicationController < ActionController::Base
   end
 
   def require_password_session
+    # OpenLMS single-user mode has no password to re-enter
+    return true if OpenLms.single_user?
+
     if session[:used_remember_me_token]
       flash[:warning] = t "#application.warnings.please_log_in", "For security purposes, please enter your password to continue"
       store_location

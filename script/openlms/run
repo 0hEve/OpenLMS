@@ -44,6 +44,9 @@ case "$service" in
   web)
     export RUNNING_IN_RACK=1
     export OPENLMS_ON_DEMAND_JOBS="${OPENLMS_ON_DEMAND_JOBS:-1}"
+    # Single-user mode: no sign-in, sign-out or password prompts; every local
+    # request runs as the local learner. Set to 0 to bring Canvas accounts back.
+    export OPENLMS_SINGLE_USER="${OPENLMS_SINGLE_USER:-1}"
     exec bundle exec puma -C config/puma.rb -b "tcp://127.0.0.1:$OPENLMS_WEB_PORT"
     ;;
   jobs)

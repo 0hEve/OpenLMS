@@ -190,7 +190,7 @@
       </td>
     </tr>
   <% end %>
-  <% if !@password_pseudonyms.empty? %>
+  <% if !@password_pseudonyms.empty? && !OpenLms.single_user? %>
   <tr class="edit_data_row select_change_password_row" style="display: none;">
     <th scope="row"><%= before_label(:password, "Password") %></th>
     <td><label for="change_password_checkbox" class="checkbox"><input type="checkbox" id="change_password_checkbox" name="pseudonym[change_password]" value="1"/><%= t('labels.change_password', "Change Password") %></label></td>
@@ -269,7 +269,7 @@
   </tr>
 </table>
 <% end %>
-<% if @current_user.registered? %>
+<% if @current_user.registered? && !OpenLms.single_user? %>
 <div style="<%= hidden unless @pseudonyms.length > 1 %> margin-bottom: 20px;">
 <h2><%= t('headers.ways_to_log_in', "Ways to Log In") %></h2>
 <table class="summary pseudonym_list">

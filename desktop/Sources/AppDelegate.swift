@@ -101,11 +101,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self.splash?.setStatus(line, isDetail: true)
                     }
                 }
+                if !stack.hasIdentities() {
+                    self.splash?.setStatus("Setting up your student profile…")
+                    try stack.runSetup(step: "identities") { line in
+                        self.splash?.setStatus(line, isDetail: true)
+                    }
+                }
 
                 try stack.start()
                 self.splash?.setStatus("Signing you in…")
                 self.log("status: Signing you in…")
-                let url = try stack.sessionUrl()
+                let url = stack.startUrl()
 
                 DispatchQueue.main.async {
                     self.openMainWindow(url: url)
@@ -163,9 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if let stack = stack, splash == nil {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                if let url = try? stack.sessionUrl() {
-                    DispatchQueue.main.async { self?.openMainWindow(url: url) }
-                }
+                let url = stack.startUrl()
+                DispatchQueue.main.async { self?.openMainWindow(url: url) }
             }
         }
         return true

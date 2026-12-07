@@ -23,7 +23,12 @@ import {getCookie} from '@instructure/platform-get-cookie'
 
 const I18n = createI18nScope('LogoutButton')
 
+// OpenLMS single-user mode has no account to sign out of
+export const hasLogout = (): boolean => !window.ENV?.OPENLMS_SINGLE_USER
+
 export default function LogoutButton(props: ButtonProps) {
+  if (!hasLogout()) return null
+
   return (
     <form action="/logout" method="post">
       <input name="utf8" value="✓" type="hidden" />
