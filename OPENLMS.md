@@ -4,6 +4,10 @@ OpenLMS is a fork of [Canvas LMS](https://github.com/instructure/canvas-lms)
 for one person studying on their own Mac. It runs natively (no Docker) and
 opens from the Dock, already signed in.
 
+For contribution rules, local verification steps, and PR formatting, see
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
+[PR template](.github/pull_request_template.md).
+
 ## Install
 
 ```bash

@@ -1,8 +1,18 @@
 # AGENTS.md
 
-AI coding assistant guidance for Canvas LMS.
+AI coding assistant guidance for OpenLMS (a native single-user macOS fork of Canvas LMS).
 
-## Quick Start
+> **OpenLMS Fork Docs:** Read [OPENLMS.md](OPENLMS.md) for the native macOS architecture, [CONTRIBUTING.md](CONTRIBUTING.md) for PR scope, verification ladder, and visual-proof rules, and [.github/pull_request_template.md](.github/pull_request_template.md) before filing any PR.
+
+## OpenLMS Quick Start (Native macOS — No Docker)
+
+```bash
+source script/openlms/env.sh         # Ruby 3.4, Yarn 1, local ports & secrets
+script/openlms/run web               # Local Canvas (Puma) on 127.0.0.1:3939
+node --test test/openlms/*.mjs       # OpenLMS Node unit tests
+```
+
+## Upstream Canvas Quick Start (Docker)
 
 ```bash
 docker compose up                    # Start services
