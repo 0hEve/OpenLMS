@@ -37,15 +37,15 @@ describe DocumentAnnotationsApiController do
 
   it "creates a batch of quote- and line-anchored annotations with category colors" do
     create_annotations(@text_file, [
-                         { type: "highlight", quote: "t(n)=2T(n/2) + O(n)", category: "praise", rubric_criterion: "Setup", comment: "Exact recurrence" },
+                         { type: "highlight", quote: "t(n)=2T(n/2) + O(n)", category: "praise", comment: "Exact recurrence" },
                          { type: "point", page: 1, line: 3, category: "question", comment: "Why case 2?" }
                        ])
 
     expect(response).to have_http_status(:created)
     created = response.parsed_body["created"]
     expect(created.pluck("quote")).to eq(["t(n)=2T(n/2) + O(n)", "By Master Theorem Case 2, T(n) = Theta(n log n)."])
-    expect(created.first).to include("page" => 1, "category" => "praise", "rubric_criterion" => "Setup", "color" => "#0B874B", "author" => @teacher.short_name)
-    expect(created.second["color"]).to eq("#CF4A00")
+    expect(created.first).to include("page" => 1, "category" => "praise", "author" => @teacher.short_name)
+    expect(DocumentAnnotation.where(id: created.pluck("id")).order(:id).pluck(:color)).to eq(["#0B874B", "#CF4A00"])
   end
 
   it "saves nothing and suggests the closest lines when a quote is not found" do
@@ -82,7 +82,8 @@ describe DocumentAnnotationsApiController do
     id = response.parsed_body["created"].sole["id"]
 
     put :update, params: { file_id: @text_file.id, id:, comment: "new", category: "issue", quote: "Theta(n log n)" }, as: :json
-    expect(response.parsed_body).to include("comment" => "new", "category" => "issue", "color" => "#E0061F", "quote" => "Theta(n log n)")
+    expect(response.parsed_body).to include("comment" => "new", "category" => "issue", "quote" => "Theta(n log n)")
+    expect(DocumentAnnotation.find(id).color).to eq("#E0061F")
 
     delete :destroy, params: { file_id: @text_file.id, id: }, as: :json
     expect(DocumentAnnotation.active.where(attachment: @text_file)).to be_empty

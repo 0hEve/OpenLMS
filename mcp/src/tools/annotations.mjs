@@ -27,14 +27,12 @@ const ANCHOR = {
 const ITEM = {
   type: "object",
   properties: {
-    type: { type: "string", enum: TYPES, description: "highlight (default) marks text; strikeout flags wrong text; point drops a numbered comment pin; area boxes a region; freetext writes on the page." },
+    type: { type: "string", enum: TYPES, description: "highlight (default) marks text; strikeout flags wrong text; point drops a comment dot; area boxes a region; freetext writes on the page." },
     comment: { type: "string", description: "Feedback the learner reads in the sidebar." },
-    category: { type: "string", enum: CATEGORIES, description: "Badge and color: praise=green, issue=red, suggestion=blue, question=orange, rubric=purple." },
-    rubric_criterion: { type: "string", description: "Rubric criterion this comment supports." },
+    category: { type: "string", enum: CATEGORIES, description: "Sets the mark color: praise=green, issue=red, suggestion=blue, question=orange, rubric=purple." },
     ...ANCHOR,
     reply_to: { type: "integer", description: "Reply to an existing annotation (e.g. a learner question) instead of anchoring new markup." },
     geometry: { type: "object", description: "Images only: normalized 0..1 {x, y, width, height} (area) or {x, y} (point), with page." },
-    color: { type: "string", description: "#RRGGBB override; normally let category pick it." },
   },
 };
 
@@ -116,7 +114,7 @@ export function createAnnotationTools(client) {
 
     {
       name: "update_document_annotation",
-      description: "Edit one annotation: change its comment, category or rubric criterion, or move it by giving a new quote (or page + line).",
+      description: "Edit one annotation: change its comment or category, or move it by giving a new quote (or page + line).",
       inputSchema: {
         type: "object",
         required: ["file_id", "annotation_id"],
@@ -125,8 +123,6 @@ export function createAnnotationTools(client) {
           annotation_id: { type: "integer" },
           comment: ITEM.properties.comment,
           category: ITEM.properties.category,
-          rubric_criterion: ITEM.properties.rubric_criterion,
-          color: ITEM.properties.color,
           ...ANCHOR,
         },
       },

@@ -4,7 +4,7 @@
 #
 #   GET    /api/v1/files/:file_id/annotations      numbered text (include_text) + annotations + viewer_url
 #   POST   /api/v1/files/:file_id/annotations      { annotations: [...], replace_mine: } — all or nothing
-#   PUT    /api/v1/files/:file_id/annotations/:id  edit comment/badges or re-anchor
+#   PUT    /api/v1/files/:file_id/annotations/:id  edit comment/category or re-anchor
 #   DELETE /api/v1/files/:file_id/annotations/:id
 #
 # Scope with submission_id (and annotation_context for student-annotation
@@ -71,16 +71,16 @@ class DocumentAnnotationsApiController < ApplicationController
   end
 
   def update
-    attrs = params.slice(:comment, :color).permit(:comment, :color).to_h.transform_keys { |k| (k == "comment") ? "contents" : k }
+    attrs = {}
+    attrs[:contents] = params[:comment].to_s if params.key?(:comment)
     geometry = @annotation.geometry.deep_dup
     if anchor_given?(params)
       hit = locate!(params)
       attrs[:page] = hit[:page]
-      geometry = Openlms::DocumentTextExtractor.geometry_for(@annotation.annotation_type, hit)
-                                               .merge(geometry.slice("category", "rubric_criterion"))
+      geometry = Openlms::DocumentTextExtractor.geometry_for(@annotation.annotation_type, hit).merge(geometry.slice("category"))
     end
-    %w[category rubric_criterion].each { |key| geometry[key] = params[key].presence if params.key?(key) }
-    if params[:category].present? && params[:color].blank?
+    if params.key?(:category)
+      geometry["category"] = params[:category].presence
       attrs[:color] = Openlms::DocumentTextExtractor.default_color(@annotation.annotation_type, params[:category])
     end
     attrs[:geometry] = geometry.compact
@@ -130,9 +130,8 @@ class DocumentAnnotationsApiController < ApplicationController
     end
 
     category = spec[:category].presence
-    geometry.merge!("category" => category, "rubric_criterion" => spec[:rubric_criterion].presence).compact!
-    attrs[:geometry] = geometry
-    attrs[:color] = spec[:color].presence || Openlms::DocumentTextExtractor.default_color(type, category)
+    attrs[:geometry] = geometry.merge("category" => category).compact
+    attrs[:color] = Openlms::DocumentTextExtractor.default_color(type, category)
     DocumentAnnotation.new(attrs)
   end
 

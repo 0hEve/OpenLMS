@@ -106,7 +106,7 @@ export function registerFacultyCapabilities(server, client) {
             text: [
               `Review and grade all pending submissions in OpenLMS course ${args.course_id}:`,
               "1. Call list_submissions(course_id, workflow_state='submitted') to find work awaiting grading.",
-              "2. For each submission, call get_assignment to read the prompt/rubric and get_submission to inspect the learner's work. If the learner uploaded a PDF/document, call inspect_document(course_id, assignment_id) to read it, then annotate_document once with quote-anchored, rubric-linked feedback (replace_mine=true when re-grading).",
+              "2. For each submission, call get_assignment to read the prompt/rubric and get_submission to inspect the learner's work. If the learner uploaded a PDF/document, call inspect_document(course_id, assignment_id) to read it, then annotate_document once with quote-anchored feedback (replace_mine=true when re-grading).",
               "3. Evaluate thoroughly and call grade_submission with a fair score/grade, constructive feedback comment, and rubric_assessment (if a rubric is attached).",
               "4. Summarize the grades and key feedback for the learner.",
             ].join("\n"),

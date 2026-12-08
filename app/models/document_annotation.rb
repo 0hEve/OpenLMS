@@ -2,7 +2,7 @@
 
 # Feedback that AI faculty pin to a document (submission file, course file or
 # student-annotation attempt). Geometry is normalized to 0..1 page space and
-# also carries the quoted text, category and rubric criterion. Learners reply
+# also carries the quoted text and category. Learners reply
 # with comment_reply rows.
 class DocumentAnnotation < ApplicationRecord
   ANNOTATION_TYPES = %w[point highlight strikeout area freetext comment_reply].freeze
@@ -72,7 +72,7 @@ class DocumentAnnotation < ApplicationRecord
     }
   end
 
-  # Compact shape for agents: 1-indexed page, quote and badges lifted out of
+  # Compact shape for agents: 1-indexed page, quote and category lifted out of
   # geometry, replies nested. Coordinates are left out; agents anchor by quote.
   def as_agent_json
     g = geometry || {}
@@ -83,8 +83,6 @@ class DocumentAnnotation < ApplicationRecord
       quote: g["selectedText"],
       comment: contents.to_s,
       category: g["category"],
-      rubric_criterion: g["rubric_criterion"],
-      color:,
       author: author_name,
       created_at: created_at&.iso8601,
       replies: reply? ? nil : replies.map { |r| { id: r.id, author: r.author_name, comment: r.contents.to_s, created_at: r.created_at&.iso8601 } }
