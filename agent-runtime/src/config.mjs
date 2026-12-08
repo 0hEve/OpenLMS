@@ -22,6 +22,10 @@ export function resolveConfig(env = process.env) {
     // writable workspace must live under it.
     facultyRoot: env.OPENLMS_FACULTY_ROOT || path.join(openlmsHome, "faculty"),
     skillsRoot: env.OPENLMS_SKILLS_ROOT || path.join(REPO_ROOT, "faculty", "skills"),
+    // Document tools (openlms-doc, openlms-materials, house LaTeX class) and
+    // what `script/openlms/setup toolchain` installs for them.
+    toolchainDir: path.join(REPO_ROOT, "faculty", "toolchain"),
+    toolchainHome: env.OPENLMS_TOOLCHAIN_HOME || path.join(openlmsHome, "toolchain"),
     settingsFile: path.join(agentsHome, "settings.json"),
     assignmentsFile: path.join(agentsHome, "assignments.jsonl"),
     runsDir: path.join(agentsHome, "runs"),

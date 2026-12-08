@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// Build and check course documents. See faculty/skills/documents.md.
+import { build, present, renderPages, warmup } from "../lib/doc.mjs";
+
+const USAGE = `usage:
+  openlms-doc build <file.tex|file.md> [--solutions] [--docx] [--no-preview]
+  openlms-doc preview <file.pdf> [--pages 3 | 3-5] [--dpi 110]
+  openlms-doc warmup      (setup only: fills the offline TeX cache; needs network)`;
+
+const [cmd, ...rest] = process.argv.slice(2);
+const flags = new Set(rest.filter((a) => a.startsWith("--") && !a.includes("=")));
+const value = (name) => {
+  const i = rest.indexOf(name);
+  return i >= 0 ? rest[i + 1] : undefined;
+};
+const positional = rest.filter((a, i) => !a.startsWith("--") && !["--pages", "--dpi"].includes(rest[i - 1]));
+
+function print(obj) {
+  process.stdout.write(`${JSON.stringify(obj, null, 2)}\n`);
+}
+
+try {
+  if (cmd === "build" && positional[0]) {
+    const report = build(positional[0], {
+      solutions: flags.has("--solutions"),
+      docx: flags.has("--docx"),
+      preview: !flags.has("--no-preview"),
+    });
+    print(present(report));
+    process.exitCode = report.ok ? 0 : 1;
+  } else if (cmd === "preview" && positional[0]) {
+    print({ pages: renderPages(positional[0], { pages: value("--pages") || "1", dpi: Number(value("--dpi") || 110) }) });
+  } else if (cmd === "warmup") {
+    const report = warmup();
+    print(report);
+    process.exitCode = report.ok ? 0 : 1;
+  } else {
+    console.error(USAGE);
+    process.exitCode = 64;
+  }
+} catch (err) {
+  print({ ok: false, errors: [{ message: err.message }] });
+  process.exitCode = 1;
+}

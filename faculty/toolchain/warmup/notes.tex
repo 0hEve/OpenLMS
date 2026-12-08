@@ -1,0 +1,25 @@
+% Warm-up: compiled once online by `openlms-doc warmup` so sandboxed builds
+% (no network) find these packages in the local cache.
+\documentclass{openlms}
+\usepackage{physics,siunitx,bm,cancel}
+\usepackage{tikz,pgfplots,circuitikz,chemfig}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing,shapes,patterns,matrix,3d}
+\pgfplotsset{compat=1.18}
+\usepackage{listings,algorithm2e,natbib,float,caption,subcaption,multicol,wrapfig,tabularx}
+\title{Warm-up}\course{OpenLMS}
+\begin{document}
+\section{Mathematics}
+\begin{keyidea}$\bm{F} = m\bm{a}$, $\dv{x}{t}$, $\SI{9.81}{\metre\per\second\squared}$, $\cancel{x}$.\end{keyidea}
+\begin{theorem}$\int_0^1 x\,dx = \tfrac12$.\end{theorem}
+\begin{problem}[3] Compute $\det\begin{pmatrix}1&2\\3&4\end{pmatrix}$.\end{problem}
+\begin{solution}$-2$.\end{solution}
+\section{Figures}
+\begin{tikzpicture}\draw[-{Stealth}] (0,0) -- (1,1) node[right]{$v$};\end{tikzpicture}
+\begin{tikzpicture}\begin{axis}[width=5cm]\addplot[domain=0:3]{x^2};\end{axis}\end{tikzpicture}
+\begin{circuitikz}\draw (0,0) to[R=$R$] (2,0) to[C=$C$] (2,-1);\end{circuitikz}
+\chemfig{H-C(-[2]H)(-[6]H)-H}
+\begin{lstlisting}[language=Python]
+print("hello")
+\end{lstlisting}
+\begin{algorithm}[H]\KwIn{$n$}\KwOut{$n!$}\caption{Factorial}\end{algorithm}
+\end{document}

@@ -115,7 +115,7 @@ function tryInitGitRepo(rootDir) {
   }
 }
 
-const FACULTY_GITIGNORE = `**/transcripts/\n**/*.aux\n**/*.log\n**/*.out\n**/*.toc\n**/*.fls\n**/*.fdb_latexmk\n**/*.synctex.gz\n.DS_Store\n`;
+const FACULTY_GITIGNORE = `**/transcripts/\n**/.index/\n**/.cache/\n**/build/preview/\n**/*.aux\n**/*.log\n**/*.out\n**/*.toc\n**/*.fls\n**/*.fdb_latexmk\n**/*.synctex.gz\n.DS_Store\n`;
 
 function formatAvailability(weeklyAvailability, weeklyHours) {
   if (!weeklyAvailability || Object.keys(weeklyAvailability).length === 0) return `${weeklyHours} hrs/week`;
@@ -146,7 +146,7 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 - \`resource-map.md\` — Index of mounted sources, URLs, and missing books to request.
 - \`students/<id>/journal/\` — Awake-phase episodic notes (one short note per event).
 - \`students/<id>/dreamed/\` — Consolidated \`mastery.md\` and \`pacing.md\`.
-- \`artifacts/\` — Single editable source (\`.tex\`, \`.typ\`, slides) per student-facing deliverable. Compile and upload to Canvas; never duplicate into \`.md\`.
+- \`artifacts/\` — Single editable source (\`.tex\`, or \`.md\` for Word worksheets) per student-facing deliverable. Build with \`openlms-doc build\` and upload to Canvas; never duplicate into a second format by hand.
 - \`solution_keys/\` — Private mark schemes and worked solutions.
 - \`transcripts/\` — Ephemeral run logs (gitignored).
 

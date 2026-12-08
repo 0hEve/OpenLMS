@@ -55,7 +55,7 @@ export function facultyInstructions(policy, extra = "", { role = null, skillsInd
   const workspaceLine =
     policy.mode === "consult"
       ? `Your workspace (read only during consultation) is ${policy.workspace}. You cannot write files or mutate the LMS during a consultation.`
-      : `Your workspace (read and write) is ${policy.workspace}. Keep memory (MEMORY.md <= 150 lines), LaTeX/Typst sources, solution keys and build outputs there.`;
+      : `Your workspace (read and write) is ${policy.workspace}. Keep memory (MEMORY.md <= 150 lines), LaTeX and Markdown sources, solution keys and build outputs there.`;
 
   const extraWrite =
     policy.writeRoots.length > 1

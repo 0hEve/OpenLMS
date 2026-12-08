@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Search the learner's material folders across PDF, Word, slides and text. See faculty/skills/documents.md.
+import fs from "node:fs";
+import { formatHits, search, show } from "../lib/materials.mjs";
+
+const USAGE = `usage (run from your workspace; folders default to ./sources):
+  openlms-materials search <regex | -e regex> [folders...] [-i] [-C N] [--max N]
+  openlms-materials show <file> [--pages 12 | 12-14]`;
+
+const INDEX_DIR = ".index/materials";
+const [cmd, ...rest] = process.argv.slice(2);
+const takesValue = new Set(["-e", "-C", "--max", "--pages"]);
+const value = (name) => {
+  const i = rest.indexOf(name);
+  return i >= 0 ? rest[i + 1] : undefined;
+};
+const positional = rest.filter((a, i) => !a.startsWith("-") && !takesValue.has(rest[i - 1]));
+
+function roots(list) {
+  if (list.length) return list;
+  if (fs.existsSync("sources")) return ["sources"];
+  throw new Error("no ./sources folder here; run from your workspace or name the folders to search");
+}
+
+try {
+  // `-e` lets a pattern start with a dash: openlms-materials search -e '-1'
+  const pattern = value("-e") ?? positional[0];
+  const folders = value("-e") === undefined ? positional.slice(1) : positional;
+  if (cmd === "search" && pattern) {
+    const max = Number(value("--max") || 200);
+    const result = search(pattern, roots(folders), {
+      indexDir: INDEX_DIR,
+      ignoreCase: rest.includes("-i"),
+      context: Number(value("-C") || 0),
+      max,
+    });
+    console.log(formatHits(result, max));
+  } else if (cmd === "show" && positional[0]) {
+    process.stdout.write(show(positional[0], { pages: value("--pages") }));
+  } else {
+    console.error(USAGE);
+    process.exitCode = 64;
+  }
+} catch (err) {
+  console.error(`openlms-materials: ${err.message}`);
+  process.exitCode = 1;
+}

@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 
 import { ensureDir, writePrivateFile } from "../../config.mjs";
 import { latestPerFamily, MODEL_FAMILIES } from "../../models.mjs";
+import { docToolchainRoots, withDocToolchain, workspaceCacheEnv } from "../../doc-toolchain.mjs";
 import { harnessEnv } from "../../harness-env.mjs";
 import { canRead, canWrite, canonicalPath, isInside } from "../../sandbox.mjs";
 import { toolchainReadRoots } from "../codex/codex-provider.mjs";
@@ -99,6 +100,7 @@ export function claudeSandboxSettings(policy, toolchain) {
       ...(policy.mode === "consult" ? [policy.workspace] : []),
     ]),
   ];
+  const denyRead = [...new Set([home, policy.openlmsHome, "/Volumes"])];
   return {
     enabled: true,
     autoAllowBashIfSandboxed: true,
@@ -109,9 +111,10 @@ export function claudeSandboxSettings(policy, toolchain) {
       denyWrite,
       // Claude's sandbox denies by list, not by default, so also deny the
       // install wherever it lives (it may sit outside home) and other
-      // volumes. allowRead reopens this run's folders and home toolchains.
-      denyRead: [...new Set([home, policy.openlmsHome, "/Volumes"])],
-      allowRead: [...policy.readable, ...toolchain.filter((root) => isInside(root, home))],
+      // volumes. allowRead reopens this run's folders and the toolchains
+      // that sit inside a denied folder (home, or OPENLMS_HOME/toolchain).
+      denyRead,
+      allowRead: [...policy.readable, ...toolchain.filter((root) => denyRead.some((denied) => isInside(root, denied)))],
     },
     network: { allowLocalBinding: false },
   };
@@ -158,7 +161,7 @@ export class ClaudeProvider {
   }
 
   env({ forCli = false } = {}) {
-    const env = harnessEnv();
+    const env = withDocToolchain(harnessEnv(), this.config);
     // Never let a stray shell key silently bill a different account.
     delete env.ANTHROPIC_API_KEY;
     delete env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -298,7 +301,7 @@ export class ClaudeProvider {
 
   async runTurn(run, { prompt, model, effort, policy, mcpServer, systemPrompt, sessionId }) {
     const { query } = await this.loadSdk();
-    const toolchain = toolchainReadRoots([this.config.nodeBinary]);
+    const toolchain = [...toolchainReadRoots([this.config.nodeBinary]), ...docToolchainRoots(this.config)];
     const guard = async (input) => {
       const reason = pathViolation(policy, input.tool_name, input.tool_input);
       if (!reason) return { continue: true };
@@ -313,7 +316,7 @@ export class ClaudeProvider {
       // Claude Code treats its working directories as writable, so only the
       // writable roots go here. Materials are read through the guard below.
       additionalDirectories: policy.writeRoots.filter((root) => root !== policy.workspace),
-      env: this.env(),
+      env: { ...this.env(), ...workspaceCacheEnv(policy) },
       abortController,
       settingSources: [],
       strictMcpConfig: true,
