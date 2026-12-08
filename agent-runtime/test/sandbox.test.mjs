@@ -5,8 +5,8 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { buildSandboxPolicy, canRead, canWrite, SandboxError, tooBroad } from "../src/sandbox.mjs";
-import { claudeSandboxSettings, globBase, pathViolation } from "../src/providers/claude/claude-provider.mjs";
-import { codexRunConfig, toolchainReadRoots } from "../src/providers/codex/codex-provider.mjs";
+import { claudeSandboxSettings, globBase, pathViolation, toolViolation } from "../src/providers/claude/claude-provider.mjs";
+import { codexRunConfig, DISABLED_FEATURES, toolchainReadRoots } from "../src/providers/codex/codex-provider.mjs";
 
 function fixture() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-sandbox-")));
@@ -197,5 +197,19 @@ test("agents never inherit the install's secrets or database settings", async ()
     }
   } finally {
     for (const key of Object.keys(secrets)) if (!(key in saved)) delete process.env[key];
+  }
+});
+
+test("Claude WebFetch cannot reach loopback or private networks", async () => {
+  const policy = { workspace: "/w", readable: ["/w"], writeRoots: ["/w"] };
+  for (const url of ["http://127.0.0.1:3939/api/v1/courses", "http://localhost:3941/runs", "http://[::1]/", "http://169.254.169.254/latest", "http://10.0.0.5/", "http://[::ffff:127.0.0.1]/", "file:///etc/passwd", "http://openlms.local/"]) {
+    assert.match(await toolViolation(policy, "WebFetch", { url }), /WebFetch refused/, url);
+  }
+  assert.equal(await toolViolation(policy, "WebFetch", { url: "https://93.184.215.14/notes.pdf" }), null);
+});
+
+test("Codex faculty runs switch off connectors, plugins, browser and computer use", () => {
+  for (const feature of ["apps", "plugins", "hooks", "memories", "browser_use", "computer_use", "multi_agent"]) {
+    assert.ok(DISABLED_FEATURES.includes(feature), feature);
   }
 });

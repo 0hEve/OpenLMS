@@ -98,4 +98,48 @@ describe DocumentAnnotation do
     expect(json).not_to have_key(:geometry)
     expect(json[:replies].pluck(:comment)).to eq(["Thanks"])
   end
+
+  describe ".move_to_replacement" do
+    def text_file(name, text)
+      attachment_model(context: @course,
+                       display_name: name,
+                       uploaded_data: stub_file_data(name, text, "text/plain"))
+    end
+
+    it "keeps a republished course file's annotations and re-anchors their quotes" do
+      old = text_file("ps1.txt", "Problem 1\nSolve x^2 = 4\n")
+      kept = DocumentAnnotation.create!(attachment: old,
+                                        user: @teacher,
+                                        annotation_type: "highlight",
+                                        page: 3,
+                                        contents: "Show both roots",
+                                        geometry: { "selectedText" => "Solve x^2 = 4", "category" => "issue" })
+      reply = DocumentAnnotation.create!(parent: kept, user: @student, annotation_type: "comment_reply", contents: "Why?")
+      gone = DocumentAnnotation.create!(attachment: old,
+                                        user: @teacher,
+                                        annotation_type: "point",
+                                        page: 1,
+                                        geometry: { "selectedText" => "A line that was cut" })
+
+      replacement = text_file("ps1.txt", "Problem 1 (revised)\nSolve x^2 = 4 for real x\n")
+      replacement.handle_duplicates(:overwrite)
+
+      expect(old.reload.file_state).to eq "deleted"
+      expect([kept, reply, gone].map { |a| a.reload.attachment_id }).to all(eq(replacement.id))
+      expect(kept.page).to eq 0
+      expect(kept.geometry).to eq("selectedText" => "Solve x^2 = 4", "category" => "issue")
+      expect(reply.page).to eq 0
+      expect(gone.page).to eq 1
+    end
+
+    it "leaves annotations on submission copies alone" do
+      old = text_file("essay.txt", "My essay\n")
+      submission = @course.assignments.create!(title: "Essay").find_or_create_submission(@student)
+      on_submission = DocumentAnnotation.create!(attachment: old, submission:, user: @teacher, annotation_type: "point", page: 0)
+
+      DocumentAnnotation.move_to_replacement([old], text_file("essay-2.txt", "My essay\n"))
+
+      expect(on_submission.reload.attachment_id).to eq old.id
+    end
+  end
 end

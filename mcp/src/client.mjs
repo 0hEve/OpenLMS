@@ -317,6 +317,29 @@ export class OpenLMSClient {
   }
 
   /**
+   * Download a file's bytes from this OpenLMS (never another host), capped at maxBytes.
+   */
+  async download(fileUrl, { maxBytes = 200 * 1024 * 1024 } = {}) {
+    const token = this.ensureToken();
+    const url = new URL(fileUrl, this.config.baseUrl);
+    if (url.origin !== new URL(this.config.baseUrl).origin) {
+      throw new OpenLMSError(`Refusing to download from outside OpenLMS: ${url.origin}`, { url: url.toString() });
+    }
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) {
+      throw new OpenLMSError(`Download failed (${response.status} ${response.statusText})`, { status: response.status, url: url.toString() });
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > maxBytes) throw new OpenLMSError(`File is larger than ${Math.round(maxBytes / 1024 / 1024)} MB`);
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  /**
    * Canvas 3-step file upload flow wrapped into one call.
    */
   async uploadCourseFile(courseId, { filename, buffer, contentType = "application/octet-stream", folderPath, onDuplicate = "overwrite" }) {

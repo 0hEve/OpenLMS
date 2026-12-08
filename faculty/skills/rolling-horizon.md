@@ -11,7 +11,8 @@ Use this playbook when building initial course units or extending the rolling ~4
 ## Steps
 1. **Pick teaching methods that fit the subject and learner:**
    - Combine rich Canvas pages (worked examples, derivations, visual notes), problem sets/code labs (`create_assignment` + `create_rubric`), Classic Quizzes (`create_quiz` + `create_quiz_question`), and Socratic/reflection prompts.
-   - Keep all answer keys and grading rubrics/mark schemes strictly in `solution_keys/`—never expose solutions to the learner prematurely.
+   - Write the mark scheme or worked solutions for every worksheet, problem set, quiz and exam in `solution_keys/` as you author it, from the same source where you can. Do not leave a task without one.
+   - Mark schemes are teaching material too. Decide when the learner gets them: now with `upload_file(publish_solutions: true)` (worked examples, self-marking), or after grading with `release_after_assignment_id`. Never by accident before they attempt the work.
 2. **Build ~4 weeks ahead in Canvas:**
    - Create assignment groups (`create_assignment_group`) and enable weighted grading (`update_course(apply_assignment_group_weights: true)`).
    - For each unit in the current ~28-day horizon:

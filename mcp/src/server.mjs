@@ -10,12 +10,16 @@ const ACCOUNT_OR_GLOBAL_TOOLS = new Set([
   "create_course",
   "delete_course",
   "enroll_user",
-  "delete_file",
   "update_calendar_event",
   "delete_calendar_event",
 ]);
 
 const VALID_ROLES = new Set(["dean", "course", "consult"]);
+
+// Arguments that name a file on this Mac. The server runs outside the agent's
+// sandbox, so an agent (any role or course scope) may use them only behind
+// agent-runtime's openlms-mcp-guard, which checks and pins every path first.
+const LOCAL_PATH_ARGS = ["file_path", "dest_dir"];
 
 // Tools that expose private quiz answer keys/weights and must never be called
 // by roles whose replies go directly to the learner or back to the Dean.
@@ -79,9 +83,6 @@ function scopedArguments(courseId, tool, args) {
     }
   }
   if (args.page_url === "." || args.page_url === "..") throw new Error("Invalid page URL");
-  if (tool.name === "upload_file" && args.file_path !== undefined) {
-    throw new Error("Course-scoped uploads require inline content");
-  }
   return { ...args, course_id: courseId };
 }
 
@@ -89,7 +90,7 @@ function scopedArguments(courseId, tool, args) {
  * Lightweight, zero-dependency MCP JSON-RPC 2.0 server over stdio.
  */
 export class MCPServer {
-  constructor({ name, version, instructions = "", scopedCourseId = undefined, role = undefined }) {
+  constructor({ name, version, instructions = "", scopedCourseId = undefined, role = undefined, guarded = undefined }) {
     this.serverInfo = { name, version };
     this.instructions = instructions;
     const rawScope = scopedCourseId === undefined ? process.env.OPENLMS_SCOPED_COURSE_ID : scopedCourseId;
@@ -105,6 +106,7 @@ export class MCPServer {
     if (this.role === "course" && !this.scopedCourseId) {
       throw new Error("OPENLMS_MCP_ROLE=course requires OPENLMS_SCOPED_COURSE_ID");
     }
+    this.guarded = guarded === undefined ? process.env.OPENLMS_MCP_GUARDED === "1" : Boolean(guarded);
     this.tools = new Map();
     this.resources = new Map();
     this.prompts = new Map();
@@ -131,6 +133,11 @@ export class MCPServer {
     this.prompts.set(prompt.name, prompt);
   }
 
+  /** Agents (a role or course scope) reach local files only through the guard. */
+  get localPathsAllowed() {
+    return this.guarded || (!this.role && !this.scopedCourseId);
+  }
+
   listTools() {
     return Array.from(this.tools.values())
       .filter((t) => isToolAllowed(t, this.role, this.scopedCourseId))
@@ -140,10 +147,10 @@ export class MCPServer {
           description: t.description,
           inputSchema: t.inputSchema || { type: "object", properties: {} },
         };
-        if (this.scopedCourseId && t.name === "upload_file") {
-          const { file_path, ...properties } = def.inputSchema.properties;
+        if (!this.localPathsAllowed && LOCAL_PATH_ARGS.some((key) => def.inputSchema.properties?.[key])) {
+          const properties = { ...def.inputSchema.properties };
+          for (const key of LOCAL_PATH_ARGS) delete properties[key];
           def.inputSchema = { ...def.inputSchema, properties };
-          def.description = "Upload inline UTF-8 or base64 content to this course.";
         }
         if (this.role === "course" && t.name === "faculty_coordinate" && def.inputSchema?.properties?.mode) {
           def.inputSchema = {
@@ -245,6 +252,9 @@ export class MCPServer {
           try {
             if (!isToolAllowed(tool, this.role, this.scopedCourseId)) {
               throw new Error(`Tool "${tool.name}" is unavailable for role "${this.role || "course"}"`);
+            }
+            if (!this.localPathsAllowed && LOCAL_PATH_ARGS.some((key) => args[key] !== undefined)) {
+              throw new Error(`${LOCAL_PATH_ARGS.filter((key) => args[key] !== undefined).join(", ")} needs the OpenLMS agent runtime's file guard`);
             }
             const needsCourseScope = Boolean(this.scopedCourseId) && !tool.roles;
             const effectiveArgs = needsCourseScope ? scopedArguments(this.scopedCourseId, tool, args) : args;

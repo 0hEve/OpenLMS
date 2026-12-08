@@ -1,7 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { OpenLMSClient } from "../src/client.mjs";
+import { isPrivateAddress, urlViolation } from "../src/net-guard.mjs";
+import { withFileLink } from "../src/tools/files.mjs";
+import { writeNewFile } from "../src/local-files.mjs";
+import { fetchPublic } from "../src/tools/web.mjs";
 import { MCPServer } from "../src/server.mjs";
 import { registerFacultyCapabilities } from "../src/tools/index.mjs";
 
@@ -569,7 +577,7 @@ test("course scope limits MCP discovery and calls before contacting Canvas", asy
     assert.equal((await call("list_calendar_events", { course_ids: [99] })).result.isError, true);
     assert.equal((await call("get_quiz", { course_id: 10, quiz_id: "invalid/id" })).result.isError, true);
     assert.equal((await call("upload_file", { course_id: 10, file_path: "/tmp/sample.pdf" })).result.isError, true);
-    for (const name of ["create_course", "get_lms_status", "delete_file", "list_courses", "delete_calendar_event", "enroll_user"]) {
+    for (const name of ["create_course", "get_lms_status", "list_courses", "delete_calendar_event", "enroll_user"]) {
       assert.ok(!tools.some((tool) => tool.name === name));
       assert.equal((await call(name, { course_id: 10 })).result.isError, true);
     }
@@ -739,4 +747,189 @@ test("faculty_open_course creates Canvas course, enrolls learner, and provisions
     await mockCanvas.close();
     await mockRuntime.close();
   }
+});
+
+function scopedServer(baseUrl, { guarded = true } = {}) {
+  const client = new OpenLMSClient({ baseUrl, token: "test-token-123" });
+  const server = new MCPServer({ name: "openlms-faculty", version: "0.1.0", scopedCourseId: "10", role: "course", guarded });
+  registerFacultyCapabilities(server, client);
+  return (name, args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+}
+
+const LEARNER_ROUTES = {
+  "GET /api/v1/users/self": { id: 1, name: "AI Professor" },
+  "GET /api/v1/accounts/1/users": { data: [{ id: 1 }, { id: 2, login_id: "student@openlms.local" }] },
+};
+
+test("upload_file republishes in place: one module item, one assignment link, visibility applied", async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-publish-")));
+  const file = path.join(dir, "ps1.pdf");
+  fs.writeFileSync(file, "%PDF-1.5 problem set");
+  const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  const mock = await startMockCanvas({
+    "POST /api/v1/courses/10/files": { upload_url: "/upload", upload_params: { key: "k" } },
+    "POST /upload": { id: 300, display_name: "ps1.pdf" },
+    "PUT /api/v1/files/300": ({ body }) => ({ id: 300, display_name: "ps1.pdf", ...body }),
+    "GET /api/v1/courses/10/modules/5/items": { data: [{ id: 77, type: "File", content_id: 300 }] },
+    "GET /api/v1/courses/10/assignments/24": {
+      id: 24,
+      description: '<p>Intro</p>\n<p data-openlms-file="ps1.pdf"><a href="/courses/10/files/299?wrap=1">ps1.pdf</a></p>',
+    },
+    "PUT /api/v1/courses/10/assignments/24": ({ body }) => ({ id: 24, ...body.assignment }),
+  });
+  try {
+    const call = scopedServer(mock.baseUrl);
+    const out = await call("upload_file", {
+      course_id: 10, file_path: file, file_sha256: digest, module_id: 5, hidden: true, attach_to: { assignment_id: 24 },
+    });
+    assert.equal(out.result.isError, false, out.result.content[0].text);
+    const result = JSON.parse(out.result.content[0].text);
+    assert.equal(result.module_item_id, 77);
+    assert.equal(result.file.hidden, true);
+    assert.equal(mock.requests[0].body.content_type, "application/pdf");
+    assert.equal(mock.requests[0].body.on_duplicate, "overwrite");
+    assert.ok(!mock.requests.some((r) => r.method === "POST" && r.path.endsWith("/items")), "no duplicate module item");
+    const description = mock.requests.find((r) => r.method === "PUT" && r.path.endsWith("/assignments/24")).body.assignment.description;
+    assert.equal(description.match(/data-openlms-file=/g).length, 1);
+    assert.match(description, /files\/300\?wrap=1/);
+    assert.doesNotMatch(description, /files\/299/);
+    assert.match(description, /^<p>Intro<\/p>/);
+
+    fs.writeFileSync(file, "swapped after the guard checked it");
+    const swapped = await call("upload_file", { course_id: 10, file_path: file, file_sha256: digest });
+    assert.equal(swapped.result.isError, true);
+    assert.match(swapped.result.content[0].text, /changed after it was checked/);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("solution files are released only after the learner's submission is graded", async () => {
+  const mock = await startMockCanvas({
+    ...LEARNER_ROUTES,
+    "GET /api/v1/courses/10/assignments/3/submissions/2": { id: 50, workflow_state: "submitted" },
+  });
+  try {
+    const call = scopedServer(mock.baseUrl);
+    const out = await call("upload_file", { course_id: 10, filename: "key.txt", content: "answers", release_after_assignment_id: 3 });
+    assert.equal(out.result.isError, true);
+    assert.match(out.result.content[0].text, /stay private until/);
+    const nonString = await call("upload_file", { course_id: 10, filename: "a.txt", content: [104, 105] });
+    assert.match(nonString.result.content[0].text, /content must be a string/);
+    assert.ok(!mock.requests.some((r) => r.path === "/api/v1/courses/10/files"), "nothing uploaded");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("update_file and delete_file only touch the assigned course's files", async () => {
+  const mock = await startMockCanvas({
+    "GET /api/v1/courses/10/files/400": { id: 400 },
+    "PUT /api/v1/files/400": ({ body }) => ({ id: 400, display_name: "a.pdf", ...body }),
+    "DELETE /api/v1/files/400": {},
+  });
+  try {
+    const call = scopedServer(mock.baseUrl);
+    assert.equal((await call("update_file", { course_id: 10, file_id: 999, hidden: true })).result.isError, true);
+    assert.equal((await call("delete_file", { course_id: 10, file_id: 999 })).result.isError, true);
+    assert.ok(!mock.requests.some((r) => r.method !== "GET"), "nothing changed outside the course");
+
+    const updated = await call("update_file", { course_id: 10, file_id: 400, unlock_at: "2027-01-04T09:00:00Z" });
+    assert.equal(JSON.parse(updated.result.content[0].text).file.unlock_at, "2027-01-04T09:00:00Z");
+    assert.equal((await call("delete_file", { course_id: 10, file_id: 400 })).result.isError, false);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("download_file saves a submission into the guard-pinned folder without overwriting", async () => {
+  const dir = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-inbox-"))), "inbox");
+  const mock = await startMockCanvas({
+    ...LEARNER_ROUTES,
+    "GET /api/v1/courses/10/assignments/3/submissions/2": () => ({
+      attachments: [{ id: 9, display_name: "../hw1.py", "content-type": "text/x-python", url: `${mock.baseUrl}/files/9/download?verifier=v` }],
+    }),
+    "GET /files/9/download": { data: "print('hi')" },
+  });
+  try {
+    const call = scopedServer(mock.baseUrl);
+    const first = JSON.parse((await call("download_file", { course_id: 10, assignment_id: 3, dest_dir: dir })).result.content[0].text);
+    const second = JSON.parse((await call("download_file", { course_id: 10, assignment_id: 3, dest_dir: dir })).result.content[0].text);
+    assert.equal(first.path, path.join(dir, "hw1.py"));
+    assert.equal(second.path, path.join(dir, "hw1-1.py"));
+    assert.equal(fs.readFileSync(first.path, "utf8"), JSON.stringify("print('hi')"));
+    assert.equal(mock.requests.find((r) => r.path === "/files/9/download").headers.authorization, "Bearer test-token-123");
+
+    const unguarded = scopedServer(mock.baseUrl, { guarded: false });
+    const refused = await unguarded("download_file", { course_id: 10, assignment_id: 3, dest_dir: dir });
+    assert.match(refused.result.content[0].text, /file guard/);
+  } finally {
+    await mock.close();
+  }
+});
+
+test("withFileLink appends once and replaces on republish", () => {
+  const file = { id: 5, display_name: 'notes "v1".pdf' };
+  const once = withFileLink("<p>Read this.</p>", { courseId: 10, file });
+  const twice = withFileLink(once, { courseId: 10, file: { ...file, id: 6 } });
+  assert.equal(twice.match(/data-openlms-file=/g).length, 1);
+  assert.match(twice, /files\/6\?wrap=1/);
+  assert.match(twice, /notes &quot;v1&quot;\.pdf/);
+});
+
+test("fetch guard refuses private addresses, including names that resolve to them", async () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "0.0.0.0"]) {
+    assert.equal(isPrivateAddress(ip), true, ip);
+  }
+  assert.equal(isPrivateAddress("93.184.215.14"), false);
+  assert.equal(isPrivateAddress("2606:2800:21f:cb07:6820:80da:af6b:8b2c"), false);
+
+  const rebinding = async () => [{ address: "127.0.0.1", family: 4 }];
+  assert.match(await urlViolation("https://evil.example/", { lookup: rebinding }), /private address/);
+  assert.match(await urlViolation("http://localhost:3939/"), /local or private/);
+  assert.match(await urlViolation("ftp://example.org/x"), /only http and https/);
+  assert.match(await urlViolation("https://user:pw@example.org/"), /credentials/);
+  await assert.rejects(fetchPublic("http://127.0.0.1:3939/api/v1/users/self"), /private/);
+});
+
+test("fetchPublic re-checks every redirect hop and only saves documents", async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/start") return res.writeHead(302, { location: "/notes.pdf" }).end();
+    if (req.url === "/notes.pdf") return res.writeHead(200, { "content-type": "application/pdf" }).end("%PDF-1.4");
+    if (req.url === "/to-private") return res.writeHead(302, { location: "http://10.0.0.1/" }).end();
+    return res.writeHead(200, { "content-type": "application/x-msdownload" }).end("MZ");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const seen = [];
+  // Allow the loopback test server itself; everything else uses the real check.
+  const check = async (url) => (seen.push(url), url.startsWith(base) ? null : urlViolation(url));
+  try {
+    const got = await fetchPublic(`${base}/start`, { check });
+    assert.equal(got.contentType, "application/pdf");
+    assert.equal(got.buffer.toString(), "%PDF-1.4");
+    assert.deepEqual(seen, [`${base}/start`, `${base}/notes.pdf`]);
+    await assert.rejects(fetchPublic(`${base}/to-private`, { check }), /private/);
+    await assert.rejects(fetchPublic(`${base}/setup.exe`, { check }), /refusing application\/x-msdownload/);
+  } finally {
+    server.close();
+  }
+});
+
+test("writeNewFile refuses folders that are, or sit under, a symlink", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-write-")));
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  fs.mkdirSync(path.join(root, "ws"));
+  fs.symlinkSync(outside, path.join(root, "ws", "inbox"));
+  assert.throws(() => writeNewFile(path.join(root, "ws", "inbox"), "a.txt", Buffer.from("x")), /symlink/);
+  assert.throws(() => writeNewFile(path.join(root, "ws", "inbox", "deeper"), "a.txt", Buffer.from("x")), /symlink/);
+  assert.deepEqual(fs.readdirSync(outside).filter((f) => f !== "deeper"), []);
+  assert.equal(fs.readFileSync(writeNewFile(path.join(root, "ws", "real"), "a.txt", Buffer.from("x"))).toString(), "x");
+});
+
+test("withFileLink matches filenames with apostrophes after Canvas re-serialises the HTML", () => {
+  const file = { id: 5, display_name: "Week 1's notes.pdf" };
+  const saved = withFileLink("", { courseId: 10, file }); // Canvas keeps ' unescaped inside "..."
+  assert.equal(withFileLink(saved, { courseId: 10, file: { ...file, id: 6 } }).match(/data-openlms-file=/g).length, 1);
 });

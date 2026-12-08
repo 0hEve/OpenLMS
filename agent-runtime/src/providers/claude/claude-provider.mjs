@@ -23,6 +23,7 @@ import { harnessEnv } from "../../harness-env.mjs";
 import { canRead, canWrite, canonicalPath, isInside } from "../../sandbox.mjs";
 import { toolchainReadRoots } from "../codex/codex-provider.mjs";
 import { ClaudeLoginController, claudeAuthStatus } from "./claude-login.mjs";
+import { urlViolation } from "../../../../mcp/src/net-guard.mjs";
 
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
@@ -88,6 +89,19 @@ export function pathViolation(policy, toolName, input) {
     }
   }
   return null;
+}
+
+/**
+ * Why this tool call is refused, or null. File tools stay in the box; WebFetch
+ * runs outside the shell sandbox, so it may not reach loopback (Canvas,
+ * Postgres, Redis, this runtime) or private networks.
+ */
+export async function toolViolation(policy, toolName, input) {
+  if (toolName === "WebFetch") {
+    const problem = await urlViolation(String(input?.url || ""));
+    return problem ? `WebFetch refused: ${problem}` : null;
+  }
+  return pathViolation(policy, toolName, input);
 }
 
 export function claudeSandboxSettings(policy, toolchain) {
@@ -300,7 +314,7 @@ export class ClaudeProvider {
     const { query } = await this.loadSdk();
     const toolchain = toolchainReadRoots([this.config.nodeBinary]);
     const guard = async (input) => {
-      const reason = pathViolation(policy, input.tool_name, input.tool_input);
+      const reason = await toolViolation(policy, input.tool_name, input.tool_input);
       if (!reason) return { continue: true };
       run.emit({ type: "sandbox.denied", tool: input.tool_name, reason });
       return {
@@ -323,7 +337,7 @@ export class ClaudeProvider {
       permissionMode: "default",
       // The hook below and the sandbox are the boundary; inside them the agent works unattended.
       canUseTool: async (toolName, input) => {
-        const reason = pathViolation(policy, toolName, input);
+        const reason = await toolViolation(policy, toolName, input);
         return reason ? { behavior: "deny", message: reason } : { behavior: "allow", updatedInput: input };
       },
       hooks: { PreToolUse: [{ hooks: [guard] }] },

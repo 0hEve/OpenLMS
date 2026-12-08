@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Stdio proxy in front of the OpenLMS Faculty MCP server:
 //   openlms-mcp-guard <mcp entrypoint>   (policy in OPENLMS_MCP_POLICY)
-// Requests that name local files outside the run's folders are refused here.
+// Requests that name local files outside the run's folders are refused here,
+// and the server is told (OPENLMS_MCP_GUARDED) that its local paths are checked.
 import { spawn } from "node:child_process";
 import readline from "node:readline";
 import { decodePolicy, guardMessage } from "../src/mcp-guard.mjs";
@@ -19,7 +20,7 @@ if (!entrypoint) {
   process.exit(2);
 }
 
-const env = { ...process.env };
+const env = { ...process.env, OPENLMS_MCP_GUARDED: "1" };
 delete env.OPENLMS_MCP_POLICY;
 const child = spawn(process.execPath, [entrypoint], { env, stdio: ["pipe", "pipe", "inherit"] });
 child.stdin.on("error", () => {});
@@ -37,7 +38,9 @@ input.on("line", (line) => {
   try {
     message = JSON.parse(line);
   } catch {
-    child.stdin.write(`${line}\n`); // let the server answer parse errors
+    // Never forward a line the guard could not check: the server parses more
+    // leniently (it trims BOMs and other whitespace first).
+    process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`);
     return;
   }
   const { forward, reply } = guardMessage(policy, message);
