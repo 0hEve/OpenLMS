@@ -566,11 +566,6 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   font-weight: 800;
   line-height: 1.15;
 }
-.olc-streak-caption {
-  color: var(--olc-card-muted);
-  font-size: 11px;
-  line-height: 1.3;
-}
 .olc-bell-wrap {
   position: relative;
   flex: none;
