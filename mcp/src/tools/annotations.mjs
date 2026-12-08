@@ -38,8 +38,15 @@ const ITEM = {
   },
 };
 
-async function resolveTarget(client, args) {
-  if (args.file_id) return { fileId: args.file_id, submissionId: args.submission_id };
+async function resolveTarget(client, args, scopedCourseId) {
+  if (args.file_id) {
+    if (scopedCourseId) {
+      // A course-scoped agent may only reach that course's files; submissions go through the assignment.
+      if (args.submission_id) throw new Error("In course scope, target submission files with course_id + assignment_id.");
+      await client.get(`/courses/${scopedCourseId}/files/${args.file_id}`);
+    }
+    return { fileId: args.file_id, submissionId: args.submission_id };
+  }
   if (!(args.course_id && args.assignment_id)) {
     throw new Error("Pass file_id, or course_id + assignment_id to target the learner's submission file.");
   }
@@ -72,8 +79,8 @@ export function createAnnotationTools(client) {
           include_text: { type: "boolean", description: "Include page text (default true). Set false to just re-check annotations." },
         },
       },
-      handler: async (args) => {
-        const target = await resolveTarget(client, args);
+      handler: async (args, ctx = {}) => {
+        const target = await resolveTarget(client, args, ctx.scopedCourseId);
         const data = await client.get(`/files/${target.fileId}/annotations`, {
           ...scopeQuery(target, args),
           include_text: args.include_text !== false,
@@ -95,8 +102,8 @@ export function createAnnotationTools(client) {
           replace_mine: { type: "boolean", description: "Delete your previous feedback on this document first (idempotent re-grade)." },
         },
       },
-      handler: async (args) => {
-        const target = await resolveTarget(client, args);
+      handler: async (args, ctx = {}) => {
+        const target = await resolveTarget(client, args, ctx.scopedCourseId);
         const items = requireParam(args, "annotations").map((item) => ({ type: "highlight", ...item }));
         const result = await client.post(`/files/${target.fileId}/annotations`, {
           ...scopeQuery(target, args),
