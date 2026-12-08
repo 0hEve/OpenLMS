@@ -238,6 +238,6 @@ const MyFeatureDetail = () => {
 
 - InstUI documentation: https://instructure.design
 - Testing guide: `doc/ui/testing_javascript.md`
-- Main project guide: `CLAUDE.md`
+- Main project guide: `AGENTS.md`
 - React hooks: https://react.dev/reference/react
 - TypeScript: https://www.typescriptlang.org/docs/
