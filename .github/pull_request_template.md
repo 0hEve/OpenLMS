@@ -1,7 +1,6 @@
 <!-- Read "Pull request descriptions" in CONTRIBUTING.md first. Write for someone who has never
      seen OpenLMS or this code: plain words, short sentences, explain any term you must use.
-     The "PR description" check fails if TL;DR, Problem, Solution or Verification is missing,
-     or if a UI change has no Screenshots section pinned to the current head commit. -->
+     Keep TL;DR, Problem, Solution and Verification; add Screenshots for UI changes. -->
 
 ## TL;DR
 <!-- One sentence, about 10 words: what this PR does. -->

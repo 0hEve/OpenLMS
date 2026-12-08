@@ -7,8 +7,7 @@ build and [OPENLMS.md](OPENLMS.md) for the local setup. Upstream Canvas's contri
 ## Pull requests
 
 - Every change to `main` goes through a PR. Keep each PR to one problem or feature.
-- Open PRs with the [PR template](.github/pull_request_template.md). The **PR description**
-  check fails until the description follows the rules below.
+- Open PRs with the [PR template](.github/pull_request_template.md) and follow the rules below.
 - Keep commit messages short and focused on why the change was made.
 - Never commit local configs (`config/*.yml`), logs, tokens, build artifacts or PR-only
   screenshots.
@@ -51,6 +50,6 @@ The title is a short plain sentence about the result, such as
   `Before` is the target-branch commit you captured from (fetch `origin/main` first).
   `After` is the PR's current head commit.
 - Keep them current. After every push, update the `After` hash. If the push changed the UI,
-  retake the screenshots first. The check fails while `After` is not the head commit.
+  retake the screenshots first.
 - Capture from `OpenLMS.app` or `http://localhost:3939`. Upload the images to GitHub (PR
   attachment or a Gist raw URL) so they render in the PR.

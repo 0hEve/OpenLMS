@@ -97,4 +97,4 @@ Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [PR template](.github/pull_req
 - One cohesive change per PR. Keep commit messages short and focused on *why*.
 - The description has **TL;DR** (one short sentence), **Problem**, **Solution** and **Verification**, written for a reader who knows nothing about OpenLMS.
 - A PR that touches a UI surface (web views, React components, CSS, layout, navigation, or `desktop/`) adds **Screenshots**: the final PR state against the target branch, with the `Before:` and `After:` commit hashes. Update the `After` hash on every push, and retake the screenshots when the UI changed.
-- The **PR description** check enforces these rules. A PR is not ready for review until it passes.
+- A PR is not ready for review until its description follows these rules.
