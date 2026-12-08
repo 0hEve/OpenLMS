@@ -66,16 +66,23 @@ test('GPA uses Better Canvas bounds, credits, weights and custom grades', () => 
     custom_cards: {
       1: {credits: 4, weight: 'honors'},
       2: {credits: '3', gr: '95'},
-      3: {weight: 'dnc'},
+      3: {credits: 1, weight: 'dnc'},
+      4: {credits: 1, weight: 'regular'},
     },
   })
-  // (3.7 + 0.5) * 4 + 4.0 * 3 = 28.8 over 7 credits
+  // (3.7 + 0.5) * 4 + 4.0 * 3 = 28.8 over 7 credits; dnc and no grade skipped
   assert.equal(result.gpa.toFixed(2), (28.8 / 7).toFixed(2))
   assert.equal(result.rows.length, 2)
 
-  result = campus.computeGpa(courses, {gpa_calc_weighted: false, custom_cards: {1: {weight: 'ap'}}})
+  // like Better Canvas: once it has a course list only listed courses count,
+  // and 0 credits or a 0% grade are skipped
+  result = campus.computeGpa(courses, {
+    gpa_calc_weighted: false,
+    custom_cards: {1: {credits: 1, weight: 'ap'}, 2: {credits: 0}, 3: {credits: 1, gr: '0'}},
+  })
   assert.equal(result.weighted, false)
-  assert.equal(result.gpa.toFixed(2), ((3.7 + 3.0 + 2.3) / 3).toFixed(2))
+  assert.equal(result.gpa.toFixed(2), '3.70')
+  assert.equal(result.rows.length, 1)
 
   assert.equal(campus.computeGpa([], {}).gpa, null)
 })

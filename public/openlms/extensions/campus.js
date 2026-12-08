@@ -159,7 +159,7 @@
     if (coursesPromise) return coursesPromise
     coursesPromise = Promise.all([
       api(
-        '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=favorites&per_page=100',
+        '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&include[]=favorites&per_page=100',
       ),
       api('/api/v1/users/self/colors').catch(function () {
         return {custom_colors: {}}
@@ -342,6 +342,14 @@
     })
   }
 
+  // Courses the learner is a student in (all of them if none are).
+  function myCourses(courses) {
+    var students = courses.filter(function (c) {
+      return c.student
+    })
+    return students.length ? students : courses
+  }
+
   function loadCourseTabs(course, list) {
     list.appendChild(h('li', {class: 'olc-empty', text: 'Loading…'}))
     api('/api/v1/courses/' + course.id + '/tabs')
@@ -395,20 +403,10 @@
     var courseList = h('ul', {class: 'olc-list olc-courses'})
     coursesSection.appendChild(courseList)
     var cached = load(COURSES_KEY, window.sessionStorage)
-    if (cached) renderCourses(courseList, cached)
+    if (cached) renderCourses(courseList, myCourses(cached))
     fetchCourses()
       .then(function (courses) {
-        renderCourses(
-          courseList,
-          courses.filter(function (c) {
-            return (
-              c.student ||
-              courses.every(function (x) {
-                return !x.student
-              })
-            )
-          }),
-        )
+        renderCourses(courseList, myCourses(courses))
       })
       .catch(function () {
         if (!cached) renderCourses(courseList, [])
@@ -491,8 +489,36 @@
       ]),
     ])
     document.body.appendChild(sidebar)
+    document.body.appendChild(mobileActions())
     root.classList.add('openlms-campus-ready')
     refreshInboxBadge()
+  }
+
+  // Narrow windows keep Canvas's own mobile navigation; give them Search and
+  // Customize as floating buttons.
+  function mobileActions() {
+    return h('div', {class: 'olc-mobile-actions'}, [
+      h('button', {
+        type: 'button',
+        class: 'olc-fab',
+        'aria-label': 'Search',
+        html: ICON.search,
+        onclick: function () {
+          openPalette()
+        },
+      }),
+      hasCustomize()
+        ? h('button', {
+            type: 'button',
+            class: 'olc-fab',
+            'aria-label': 'Customize',
+            html: ICON.customize,
+            onclick: function () {
+              window.OpenLMSExtensions.openSettings()
+            },
+          })
+        : null,
+    ])
   }
 
   function refreshInboxBadge() {
@@ -637,10 +663,15 @@
       spellcheck: 'false',
     })
     var results = h('ul', {
+      id: 'olc-palette-results',
       class: 'olc-palette-results',
       role: 'listbox',
       'aria-label': 'Results',
     })
+    input.setAttribute('role', 'combobox')
+    input.setAttribute('aria-controls', 'olc-palette-results')
+    input.setAttribute('aria-expanded', 'true')
+    input.setAttribute('aria-autocomplete', 'list')
     var dialog = h(
       'div',
       {
@@ -662,6 +693,17 @@
     palette = h('div', {class: 'olc-palette-backdrop' + (darkMode ? ' is-dark' : '')}, [dialog])
     palette.addEventListener('mousedown', function (event) {
       if (event.target === palette) closePalette()
+    })
+    // Keep focus in the search field; Escape closes from anywhere in it.
+    palette.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closePalette()
+      } else if (event.key === 'Tab') {
+        event.preventDefault()
+        input.focus()
+      }
     })
     var active = 0
     var shown = []
@@ -720,14 +762,12 @@
           h(
             'li',
             {
+              id: 'olc-palette-item-' + index,
               class: 'olc-palette-item' + (index === active ? ' is-active' : ''),
               role: 'option',
               'aria-selected': String(index === active),
               onmousemove: function () {
-                if (active !== index) {
-                  active = index
-                  render()
-                }
+                if (active !== index) setActive(index, false)
               },
               onclick: function () {
                 go(item)
@@ -751,8 +791,21 @@
           ),
         )
       })
-      var current = results.querySelector('.is-active')
-      if (current && current.scrollIntoView) current.scrollIntoView({block: 'nearest'})
+      setActive(active, true)
+    }
+
+    // Moves the highlight without rebuilding the list, so a resting pointer
+    // can't steal it back after keyboard scrolling.
+    function setActive(index, scroll) {
+      active = index
+      results.querySelectorAll('.olc-palette-item').forEach(function (el) {
+        var on = el.id === 'olc-palette-item-' + index
+        el.classList.toggle('is-active', on)
+        el.setAttribute('aria-selected', String(on))
+      })
+      input.setAttribute('aria-activedescendant', 'olc-palette-item-' + index)
+      var current = document.getElementById('olc-palette-item-' + index)
+      if (scroll && current && current.scrollIntoView) current.scrollIntoView({block: 'nearest'})
     }
 
     function go(item) {
@@ -768,16 +821,16 @@
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         if (!shown.length) return
-        active = (active + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length
-        render()
+        setActive(
+          (active + (event.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length,
+          true,
+        )
       } else if (event.key === 'Enter') {
         event.preventDefault()
         if (shown[active]) go(shown[active])
-      } else if (event.key === 'Escape') {
-        event.preventDefault()
-        closePalette()
       }
     })
+    returnFocus = document.activeElement
     document.body.appendChild(palette)
     input.focus()
     render()
@@ -789,10 +842,14 @@
     }
   }
 
+  var returnFocus = null
+
   function closePalette() {
     if (!palette) return
     palette.remove()
     palette = null
+    if (returnFocus && returnFocus.focus && document.contains(returnFocus)) returnFocus.focus()
+    returnFocus = null
   }
 
   document.addEventListener('keydown', function (event) {
@@ -803,6 +860,8 @@
       (event.key === 'k' || event.key === 'K')
     ) {
       if (!root.classList.contains('openlms-campus')) return
+      var runtime = window.OpenLMSExtensions
+      if (runtime && runtime.isSettingsOpen && runtime.isSettingsOpen()) return
       event.preventDefault()
       if (palette) closePalette()
       else openPalette()
@@ -1022,25 +1081,29 @@
   }
   var WEIGHT_BONUS = {honors: 0.5, ap: 1}
 
-  // Same math as Better Canvas's GPA calculator, with its saved bounds,
-  // credits, weights and custom grades.
+  // Same math and skip rules as Better Canvas's GPA calculator, with its saved
+  // bounds, credits, weights and custom grades.
   function computeGpa(courses, options) {
     var bounds = options.gpa_calc_bounds || DEFAULT_BOUNDS
     var letters = Object.keys(bounds).sort(function (a, b) {
       return bounds[b].cutoff - bounds[a].cutoff
     })
     var custom = options.custom_cards || {}
+    // Before Better Canvas has built its course list, count every course.
+    var seeded = Object.keys(custom).length > 0
     var weighted = options.gpa_calc_weighted !== false
     var points = 0
     var credits = 0
     var rows = []
     courses.forEach(function (course) {
-      var saved = custom[course.id] || {}
+      if (seeded && !custom[course.id]) return
+      var saved = custom[course.id] || {credits: 1}
       if (saved.hidden || saved.weight === 'dnc') return
       var grade = saved.gr != null && saved.gr !== '' ? parseFloat(saved.gr) : course.score
-      if (typeof grade !== 'number' || isNaN(grade)) return
+      // Better Canvas skips missing or 0% grades and 0 credits.
+      if (typeof grade !== 'number' || !grade) return
       var weight = parseFloat(saved.credits)
-      if (!(weight > 0)) weight = 1
+      if (!weight) return
       var letter =
         letters.filter(function (l) {
           return grade >= bounds[l].cutoff

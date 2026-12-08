@@ -16,15 +16,34 @@
   var isWidgetDashboard = !!(env.PREFERENCES && 'widget_dashboard_config' in env.PREFERENCES)
   if (window.top !== window || !window.OpenLMSExtensions) return
 
-  // Tasks for Canvas has its own dark mode setting; keep it on whenever the
-  // page around it is dark (the widget dashboard theme or Better Canvas dark
-  // mode) so its text stays readable. Runs before its content script reads it.
+  // Tasks for Canvas has its own dark mode setting. Turn it on while the page
+  // around it is dark (the widget dashboard theme or Better Canvas dark mode)
+  // so its text stays readable, and back off only if OpenLMS turned it on, so
+  // the learner's own choice sticks. Runs before its content script reads it.
   var tasks = window.OpenLMSExtensions.chrome('tasks-for-canvas')
+  var FORCED_KEY = 'openlms.tasksDarkForced'
   function matchTasksTheme(dark) {
     tasks.storage.sync.get(['dark_mode'], function (result) {
-      if (!!result.dark_mode !== !!dark) tasks.storage.sync.set({dark_mode: !!dark})
+      var forced = false
+      try {
+        forced = window.localStorage.getItem(FORCED_KEY) === '1'
+      } catch (_e) {}
+      if (dark && !result.dark_mode) {
+        tasks.storage.sync.set({dark_mode: true})
+        try {
+          window.localStorage.setItem(FORCED_KEY, '1')
+        } catch (_e) {}
+      } else if (!dark && result.dark_mode && forced) {
+        tasks.storage.sync.set({dark_mode: false})
+      }
+      if (!dark && forced) {
+        try {
+          window.localStorage.removeItem(FORCED_KEY)
+        } catch (_e) {}
+      }
     })
   }
+
   // Better Canvas builds its course list (used by the GPA calculator and card
   // settings) when its settings popup opens. OpenLMS doesn't pop that open on
   // first launch, so ask its content script for the same refresh while the
@@ -32,9 +51,13 @@
   var bettercanvas = window.OpenLMSExtensions.chrome('bettercanvas')
   bettercanvas.storage.sync.get(['custom_cards'], function (result) {
     var cards = result.custom_cards
-    if (!cards || !Object.keys(cards).length) {
-      window.OpenLMSExtensions.deliver('bettercanvas', {message: 'getCards'})
-    }
+    if (cards && Object.keys(cards).length) return
+    try {
+      // once per session, in case there are no courses to find yet
+      if (window.sessionStorage.getItem('openlms.bcCardsSeeded')) return
+      window.sessionStorage.setItem('openlms.bcCardsSeeded', '1')
+    } catch (_e) {}
+    window.OpenLMSExtensions.deliver('bettercanvas', {message: 'getCards'})
   })
 
   if (isWidgetDashboard) {

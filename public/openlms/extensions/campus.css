@@ -30,17 +30,50 @@ html.openlms-campus-dark {
   display: none;
 }
 
+.olc-mobile-actions {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 100;
+  display: none;
+  gap: 8px;
+}
+html.openlms-campus-ready .olc-mobile-actions {
+  display: flex;
+}
+.olc-fab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--olc-nav);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(10, 20, 38, 0.3);
+  cursor: pointer;
+}
+.olc-fab svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+}
+
+/* Pages without Canvas navigation (no-headers, content-only, embedded) never
+   get the sidebar; don't reserve space for it while campus.js finds that out. */
 @media (min-width: 768px) {
   /* Canvas's own icon rail stays in the DOM (its trays and badges still work)
      but our sidebar replaces it on screen. */
   html.openlms-campus #header {
     visibility: hidden;
   }
-  html.openlms-campus #wrapper,
-  html.openlms-campus .ic-Layout-wrapper {
+  html.openlms-campus body:not(.no-headers):not(.embedded) #wrapper,
+  html.openlms-campus body:not(.no-headers):not(.embedded) .ic-Layout-wrapper {
     margin-left: var(--olc-w) !important;
   }
-  html.openlms-campus body::before {
+  html.openlms-campus body:not(.no-headers):not(.embedded)::before {
     content: "";
     position: fixed;
     inset: 0 auto 0 0;
@@ -50,6 +83,9 @@ html.openlms-campus-dark {
   }
   html.openlms-campus-ready #openlms-campus {
     display: flex;
+  }
+  html.openlms-campus-ready .olc-mobile-actions {
+    display: none;
   }
 }
 
