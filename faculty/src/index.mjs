@@ -16,12 +16,14 @@ export {
   ensureStudentWorkspace,
   listCourseWorkspaces,
   loadCourseWorkspace,
+  normalizeWeeklyAvailability,
   provisionCourseWorkspace,
   provisionFacultyRoot,
   registerArtifactSource,
   resolveFacultyRoot,
   sanitizeId,
   slugify,
+  updateCourseMetadata,
 } from "./workspace.mjs";
 
 export {

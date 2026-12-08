@@ -13,28 +13,16 @@ export class SandboxViolationError extends Error {
   }
 }
 
-export const DEFAULT_OPENLMS_HOME = path.join(
-  os.homedir(),
-  "Library",
-  "Application Support",
-  "OpenLMS",
-);
+export const DEFAULT_OPENLMS_HOME = path.join(os.homedir(), "Library", "Application Support", "OpenLMS");
 
 export const DEFAULT_SENSITIVE_DENY_SEGMENTS = Object.freeze([
-  ".ssh",
-  ".aws",
-  ".gnupg",
-  ".kube",
-  ".npmrc",
-  ".netrc",
-  ".env",
+  ".ssh", ".aws", ".gnupg", ".kube", ".npmrc", ".netrc", ".env",
 ]);
 
 /**
- * Resolve a path safely even when the leaf does not exist yet:
- * walks up until an existing ancestor is found, resolves symlinks on that
- * ancestor with fs.realpathSync, and re-attaches the remaining relative tail.
- * This closes both `../` traversal and symlink-escape bypasses.
+ * Resolve a path safely even if the leaf does not exist yet: walk up to the
+ * nearest existing ancestor, call fs.realpathSync, and re-attach missing segments.
+ * Defeats both `../` traversal and symlink escapes.
  */
 export function resolveCanonicalPath(targetPath, baseDir = process.cwd()) {
   if (typeof targetPath !== "string" || !targetPath.trim()) {
@@ -44,26 +32,19 @@ export function resolveCanonicalPath(targetPath, baseDir = process.cwd()) {
     });
   }
 
-  const absolute = path.isAbsolute(targetPath)
-    ? path.resolve(targetPath)
-    : path.resolve(baseDir, targetPath);
-
-  const missingSegments = [];
+  const absolute = path.isAbsolute(targetPath) ? path.resolve(targetPath) : path.resolve(baseDir, targetPath);
+  const tail = [];
   let cursor = absolute;
 
   while (true) {
     try {
       const real = fs.realpathSync(cursor);
-      return missingSegments.length > 0
-        ? path.join(real, ...missingSegments.reverse())
-        : real;
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
     } catch (err) {
       if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
         const parent = path.dirname(cursor);
-        if (parent === cursor) {
-          return absolute;
-        }
-        missingSegments.push(path.basename(cursor));
+        if (parent === cursor) return absolute;
+        tail.push(path.basename(cursor));
         cursor = parent;
         continue;
       }
@@ -74,24 +55,24 @@ export function resolveCanonicalPath(targetPath, baseDir = process.cwd()) {
 
 export function isPathWithin(candidatePath, rootPath) {
   const rel = path.relative(rootPath, candidatePath);
-  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-function dedupeCanonicalPaths(paths = []) {
+function dedupePaths(paths = []) {
   const seen = new Set();
-  const result = [];
+  const out = [];
   for (const raw of paths) {
     if (!raw) continue;
     const canonical = resolveCanonicalPath(raw);
     if (!seen.has(canonical)) {
       seen.add(canonical);
-      result.push(canonical);
+      out.push(canonical);
     }
   }
-  return result;
+  return out;
 }
 
-function buildDefaultSensitiveDeniedPaths(openlmsHome) {
+function sensitiveDeniedPaths(openlmsHome) {
   const home = os.homedir();
   const denied = DEFAULT_SENSITIVE_DENY_SEGMENTS.map((seg) => path.join(home, seg));
   if (openlmsHome) {
@@ -101,17 +82,14 @@ function buildDefaultSensitiveDeniedPaths(openlmsHome) {
       path.join(openlmsHome, "postgres"),
     );
   }
-  return dedupeCanonicalPaths(denied);
+  return dedupePaths(denied);
 }
 
 /**
- * Build an explicit filesystem & tool sandbox policy for a single course bot.
- *
- * Isolation model (inspired by OpenMausBot's per-bot working-folder boundary):
+ * Per-course filesystem & tool policy:
  * - Writable: ONLY this course's own workspace directory.
- * - Read-only: attached student source folders + dean summary directory.
- * - Denied: sibling course directories, OpenLMS secrets/tokens/postgres, and
- *   host credential directories.
+ * - Read-only: attached learner folders, optional shared knowledge library, and dean/.
+ * - Denied: sibling courses, OpenLMS secrets/tokens/postgres, host credentials.
  */
 export function createCourseSandboxPolicy({
   botId,
@@ -120,107 +98,72 @@ export function createCourseSandboxPolicy({
   coursesRoot,
   deanDir,
   sourceFolders = [],
+  libraryRoot = null,
   openlmsHome = process.env.OPENLMS_HOME || DEFAULT_OPENLMS_HOME,
   networkAccess = "none",
 }) {
-  if (!botId) throw new Error("createCourseSandboxPolicy requires botId");
-  if (!courseDir) throw new Error("createCourseSandboxPolicy requires courseDir");
-  if (!coursesRoot) throw new Error("createCourseSandboxPolicy requires coursesRoot");
+  if (!botId || !courseDir || !coursesRoot) {
+    throw new Error("createCourseSandboxPolicy requires botId, courseDir, and coursesRoot");
+  }
 
-  const canonicalCourseDir = resolveCanonicalPath(courseDir);
-  const canonicalCoursesRoot = resolveCanonicalPath(coursesRoot);
-  const canonicalDeanDir = deanDir ? resolveCanonicalPath(deanDir) : null;
-  const canonicalSources = dedupeCanonicalPaths(sourceFolders);
-
-  const readOnlyRoots = dedupeCanonicalPaths([
-    ...(canonicalDeanDir ? [canonicalDeanDir] : []),
-    ...canonicalSources,
-  ]);
-
-  const deniedPaths = dedupeCanonicalPaths([
-    ...buildDefaultSensitiveDeniedPaths(openlmsHome),
-  ]);
+  const workingDirectory = resolveCanonicalPath(courseDir);
+  const canonicalSources = dedupePaths(sourceFolders);
+  const readOnlyRoots = dedupePaths([deanDir, libraryRoot, ...canonicalSources]);
 
   return Object.freeze({
     role: "course",
     botId,
     courseId: String(courseId),
-    workingDirectory: canonicalCourseDir,
-    coursesRoot: canonicalCoursesRoot,
-    writableRoots: Object.freeze([canonicalCourseDir]),
+    workingDirectory,
+    coursesRoot: resolveCanonicalPath(coursesRoot),
+    writableRoots: Object.freeze([workingDirectory]),
     readOnlyRoots: Object.freeze(readOnlyRoots),
     sourceFolders: Object.freeze(canonicalSources),
-    deniedPaths: Object.freeze(deniedPaths),
+    deniedPaths: Object.freeze(sensitiveDeniedPaths(openlmsHome)),
     networkAccess,
   });
 }
 
-/**
- * Build a sandbox policy for the faculty-wide Dean consolidation agent.
- * - Writable: ONLY the dean/ directory.
- * - Read-only: all courses' dreamed memories and class-memory.md (under courses/).
- */
 export function createDeanSandboxPolicy({
   deanDir,
   coursesRoot,
   openlmsHome = process.env.OPENLMS_HOME || DEFAULT_OPENLMS_HOME,
 }) {
-  const canonicalDeanDir = resolveCanonicalPath(deanDir);
+  const workingDirectory = resolveCanonicalPath(deanDir);
   const canonicalCoursesRoot = resolveCanonicalPath(coursesRoot);
 
   return Object.freeze({
     role: "dean",
     botId: "faculty-dean",
     courseId: null,
-    workingDirectory: canonicalDeanDir,
+    workingDirectory,
     coursesRoot: canonicalCoursesRoot,
-    writableRoots: Object.freeze([canonicalDeanDir]),
+    writableRoots: Object.freeze([workingDirectory]),
     readOnlyRoots: Object.freeze([canonicalCoursesRoot]),
     sourceFolders: Object.freeze([]),
-    deniedPaths: Object.freeze(buildDefaultSensitiveDeniedPaths(openlmsHome)),
+    deniedPaths: Object.freeze(sensitiveDeniedPaths(openlmsHome)),
     networkAccess: "none",
   });
 }
 
-/**
- * Evaluate whether `targetPath` can be accessed in `mode` ("read" | "write").
- * Returns `{ allowed, resolvedPath, reason, scope }`.
- */
 export function evaluatePathAccess(policy, targetPath, mode = "read") {
   if (mode !== "read" && mode !== "write") {
-    return {
-      allowed: false,
-      resolvedPath: null,
-      reason: `Unsupported access mode: ${mode}`,
-      scope: "denied",
-    };
+    return { allowed: false, resolvedPath: null, reason: `Unsupported access mode: ${mode}`, scope: "denied" };
   }
 
   let resolved;
   try {
     resolved = resolveCanonicalPath(targetPath, policy.workingDirectory);
   } catch (err) {
-    return {
-      allowed: false,
-      resolvedPath: null,
-      reason: err.message,
-      scope: "denied",
-    };
+    return { allowed: false, resolvedPath: null, reason: err.message, scope: "denied" };
   }
 
-  // 1. Explicit deny list always wins.
   for (const denied of policy.deniedPaths) {
     if (isPathWithin(resolved, denied)) {
-      return {
-        allowed: false,
-        resolvedPath: resolved,
-        reason: `Path is inside protected directory (${denied})`,
-        scope: "denied",
-      };
+      return { allowed: false, resolvedPath: resolved, reason: `Path is inside protected directory (${denied})`, scope: "denied" };
     }
   }
 
-  // 2. Cross-course isolation: a course bot may never read or write a sibling course.
   if (
     policy.role === "course" &&
     policy.coursesRoot &&
@@ -235,36 +178,15 @@ export function evaluatePathAccess(policy, targetPath, mode = "read") {
     };
   }
 
-  // 3. Writable roots allow both read and write.
-  for (const root of policy.writableRoots) {
-    if (isPathWithin(resolved, root)) {
-      return {
-        allowed: true,
-        resolvedPath: resolved,
-        reason: "Inside writable workspace",
-        scope: "workspace_write",
-      };
-    }
+  if (policy.writableRoots.some((root) => isPathWithin(resolved, root))) {
+    return { allowed: true, resolvedPath: resolved, reason: "Inside writable workspace", scope: "workspace_write" };
   }
 
-  // 4. Read-only roots allow read only.
-  for (const root of policy.readOnlyRoots) {
-    if (isPathWithin(resolved, root)) {
-      if (mode === "read") {
-        return {
-          allowed: true,
-          resolvedPath: resolved,
-          reason: "Inside read-only mounted root",
-          scope: "read_only",
-        };
-      }
-      return {
-        allowed: false,
-        resolvedPath: resolved,
-        reason: `Write denied inside read-only root (${root})`,
-        scope: "read_only_violation",
-      };
-    }
+  const roRoot = policy.readOnlyRoots.find((root) => isPathWithin(resolved, root));
+  if (roRoot) {
+    return mode === "read"
+      ? { allowed: true, resolvedPath: resolved, reason: "Inside read-only mounted root", scope: "read_only" }
+      : { allowed: false, resolvedPath: resolved, reason: `Write denied inside read-only root (${roRoot})`, scope: "read_only_violation" };
   }
 
   return {
@@ -288,7 +210,7 @@ export function assertPathAccess(policy, targetPath, mode = "read") {
   return verdict.resolvedPath;
 }
 
-const DEFAULT_DANGEROUS_SHELL_PATTERNS = Object.freeze([
+const DANGEROUS_SHELL_PATTERNS = Object.freeze([
   /\brm\s+-[^\s]*r[^\s]*f/i,
   /\bsudo\b/i,
   /\bchmod\b.*\b777\b/i,
@@ -298,13 +220,14 @@ const DEFAULT_DANGEROUS_SHELL_PATTERNS = Object.freeze([
   />\s*\/(etc|usr|System|Library)\b/i,
 ]);
 
+const READ_TOOLS = new Set(["Read", "Glob", "Grep", "file_read"]);
+const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "file_write"]);
+
 /**
- * OpenMausBot-inspired Permission Broker.
- * Evaluates tool calls for a specific bot against its SandboxPolicy:
- * - File read/write tools are checked against canonical paths.
- * - MCP tools are allowed when targeting the OpenLMS faculty MCP server (and,
- *   for course bots, scoped to their assigned course_id if supplied).
- * - Shell commands require approval and must still run in the executor sandbox.
+ * OpenMausBot-inspired permission broker for a single bot:
+ * - File read/write calls are validated against canonical sandbox paths.
+ * - OpenLMS MCP calls are restricted to course bots and their assigned course_id.
+ * - Shell commands hard-deny destructive patterns and otherwise require approval + OS sandbox.
  */
 export class PermissionBroker {
   constructor(policy, { onApprovalRequest = null } = {}) {
@@ -314,8 +237,7 @@ export class PermissionBroker {
   }
 
   async authorize(request) {
-    const decision = this.evaluate(request);
-    let finalDecision = decision;
+    let decision = this.evaluate(request);
 
     if (decision.action === "ask") {
       if (typeof this.onApprovalRequest === "function") {
@@ -324,13 +246,13 @@ export class PermissionBroker {
           request,
           reason: decision.reason,
         });
-        finalDecision = {
+        decision = {
           action: approved ? "allow" : "deny",
           reason: approved ? "Approved by user broker callback" : "Denied by user broker callback",
           escalated: true,
         };
       } else {
-        finalDecision = {
+        decision = {
           action: "deny",
           reason: `${decision.reason} (no interactive approval handler configured)`,
           escalated: true,
@@ -342,85 +264,50 @@ export class PermissionBroker {
       timestamp: new Date().toISOString(),
       botId: this.policy.botId,
       tool: request.tool,
-      action: finalDecision.action,
-      reason: finalDecision.reason,
-      escalated: Boolean(finalDecision.escalated),
+      action: decision.action,
+      reason: decision.reason,
+      escalated: Boolean(decision.escalated),
     });
-
-    return finalDecision;
+    return decision;
   }
 
   evaluate(request) {
     const tool = String(request?.tool || "");
 
-    if (tool === "Read" || tool === "Glob" || tool === "Grep" || tool === "file_read") {
-      const target = request.path || this.policy.workingDirectory;
-      const verdict = evaluatePathAccess(this.policy, target, "read");
-      return {
-        action: verdict.allowed ? "allow" : "deny",
-        reason: verdict.reason,
-        resolvedPath: verdict.resolvedPath,
-      };
+    if (READ_TOOLS.has(tool)) {
+      const verdict = evaluatePathAccess(this.policy, request.path || this.policy.workingDirectory, "read");
+      return { action: verdict.allowed ? "allow" : "deny", reason: verdict.reason, resolvedPath: verdict.resolvedPath };
     }
 
-    if (tool === "Write" || tool === "Edit" || tool === "MultiEdit" || tool === "file_write") {
-      const target = request.path;
-      const verdict = evaluatePathAccess(this.policy, target, "write");
-      return {
-        action: verdict.allowed ? "allow" : "deny",
-        reason: verdict.reason,
-        resolvedPath: verdict.resolvedPath,
-      };
+    if (WRITE_TOOLS.has(tool)) {
+      const verdict = evaluatePathAccess(this.policy, request.path, "write");
+      return { action: verdict.allowed ? "allow" : "deny", reason: verdict.reason, resolvedPath: verdict.resolvedPath };
     }
 
     if (tool.startsWith("mcp__openlms_faculty__") || tool.startsWith("openlms_faculty:")) {
       if (this.policy.role !== "course") {
         return { action: "deny", reason: "Dean runs have no Canvas MCP access" };
       }
-      const requestedCourseId =
-        request.args?.course_id !== undefined && request.args?.course_id !== null
-          ? String(request.args.course_id)
-          : null;
-      if (
-        this.policy.role === "course" &&
-        requestedCourseId &&
-        requestedCourseId !== this.policy.courseId
-      ) {
+      const requested = request.args?.course_id != null ? String(request.args.course_id) : null;
+      if (requested && requested !== this.policy.courseId) {
         return {
           action: "deny",
-          reason: `Course bot ${this.policy.botId} cannot invoke OpenLMS MCP tool for course ${requestedCourseId} (assigned course: ${this.policy.courseId})`,
+          reason: `Course bot ${this.policy.botId} cannot invoke OpenLMS MCP tool for course ${requested} (assigned: ${this.policy.courseId})`,
         };
       }
-      return {
-        action: "allow",
-        reason: "Authorized OpenLMS Faculty MCP tool within course scope",
-      };
+      return { action: "allow", reason: "Authorized OpenLMS Faculty MCP tool within course scope" };
     }
 
     if (tool === "Bash" || tool === "shell") {
       const command = String(request.command || "").trim();
-      const cwd = request.cwd || this.policy.workingDirectory;
-      const cwdVerdict = evaluatePathAccess(this.policy, cwd, "write");
-      if (!cwdVerdict.allowed) {
-        return {
-          action: "deny",
-          reason: `Shell cwd denied: ${cwdVerdict.reason}`,
-        };
-      }
-      for (const pattern of DEFAULT_DANGEROUS_SHELL_PATTERNS) {
-        if (pattern.test(command)) {
-          return {
-            action: "deny",
-            reason: `Command matched forbidden pattern (${pattern})`,
-          };
-        }
+      const cwdVerdict = evaluatePathAccess(this.policy, request.cwd || this.policy.workingDirectory, "write");
+      if (!cwdVerdict.allowed) return { action: "deny", reason: `Shell cwd denied: ${cwdVerdict.reason}` };
+      for (const pattern of DANGEROUS_SHELL_PATTERNS) {
+        if (pattern.test(command)) return { action: "deny", reason: `Command matched forbidden pattern (${pattern})` };
       }
       return { action: "ask", reason: "Shell execution requires approval and an enforced sandbox" };
     }
 
-    return {
-      action: "ask",
-      reason: `Tool "${tool}" requires explicit approval`,
-    };
+    return { action: "ask", reason: `Tool "${tool}" requires explicit approval` };
   }
 }

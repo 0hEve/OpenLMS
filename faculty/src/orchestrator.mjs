@@ -16,78 +16,83 @@ import {
   updateCourseMetadata,
 } from "./workspace.mjs";
 
-const MS_PER_DAY = 1000 * 60 * 60 * 24;
+const MS_PER_DAY = 86400000;
 
 /**
- * Compute whether the course's linear rolling authoring horizon needs replenishment.
- * Keeps ~`bufferDays` (default 28 days) authored ahead of the student without
- * over-generating months of rigid material upfront, while always clamping to
- * the course's hard `deadlineAt`.
+ * Evaluate the course's linear rolling authoring horizon (~`bufferDays` ahead).
+ * Never imposes a hard course cutoff: if the learner moves faster or studies
+ * extra hours, material keeps coming and `projectedCompletionAt` adapts.
  */
 export function evaluateBufferStatus({
   authoredThroughAt = null,
-  deadlineAt = null,
+  projectedCompletionAt = null,
   bufferDays = 28,
   now = new Date(),
 } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
-  const deadlineMs = deadlineAt ? Date.parse(deadlineAt) : null;
   const authoredMs = authoredThroughAt ? Date.parse(authoredThroughAt) : null;
-
-  if (deadlineMs !== null && !Number.isNaN(deadlineMs) && nowMs >= deadlineMs) {
-    return {
-      needsAuthoring: false,
-      reason: "past_deadline",
-      remainingBufferDays: 0,
-      targetThroughAt: new Date(deadlineMs).toISOString(),
-    };
-  }
-
-  const desiredTargetMs = nowMs + bufferDays * MS_PER_DAY;
-  const clampedTargetMs =
-    deadlineMs !== null && !Number.isNaN(deadlineMs)
-      ? Math.min(desiredTargetMs, deadlineMs)
-      : desiredTargetMs;
+  const targetThroughAt = new Date(nowMs + bufferDays * MS_PER_DAY).toISOString();
 
   if (authoredMs === null || Number.isNaN(authoredMs)) {
     return {
       needsAuthoring: true,
       reason: "unauthored",
       remainingBufferDays: 0,
-      targetThroughAt: new Date(clampedTargetMs).toISOString(),
+      targetThroughAt,
+      projectedCompletionAt,
     };
   }
 
   const remainingBufferDays = Math.max(0, Math.round((authoredMs - nowMs) / MS_PER_DAY));
-  const atFinalDeadline =
-    deadlineMs !== null && !Number.isNaN(deadlineMs) && authoredMs >= deadlineMs;
-
-  if (atFinalDeadline) {
-    return {
-      needsAuthoring: false,
-      reason: "authored_to_deadline",
-      remainingBufferDays,
-      targetThroughAt: new Date(deadlineMs).toISOString(),
-    };
-  }
-
-  const needsAuthoring = authoredMs < clampedTargetMs;
+  const needsAuthoring = authoredMs < nowMs + bufferDays * MS_PER_DAY;
   return {
     needsAuthoring,
     reason: needsAuthoring ? "below_buffer_horizon" : "buffer_healthy",
     remainingBufferDays,
-    targetThroughAt: new Date(clampedTargetMs).toISOString(),
+    targetThroughAt,
+    projectedCompletionAt,
   };
 }
 
+function actionDirective(eventType, bufferStatus) {
+  switch (eventType) {
+    case "course.created":
+      return [
+        "1. Inspect mounted local sources in `sources/` (and any reference URLs) and update `resource-map.md`.",
+        "2. Run a short diagnostic placement check if prior mastery is unknown, and ask for any missing textbooks/papers.",
+        `3. Author canonical syllabus source in \`artifacts/\` -> compile to PDF -> upload to Canvas, then author the first rolling horizon through ${bufferStatus.targetThroughAt} and record an initial projected completion date.`,
+      ].join("\n");
+    case "submission.submitted":
+      return "Grade against your rubric and private `solution_keys/` via `openlms_faculty` MCP, add inline PDF annotations where helpful, and update mastery/projected pace.";
+    case "quiz.completed":
+      return "Inspect question-level misses via `openlms_faculty` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong.";
+    case "module.progress_updated":
+    case "module.completed":
+    case "schedule.tick":
+      return bufferStatus.needsAuthoring
+        ? `Rolling buffer is below target (${bufferStatus.reason}). Author and publish the next unit(s) through ${bufferStatus.targetThroughAt}, adapting to dreamed mastery and class memory and updating projected completion.`
+        : "Rolling buffer is healthy. Check observed pace vs. weekly availability and update projected completion if needed.";
+    case "student.message":
+    case "annotation.created":
+      return "Respond pedagogically (Socratic guidance, targeted clarification, or schedule/availability update via `shift_course_dates`).";
+    default:
+      return "Handle the event inside your course sandbox and scoped Canvas MCP tools.";
+  }
+}
+
 function buildWakePrompt(workspace, event, memoryBundle, bufferStatus) {
-  const sections = [
-    `# Incoming Course Event: \`${event.type}\``,
+  const { goal, learningPath, weeklyHours, weeklyAvailability, projectedCompletionAt } = workspace.metadata;
+  const avail = weeklyAvailability
+    ? `${weeklyHours} hrs/week (${Object.entries(weeklyAvailability).map(([d, h]) => `${d} ${h}h`).join(", ")})`
+    : `${weeklyHours} hrs/week`;
+
+  const lines = [
+    `# Course Event: \`${event.type}\``,
     `- **Course:** ${workspace.courseCode ? `${workspace.courseCode} — ` : ""}${workspace.title} (Canvas ID: \`${workspace.courseId}\`)`,
-    `- **Student:** \`${event.studentId || "student-1"}\``,
-    `- **Goal:** ${workspace.metadata.goal || "Teach the course"}`,
-    `- **Study budget:** ${workspace.metadata.weeklyHours} hours/week. Final deadline: ${workspace.metadata.deadlineAt || "unscheduled"}.`,
-    `- **Rolling Buffer:** ${bufferStatus.reason} (${bufferStatus.remainingBufferDays}d remaining; target through ${bufferStatus.targetThroughAt})`,
+    `- **Student:** \`${event.studentId}\``,
+    `- **Goal:** ${goal || "Teach the course to mastery"}${learningPath ? ` (Path: ${learningPath})` : ""}`,
+    `- **Weekly availability:** ${avail} | **Projected completion:** ${projectedCompletionAt || "adaptive"}`,
+    `- **Rolling buffer:** ${bufferStatus.reason} (${bufferStatus.remainingBufferDays}d remaining; target through ${bufferStatus.targetThroughAt})`,
     "",
     "## Event Payload",
     "```json",
@@ -97,79 +102,27 @@ function buildWakePrompt(workspace, event, memoryBundle, bufferStatus) {
     "## Course Working Memory (`MEMORY.md`)",
     memoryBundle.courseMemory.trim(),
     "",
-    "Read `class-memory.md` for previous course-level adjustments and `resource-map.md` for references.",
+    "Read `class-memory.md` and `resource-map.md` as needed.",
   ];
 
   if (memoryBundle.studentMemory) {
-    sections.push(
+    lines.push(
       "",
-      `## Dreamed Student Mastery (\`students/${memoryBundle.studentMemory.studentId}/dreamed/mastery.md\`)`,
+      `## Dreamed Mastery (\`students/${memoryBundle.studentMemory.studentId}/dreamed/mastery.md\`)`,
       memoryBundle.studentMemory.mastery.trim(),
-      `See \`students/${memoryBundle.studentMemory.studentId}/dreamed/pacing.md\` for pacing.`,
+      `See \`students/${memoryBundle.studentMemory.studentId}/dreamed/pacing.md\` for pace.`,
     );
   }
-
   if (memoryBundle.deanStudentProfile) {
-    sections.push(
-      "",
-      "## Faculty Dean Cross-Course Context (Read-Only)",
-      memoryBundle.deanStudentProfile.trim(),
-    );
+    lines.push("", "## Faculty Dean Context (Read-Only)", memoryBundle.deanStudentProfile.trim());
   }
-
-  sections.push(
-    "",
-    "## Required Action",
-    actionDirectiveForEvent(event.type, bufferStatus),
-  );
-
-  return sections.join("\n");
-}
-
-function actionDirectiveForEvent(eventType, bufferStatus) {
-  switch (eventType) {
-    case "course.created":
-      return [
-        "1. Inspect mounted read-only local files in `sources/` and update `resource-map.md`.",
-        "2. Research syllabus structure and list any clarifying questions or missing books to ask the student.",
-        "3. Author the canonical syllabus source in `artifacts/syllabus.tex` (or `.typ`), compile to PDF, upload to Canvas, and linearly author Module 1 first while building out the initial buffer through " +
-          bufferStatus.targetThroughAt +
-          ".",
-      ].join("\n");
-    case "submission.submitted":
-      return [
-        "1. Inspect the student's submission via `openlms_faculty` MCP against your rubric and private `solution_keys/`.",
-        "2. Leave inline document annotations (if PDF) and record a real grade + actionable feedback via `grade_submission`.",
-        "3. Do NOT duplicate full assignment text into memory; your episodic journal entry has already been recorded for dreaming.",
-      ].join("\n");
-    case "quiz.completed":
-      return [
-        "1. Inspect question-level quiz results via `openlms_faculty` MCP and identify exact conceptual or procedural misses.",
-        "2. Note targeted remediation priorities for the next authored module/practice paper.",
-      ].join("\n");
-    case "module.progress_updated":
-    case "module.completed":
-    case "schedule.tick":
-      if (bufferStatus.needsAuthoring) {
-        return `Rolling buffer is below target (${bufferStatus.reason}). Linearly author and publish the next unit(s) through ${bufferStatus.targetThroughAt}, adapting to dreamed student mastery and class memory while respecting the final deadline and weekly hour budget.`;
-      }
-      return "Rolling buffer is healthy. Verify pacing and upcoming deadlines; no premature bulk authoring needed.";
-    case "student.message":
-    case "annotation.created":
-      return "Respond helpfully and pedagogically (Socratic guidance or schedule adjustment via `shift_course_dates` if warranted against the final deadline).";
-    default:
-      return "Handle the event within your course sandbox and Canvas MCP scope.";
-  }
+  lines.push("", "## Required Action", actionDirective(event.type, bufferStatus));
+  return lines.join("\n");
 }
 
 /**
- * An independent per-course AI Professor bot (OpenMausBot-inspired isolation).
- * Each CourseBot owns:
- * - its isolated filesystem workspace & SandboxPolicy
- * - its own PermissionBroker
- * - its own provider adapter instance (Claude Code or Codex App-Server)
- * - its own serialized FIFO execution lane (so intra-course events never race
- *   while separate courses execute concurrently!)
+ * Independent per-course AI Professor bot: owns its workspace, SandboxPolicy,
+ * PermissionBroker, provider adapter, and serialized FIFO event lane.
  */
 export class CourseBot {
   constructor({
@@ -193,9 +146,6 @@ export class CourseBot {
     this.runCount = 0;
   }
 
-  /**
-   * Serialize work strictly within this course's lane without blocking other courses.
-   */
   enqueue(taskFn) {
     const run = this._tail.then(taskFn, taskFn);
     this._tail = run.catch(() => {});
@@ -206,15 +156,15 @@ export class CourseBot {
     return updateCourseMetadata(this.workspace, { authoredThroughAt: isoTimestamp });
   }
 
-  /**
-   * Handle a push event routed to this course bot.
-   */
+  updateProjectedCompletion(isoTimestamp) {
+    return updateCourseMetadata(this.workspace, { projectedCompletionAt: isoTimestamp });
+  }
+
   handleEvent(event) {
     return this.enqueue(async () => {
       const studentId = event.studentId || Object.keys(this.workspace.students)[0] || "student-1";
       if (!this.workspace.students[studentId]) ensureStudentWorkspace(this.workspace, studentId);
 
-      // Explicit dream request bypasses awake turn and runs two-stage dreaming directly.
       if (event.type === "dream.requested") {
         const dreamResult = await this.dreamEngine.runCourseDream({
           workspace: this.workspace,
@@ -224,30 +174,24 @@ export class CourseBot {
           force: true,
           triggerEvent: "dream.requested",
         });
-        return {
-          botId: this.botId,
-          courseId: this.courseId,
-          eventType: event.type,
-          dreamResult,
-        };
+        return { botId: this.botId, courseId: this.courseId, eventType: event.type, dreamResult };
       }
 
-      // Layer 2 (Awake): Record episodic journal entry for student-facing events.
-      let journalEntry = null;
-      if (event.recordJournal !== false && event.type !== "schedule.tick") {
-        journalEntry = appendStudentJournal(this.workspace, studentId, {
-          eventType: event.type,
-          title: event.title || `${event.type} event`,
-          summary: event.summary || JSON.stringify(event.payload || {}),
-          evidence: event.evidence || [],
-          canvasRefs: event.canvasRefs || {},
-          timestamp: event.timestamp || new Date(),
-        });
-      }
+      const journalEntry =
+        event.recordJournal !== false && event.type !== "schedule.tick"
+          ? appendStudentJournal(this.workspace, studentId, {
+              eventType: event.type,
+              title: event.title || `${event.type} event`,
+              summary: event.summary || JSON.stringify(event.payload || {}),
+              evidence: event.evidence || [],
+              canvasRefs: event.canvasRefs || {},
+              timestamp: event.timestamp || new Date(),
+            })
+          : null;
 
       const bufferStatus = evaluateBufferStatus({
         authoredThroughAt: this.workspace.metadata?.authoredThroughAt,
-        deadlineAt: this.workspace.metadata?.deadlineAt,
+        projectedCompletionAt: this.workspace.metadata?.projectedCompletionAt,
         bufferDays: this.workspace.metadata?.bufferDays ?? 28,
         now: event.timestamp ? new Date(event.timestamp) : new Date(),
       });
@@ -263,18 +207,11 @@ export class CourseBot {
         broker: this.broker,
         prompt,
         resumeSessionId: this.studentSessions.get(studentId),
-        metadata: {
-          courseId: this.courseId,
-          studentId,
-          eventType: event.type,
-          bufferStatus,
-        },
+        metadata: { courseId: this.courseId, studentId, eventType: event.type, bufferStatus },
       });
 
       this.runCount += 1;
-      if (!run.placeholder && run.sessionId) {
-        this.studentSessions.set(studentId, run.sessionId);
-      }
+      if (!run.placeholder && run.sessionId) this.studentSessions.set(studentId, run.sessionId);
 
       const transcriptPath = writeTranscript(this.workspace, {
         runId: run.runId,
@@ -286,7 +223,6 @@ export class CourseBot {
 
       if (!run.placeholder) enforceMemoryCap(this.workspace.memoryPath, this.workspace.policy);
 
-      // Check whether this event pushed the student over the sleep-time dreaming threshold.
       let dreamResult = null;
       if (this.autoDream) {
         const trigger = evaluateDreamTrigger(this.workspace, studentId, {
@@ -306,23 +242,14 @@ export class CourseBot {
         }
       }
 
-      return {
-        botId: this.botId,
-        courseId: this.courseId,
-        eventType: event.type,
-        journalEntry,
-        bufferStatus,
-        run,
-        transcriptPath,
-        dreamResult,
-      };
+      return { botId: this.botId, courseId: this.courseId, eventType: event.type, journalEntry, bufferStatus, run, transcriptPath, dreamResult };
     });
   }
 }
 
 /**
- * Multi-course orchestrator managing independent per-course bots + the Dean
- * cross-course memory consolidation layer.
+ * Orchestrates independent per-course bots (concurrent across classes,
+ * serialized within each class) plus the Dean cross-course consolidation layer.
  */
 export class FacultyOrchestrator {
   constructor({
@@ -337,11 +264,7 @@ export class FacultyOrchestrator {
     autoDream = true,
     minJournalsForDream = 3,
   } = {}) {
-    this.facultyRootInfo = provisionFacultyRoot({
-      facultyRoot,
-      openlmsHome,
-      initGit,
-    });
+    this.facultyRootInfo = provisionFacultyRoot({ facultyRoot, openlmsHome, initGit });
     this.openlmsHome = openlmsHome;
     this.mcpBinaryPath = mcpBinaryPath;
     this.defaultProvider = defaultProvider;
@@ -357,16 +280,11 @@ export class FacultyOrchestrator {
 
   _createProvider(providerName) {
     const chosen = providerName || this.defaultProvider;
-    if (typeof this.providerFactory === "function") {
-      return this.providerFactory(chosen);
-    }
-    return createProviderAdapter(chosen, { mcpBinaryPath: this.mcpBinaryPath });
+    return typeof this.providerFactory === "function"
+      ? this.providerFactory(chosen)
+      : createProviderAdapter(chosen, { mcpBinaryPath: this.mcpBinaryPath });
   }
 
-  /**
-   * Incept a new isolated course professor bot and automatically create its
-   * dual-provider sandboxed workspace on disk.
-   */
   registerCourse(config) {
     const courseId = sanitizeId(config.courseId, "courseId");
     if (this.bots.has(courseId)) throw new Error(`Course bot already registered: ${courseId}`);
@@ -378,7 +296,6 @@ export class FacultyOrchestrator {
       openlmsHome: this.openlmsHome,
       initGit: this.initGit,
     });
-
     const bot = new CourseBot({
       workspace,
       provider: this._createProvider(workspace.metadata.provider),
@@ -387,7 +304,6 @@ export class FacultyOrchestrator {
       autoDream: this.autoDream,
       minJournalsForDream: this.minJournalsForDream,
     });
-
     this.bots.set(workspace.courseId, bot);
     return bot;
   }
@@ -404,40 +320,29 @@ export class FacultyOrchestrator {
       courseCode: bot.workspace.courseCode,
       provider: bot.provider.name,
       courseDir: bot.workspace.courseDir,
+      weeklyHours: bot.workspace.metadata.weeklyHours,
+      projectedCompletionAt: bot.workspace.metadata.projectedCompletionAt,
       runCount: bot.runCount,
     }));
   }
 
-  /**
-   * Route an incoming event to the owning CourseBot. Events targeting different
-   * courses execute concurrently and independently; events for the same course
-   * serialize cleanly through that bot's lane.
-   */
   dispatchEvent(event) {
     const courseId = String(event?.courseId ?? "");
     const bot = this.bots.get(courseId);
-    if (!bot) {
-      throw new Error(`No registered CourseBot for courseId="${courseId}"`);
-    }
+    if (!bot) throw new Error(`No registered CourseBot for courseId="${courseId}"`);
     return bot.handleEvent(event);
   }
 
-  /**
-   * Run Stage 3 Faculty Dean cross-check dreaming across all registered courses
-   * for a given student, strictly inside the Dean sandbox.
-   */
   runDeanCrossCheck(studentId, { provider = null } = {}) {
-    const run = this._deanTail.then(async () => {
-      const courseWorkspaces = Array.from(this.bots.values()).map((b) => b.workspace);
-      const deanProvider = provider || this._createProvider(this.defaultProvider);
-      return this.dreamEngine.runDeanDream({
+    const run = this._deanTail.then(async () =>
+      this.dreamEngine.runDeanDream({
         facultyRootInfo: this.facultyRootInfo,
-        courseWorkspaces,
+        courseWorkspaces: Array.from(this.bots.values()).map((b) => b.workspace),
         studentId,
-        provider: deanProvider,
+        provider: provider || this._createProvider(this.defaultProvider),
         onApprovalRequest: this.onApprovalRequest,
-      });
-    });
+      }),
+    );
     this._deanTail = run.catch(() => {});
     return run;
   }
