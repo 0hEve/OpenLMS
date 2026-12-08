@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// OpenLMS agent runtime: Codex app-server + Claude Agent SDK connectors on 127.0.0.1.
+//   script/openlms/run agents
+import { ensureDir, ensureToken, resolveConfig } from "../src/config.mjs";
+import { ClaudeProvider } from "../src/providers/claude/claude-provider.mjs";
+import { CodexProvider } from "../src/providers/codex/codex-provider.mjs";
+import { RunRegistry } from "../src/runs.mjs";
+import { createAgentServer } from "../src/server.mjs";
+import { SettingsStore } from "../src/settings-store.mjs";
+
+const config = resolveConfig();
+ensureDir(config.agentsHome);
+const token = ensureToken(config.tokenFile);
+const log = (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`);
+
+const providers = {
+  openai: new CodexProvider(config, { log }),
+  anthropic: new ClaudeProvider(config, { log }),
+};
+const settings = new SettingsStore(config.settingsFile);
+const runs = new RunRegistry({ runsDir: config.runsDir, log });
+const server = createAgentServer({ config, token, providers, settings, runs, log });
+
+server.listen(config.port, config.host, () => {
+  log(`[openlms-agents] listening on http://${config.host}:${config.port} (token: ${config.tokenFile})`);
+});
+
+let stopping = false;
+async function shutdown(signal) {
+  if (stopping) return;
+  stopping = true;
+  log(`[openlms-agents] ${signal}: stopping`);
+  server.close();
+  await Promise.allSettled(Object.values(providers).map((p) => p.dispose()));
+  process.exit(0);
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

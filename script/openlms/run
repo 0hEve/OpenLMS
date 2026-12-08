@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # OpenLMS: run one local service in the foreground.
 #
-#   script/openlms/run postgres|redis|web|jobs [args...]
+#   script/openlms/run postgres|redis|web|jobs|agents [args...]
 #
 # The desktop app (desktop/) spawns postgres, redis and web as child processes
 # and stops them (plus any on-demand job worker) when it quits.
@@ -53,8 +53,23 @@ case "$service" in
     export RUNNING_AS_DAEMON=true
     exec bundle exec rails runner script/openlms/worker.rb "$@"
     ;;
+  agents)
+    # AI faculty runtime on 127.0.0.1:$OPENLMS_AGENTS_PORT: Codex app-server and
+    # Claude Agent SDK connectors wired to the Faculty MCP server (mcp/).
+    # Node, codex and claude may live outside Homebrew; look in the usual places.
+    export PATH="$PATH:$HOME/.local/bin:$HOME/.local/share/vite-plus/bin:$HOME/.volta/bin:/usr/local/bin"
+    if ! command -v node >/dev/null; then
+      echo "[openlms] node not found; install it with: brew install node" >&2
+      exit 69
+    fi
+    if [ ! -d agent-runtime/node_modules/@anthropic-ai/claude-agent-sdk ]; then
+      echo "[openlms] installing agent runtime packages"
+      npm ci --prefix agent-runtime --no-audit --no-fund >&2
+    fi
+    exec node agent-runtime/bin/openlms-agents "$@"
+    ;;
   *)
-    echo "usage: script/openlms/run postgres|redis|web|jobs [args...]" >&2
+    echo "usage: script/openlms/run postgres|redis|web|jobs|agents [args...]" >&2
     exit 64
     ;;
 esac

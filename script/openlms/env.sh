@@ -24,6 +24,8 @@ export OPENLMS_HOME="${OPENLMS_HOME:-$HOME/Library/Application Support/OpenLMS}"
 export OPENLMS_PG_PORT="${OPENLMS_PG_PORT:-54329}"
 export OPENLMS_REDIS_PORT="${OPENLMS_REDIS_PORT:-63799}"
 export OPENLMS_WEB_PORT="${OPENLMS_WEB_PORT:-3939}"
+# Local AI faculty runtime (agent-runtime/: Codex app-server + Claude Agent SDK).
+export OPENLMS_AGENTS_PORT="${OPENLMS_AGENTS_PORT:-3941}"
 export PGHOST="${PGHOST:-127.0.0.1}"
 export PGPORT="$OPENLMS_PG_PORT"
 # Avoid macOS libpq GSSAPI/Kerberos XPC calls (which segfault across fork and add connect latency).

@@ -154,7 +154,7 @@
 #     }
 #
 class ProfileController < ApplicationController
-  before_action :require_registered_user, except: %i[show settings communication communication_update]
+  before_action :require_registered_user, except: %i[show settings communication communication_update ai_providers]
   skip_before_action :require_user, only: :show
   before_action :require_user_for_private_profile, only: :show
   before_action :reject_student_view_student
@@ -307,6 +307,23 @@ class ProfileController < ApplicationController
         render html: "", layout: true
       end
     end
+  end
+
+  # Settings > AI Providers: link OpenAI (Codex) and Anthropic (Claude) accounts
+  # and choose which models the AI faculty may use. Data comes from
+  # AgentProvidersController, which talks to the local agent runtime.
+  def ai_providers
+    return render_unauthorized_action unless OpenLms.local_request?(request)
+
+    @user = @current_user
+    @context = @user.profile
+    @page_title = t("AI Providers")
+    set_active_tab "ai_providers"
+    add_crumb(@user.short_name, profile_path)
+    add_crumb(t("AI Providers"))
+    js_bundle :ai_providers_settings
+    page_has_instui_topnav
+    render html: helpers.tag.div(id: "ai_providers_settings"), layout: true
   end
 
   def communication_update

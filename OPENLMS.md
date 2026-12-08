@@ -20,6 +20,7 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
  ├─ script/openlms/run postgres   Postgres 17 on 127.0.0.1:54329 (32 MB buffers, no replication worker)
  ├─ script/openlms/run redis      Redis on 127.0.0.1:63799 (64 MB in-memory LRU, no disk snapshots)
  ├─ script/openlms/run web        Canvas (Puma + Ruby 3.4 YJIT + cached classes + minified JS) on 127.0.0.1:3939
+ ├─ script/openlms/run agents     AI faculty runtime (Codex app-server + Claude Agent SDK) on 127.0.0.1:3941
  └─ script/openlms/run jobs       Single-process non-forking worker spawned on demand (0 MB idle, exits after 120s)
 ```
 
@@ -41,7 +42,10 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
   on-demand job worker). If a port is already open when you launch, the app reuses it and
   leaves it running on quit.
 - **Logs.** `~/Library/Application Support/OpenLMS/logs/` (`desktop.log`, `web.log`,
-  `jobs.log`, `postgres.log`, `redis.log`). Menu: **OpenLMS → Open Logs**.
+  `jobs.log`, `agents.log`, `postgres.log`, `redis.log`). Menu: **OpenLMS → Open Logs**.
+- **AI providers.** Settings → AI Providers links your OpenAI (ChatGPT/Codex) and Anthropic
+  (Claude) accounts and picks the models the faculty may use. The model indicator at the top
+  left of the Faculty tab switches provider, model and effort.
 - **Live Ruby development.** Class caching is enabled by default for fast responses; set
   `OPENLMS_RELOAD=1` (and optionally `OPENLMS_LOG_LEVEL=debug`) while editing Ruby files.
 
@@ -85,5 +89,6 @@ Yarn 1, `PGGSSENCMODE=disable`, ports, secrets).
 | `config/environments/development-openlms.rb` | local Rails performance tuning (cached classes, lean middleware) |
 | `config/initializers/openlms_jobs.rb` | on-demand background job worker trigger |
 | `desktop/` | native macOS Swift/WebKit shell (`Sources/*.swift`, `scripts/install-app.sh`) |
+| `agent-runtime/` | AI faculty runtime: Codex app-server and Claude Agent SDK connectors, sign-in, sandbox, runs API (see [agent-runtime/README.md](agent-runtime/README.md)) |
 | `mcp/` | zero-dependency Faculty MCP server for AI agents (`mcp/bin/openlms-mcp`, see [mcp/README.md](mcp/README.md)) |
 | `faculty/` | per-course workspace provisioning, permission policies, memory consolidation, and provider adapters (see [faculty/README.md](faculty/README.md)) |
