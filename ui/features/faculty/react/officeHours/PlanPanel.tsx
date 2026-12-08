@@ -16,39 +16,14 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import type {ReactNode} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
-import {DAY_KEYS, type Plan} from './types'
+import {Link} from '@instructure/ui-link'
+import {Pill} from '@instructure/ui-pill'
+import {Text} from '@instructure/ui-text'
+import {DAY_KEYS, type FacultyRoster, type PathCourse, type Plan} from './types'
 import {dayLabel, formatHours, StatusPill} from './Widgets'
 
 const I18n = createI18nScope('faculty')
-
-function Fact({
-  label,
-  value,
-  detail,
-  filled,
-}: {
-  label: string
-  value: ReactNode
-  detail?: ReactNode
-  filled: boolean
-}) {
-  return (
-    <div className={`oh-fact${filled ? ' is-filled' : ''}`}>
-      <span className="oh-fact-label">{label}</span>
-      <strong>{value}</strong>
-      {detail && <em>{detail}</em>}
-    </div>
-  )
-}
-
-function breadthLabel(breadth?: string) {
-  if (breadth === 'broad') return I18n.t('Broad goal')
-  if (breadth === 'focused') return I18n.t('Focused goal')
-  if (breadth === 'specific') return I18n.t('Specific course')
-  return undefined
-}
 
 function formatDate(iso: string) {
   const [y, m, d] = iso.split('-').map(Number)
@@ -59,144 +34,198 @@ function formatDate(iso: string) {
   })
 }
 
+function CourseBadge({course}: {course: PathCourse}) {
+  if (course.runtime_state === 'working' || course.runtime_state === 'queued') {
+    return <Pill color="primary">{I18n.t('Building…')}</Pill>
+  }
+  if (course.course_id) {
+    return <Pill color="success">{I18n.t('Ready')}</Pill>
+  }
+  return <StatusPill status={course.status} />
+}
+
 /**
- * The learning plan beside the chat. Everything here is written by the Dean
- * (office_hours_update_plan) or entered by the learner; nothing is estimated
- * in the browser. The finish date only appears once the faculty has drafted a
- * syllabus for every course still to take.
+ * Side panel beside office hours: three focused sections —
+ * 1. Goals & paths (with live course status badges)
+ * 2. Weekly time & derived projected finish
+ * 3. Faculty departments, professors, and active assignments
  */
-export function PlanPanel({plan}: {plan: Plan}) {
-  const {goal, knowledge, availability, materials, path, projection} = plan
-  const openCourses = path.filter(c => c.status !== 'placed')
-  const drafted = openCourses.filter(c => (c.syllabus_hours ?? 0) > 0).length
+export function PlanPanel({plan, faculty}: {plan: Plan; faculty?: FacultyRoster}) {
+  const {goals, availability, projection} = plan
   const days = availability
     ? DAY_KEYS.filter(d => availability.days[d]).map(
         d => `${dayLabel(d)} ${formatHours(availability.days[d] || 0)}`,
       )
     : []
-  const material = materials.filter(m => m.status !== 'refused')
-  const refused = materials.filter(m => m.status === 'refused')
+  const departments = (faculty?.departments ?? []).filter(d => d.courses.length > 0)
+  const activeAssignments = (faculty?.assignments ?? []).filter(
+    a => a.status === 'queued' || a.status === 'running',
+  )
 
   return (
     <aside className="oh-panel" aria-label={I18n.t('Learning plan')} data-testid="plan-panel">
       <div className="oh-panel-head">
         <h2>{I18n.t('Learning plan')}</h2>
-        <span className="oh-muted">{I18n.t('Written by the Dean as you talk')}</span>
-      </div>
-      <div className="oh-facts">
-        <Fact
-          label={I18n.t('Goal')}
-          filled={!!goal}
-          value={goal ? goal.text : I18n.t('Waiting for you')}
-          detail={goal && [breadthLabel(goal.breadth), goal.summary].filter(Boolean).join(' · ')}
-        />
-        <Fact
-          label={I18n.t('What you know')}
-          filled={!!knowledge}
-          value={knowledge?.summary || '—'}
-          detail={
-            knowledge &&
-            [
-              knowledge.strengths?.length
-                ? I18n.t('Strong: %{list}', {list: knowledge.strengths.join(', ')})
-                : null,
-              knowledge.gaps?.length
-                ? I18n.t('To learn: %{list}', {list: knowledge.gaps.join(', ')})
-                : null,
-              knowledge.evidence,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          }
-        />
-        <Fact
-          label={I18n.t('Time')}
-          filled={!!availability}
-          value={
-            availability
-              ? I18n.t('%{hours} a week', {hours: formatHours(availability.weekly_hours)})
-              : '—'
-          }
-          detail={days.join(' · ')}
-        />
-        <Fact
-          label={I18n.t('Material')}
-          filled={material.length > 0}
-          value={material.length ? material.map(m => m.label || m.ref).join(', ') : '—'}
-          detail={
-            refused.length
-              ? I18n.t('Could not open %{ref}: %{reason}', {
-                  ref: refused[0].ref,
-                  reason: refused[0].note || '',
-                })
-              : material.find(m => m.note)?.note
-          }
-        />
       </div>
 
-      <div className="oh-path">
-        <div className="oh-path-head">
-          <span>{I18n.t('Path')}</span>
-          {path.length > 0 && (
+      {/* Section 1: Goals & Paths */}
+      <section className="oh-section" aria-label={I18n.t('Goals')}>
+        <div className="oh-section-head">
+          <span>{I18n.t('Goals')}</span>
+          {goals.length > 0 && (
+            <span>{I18n.t({one: '1 goal', other: '%{count} goals'}, {count: goals.length})}</span>
+          )}
+        </div>
+        {goals.length ? (
+          <div className="oh-goals">
+            {goals.map(g => (
+              <div key={g.id} className="oh-goal">
+                <div className="oh-goal-title">
+                  <strong>{g.text}</strong>
+                  {g.summary && (
+                    <div>
+                      <Text size="small" color="secondary">
+                        {g.summary}
+                      </Text>
+                    </div>
+                  )}
+                </div>
+                {g.path.length > 0 && (
+                  <ol className="oh-path-list">
+                    {g.path.map((c, idx) => (
+                      <li key={`${c.code}-${idx}`} className={`is-${c.status}`}>
+                        <div className="oh-path-row">
+                          <span className="oh-path-code">
+                            {c.course_id ? (
+                              <Link href={`/courses/${c.course_id}`}>{c.code}</Link>
+                            ) : (
+                              c.code
+                            )}
+                          </span>
+                          <CourseBadge course={c} />
+                        </div>
+                        <div className="oh-path-title">{c.title}</div>
+                        {c.syllabus_hours ? (
+                          <Text size="x-small" color="secondary">
+                            {I18n.t('%{hours} from syllabus', {
+                              hours: formatHours(c.syllabus_hours),
+                            })}
+                          </Text>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Text size="small" color="secondary">
+            {I18n.t('Tell the Dean what you want to learn, or ask about your current courses.')}
+          </Text>
+        )}
+      </section>
+
+      {/* Section 2: Weekly time & Projected finish */}
+      <section
+        className={`oh-section oh-finish${projection.finish_on ? ' is-set' : ''}`}
+        aria-label={I18n.t('Weekly time')}
+        data-testid="plan-finish"
+      >
+        <div className="oh-section-head">
+          <span>{I18n.t('Weekly time')}</span>
+          {availability && (
+            <span>{I18n.t('%{hours}/wk', {hours: formatHours(availability.weekly_hours)})}</span>
+          )}
+        </div>
+        {days.length > 0 && (
+          <div className="oh-muted-line">
+            <Text size="x-small" color="secondary">
+              {days.join(' · ')}
+            </Text>
+          </div>
+        )}
+        <div className="oh-finish-date">
+          <Text size="x-small" color="secondary">
+            {I18n.t('Projected finish')}
+          </Text>
+          {projection.finish_on ? (
+            <>
+              <strong>{formatDate(projection.finish_on)}</strong>
+              <Text size="x-small" color="secondary">
+                {I18n.t('%{hours} from drafted syllabi', {
+                  hours: formatHours(projection.effective_hours ?? projection.total_hours),
+                })}
+                {projection.pace !== 1
+                  ? ` · ${I18n.t('%{pace}× study hours', {pace: projection.pace})}`
+                  : ''}
+              </Text>
+            </>
+          ) : (
+            <Text size="small" color="secondary">
+              {projection.pending_reason ||
+                I18n.t('Appears once the faculty has drafted your syllabi.')}
+            </Text>
+          )}
+        </div>
+      </section>
+
+      {/* Section 3: Faculty network */}
+      <section className="oh-section" aria-label={I18n.t('Faculty')} data-testid="faculty-roster">
+        <div className="oh-section-head">
+          <span>{I18n.t('Faculty')}</span>
+          {departments.length > 0 && (
             <span>
-              {I18n.t({one: '1 course', other: '%{count} courses'}, {count: path.length})}
+              {I18n.t(
+                {one: '1 department', other: '%{count} departments'},
+                {count: departments.length},
+              )}
             </span>
           )}
         </div>
-        {path.length ? (
-          <ol>
-            {path.map(c => (
-              <li key={c.code} className={`is-${c.status}`}>
-                <i aria-hidden="true" />
-                <div>
-                  <span className="oh-path-code">
-                    {c.code} <StatusPill status={c.status} />
-                  </span>
-                  <span className="oh-path-title">{c.title}</span>
-                  {c.syllabus_hours ? (
-                    <span className="oh-path-hours">
-                      {I18n.t('%{hours} from the syllabus', {hours: formatHours(c.syllabus_hours)})}
-                    </span>
-                  ) : null}
-                </div>
+        {departments.length ? (
+          <div className="oh-depts">
+            {departments.map(dept => (
+              <div key={dept.slug} className="oh-dept">
+                <Text size="x-small" weight="bold" color="secondary">
+                  {I18n.t('Department of %{name}', {name: dept.name})}
+                </Text>
+                <ul className="oh-dept-list">
+                  {dept.courses.map(c => (
+                    <li key={c.bot}>
+                      <Link href={`/courses/${c.course_id}`}>
+                        {c.code} {I18n.t('Professor')}
+                      </Link>
+                      {c.state !== 'idle' && (
+                        <Pill color="primary">
+                          {c.state === 'working' ? I18n.t('Working') : I18n.t('Queued')}
+                        </Pill>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <Text size="small" color="secondary">
+            {I18n.t('Course professors appear here as courses open.')}
+          </Text>
+        )}
+        {activeAssignments.length > 0 && (
+          <ul className="oh-assignments" data-testid="active-assignments">
+            {activeAssignments.map(a => (
+              <li key={a.id}>
+                <Text size="x-small" color="secondary">
+                  {a.mode === 'work'
+                    ? I18n.t('%{who} is working on an assignment…', {who: a.bot_label})
+                    : I18n.t('Consulting %{who}…', {who: a.bot_label})}
+                </Text>
               </li>
             ))}
-          </ol>
-        ) : (
-          <p className="oh-empty">
-            {I18n.t('Your path appears here once the Dean knows your goal and where you are.')}
-          </p>
+          </ul>
         )}
-      </div>
-
-      <div className={`oh-finish${projection ? ' is-set' : ''}`} data-testid="plan-finish">
-        <span className="oh-fact-label">{I18n.t('Projected finish')}</span>
-        {projection ? (
-          <>
-            <strong>{formatDate(projection.finish_on)}</strong>
-            <em>
-              {I18n.t('%{hours} of study from the drafted syllabi', {
-                hours: formatHours(projection.total_hours),
-              })}
-              {projection.basis ? ` · ${projection.basis}` : ''}
-            </em>
-          </>
-        ) : (
-          <em>
-            {openCourses.length
-              ? I18n.t(
-                  'Appears once the faculty has drafted every syllabus (%{done} of %{total} so far).',
-                  {
-                    done: drafted,
-                    total: openCourses.length,
-                  },
-                )
-              : I18n.t(
-                  'Appears once the faculty has drafted your syllabi. It cannot be estimated before.',
-                )}
-          </em>
-        )}
-      </div>
+      </section>
     </aside>
   )
 }

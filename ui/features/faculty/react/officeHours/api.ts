@@ -63,4 +63,3 @@ export const answerWidget = (widgetId: string, response: WidgetResponse) =>
   call('/messages', 'POST', {widget_id: widgetId, response})
 export const retryTurn = () => call('/retry', 'POST')
 export const cancelTurn = () => call('/cancel', 'POST')
-export const resetOfficeHours = () => call('', 'DELETE')

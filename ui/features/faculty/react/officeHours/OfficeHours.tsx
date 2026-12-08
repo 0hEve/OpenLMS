@@ -18,8 +18,11 @@
 
 import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
-import {Button} from '@instructure/ui-buttons'
+import {ScreenReaderContent} from '@instructure/ui-a11y-content'
+import {Button, CondensedButton} from '@instructure/ui-buttons'
+import {Flex} from '@instructure/ui-flex'
 import {Spinner} from '@instructure/ui-spinner'
+import {TextArea} from '@instructure/ui-text-area'
 import {PlanPanel} from './PlanPanel'
 import {RichText} from './RichText'
 import {isThinking, type OfficeHoursHook} from './useOfficeHours'
@@ -31,31 +34,33 @@ const I18n = createI18nScope('faculty')
 
 const EXAMPLES = [
   () => I18n.t('Teach me maths'),
+  () => I18n.t('How am I doing across my courses?'),
   () => I18n.t('Get me through MIT 18.06 Linear Algebra'),
-  () => I18n.t('I want to understand machine learning properly'),
-  () => I18n.t('Undergraduate physics from my old notes'),
+  () => I18n.t('Adjust my weekly study schedule'),
 ]
 
-/** What the Dean is doing right now: its latest step, from the run's tool calls. */
+/** What the Dean is doing right now: uses the latest event's server label when present. */
 export function activityLabel(activity: Activity[] = []) {
   const last = [...activity]
     .reverse()
     .find(
-      a => (a.type === 'tool.started' || a.type === 'tool.completed') && a.tool !== 'ToolSearch',
+      a =>
+        a.type === 'status' ||
+        ((a.type === 'tool.started' || a.type === 'tool.completed') && a.tool !== 'ToolSearch'),
     )
   if (!last) return I18n.t('Thinking')
+  if (last.label) return last.label
   const tool = last.tool || ''
   const name = tool.replace(/^mcp:[^/]+\//, '')
   if (name === 'office_hours_ask') return I18n.t('Writing a question for you')
   if (name === 'office_hours_update_plan') return I18n.t('Updating your learning plan')
-  if (name === 'office_hours_get') return I18n.t('Re-reading our conversation')
-  if (name === 'create_course') return I18n.t('Creating a course')
-  if (/^mcp:openlms\/(create|update|publish|upload)_/.test(tool))
-    return I18n.t('Building your course')
-  if (tool.startsWith('mcp:openlms/')) return I18n.t('Working in OpenLMS')
+  if (name === 'faculty_roster') return I18n.t('Checking in with the faculty…')
+  if (name === 'faculty_open_course') return I18n.t('Opening a new course…')
+  if (name === 'faculty_coordinate') return I18n.t('Consulting a course professor…')
+  if (tool.startsWith('mcp:openlms/')) return I18n.t('Checking OpenLMS')
   if (/web_?search/i.test(tool)) return I18n.t('Searching the web')
   if (/web_?fetch/i.test(tool)) return I18n.t('Reading a web page')
-  if (/^(Write|Edit|MultiEdit)$/.test(tool)) return I18n.t('Writing in the faculty workspace')
+  if (/^(Write|Edit|MultiEdit)$/.test(tool)) return I18n.t('Updating faculty notes')
   if (/^(Read|Grep|Glob|LS|shell|Bash)$/.test(tool)) return I18n.t('Reading your material')
   return I18n.t('Thinking')
 }
@@ -85,6 +90,13 @@ function MessageView({
     )
   }
   if (message.role === 'system') {
+    if (message.kind === 'compaction') {
+      return (
+        <div className="oh-divider" data-testid="compaction-divider">
+          <span>{message.text}</span>
+        </div>
+      )
+    }
     return (
       <div
         className={`oh-system${message.error ? ' is-error' : ''}`}
@@ -113,9 +125,10 @@ function MessageView({
 }
 
 export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
-  const {state, loading, sending, error, send, answer, retry, cancel, reset} = hook
+  const {state, loading, sending, error, send, answer, retry, cancel} = hook
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const thinking = isThinking(state)
   const busy = thinking || sending
   const messages = state?.messages ?? []
@@ -129,7 +142,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
   }, [messages.length, thinking, live])
 
   useEffect(() => {
-    if (!busy) document.getElementById('office-hours-input')?.focus()
+    if (!busy) composerRef.current?.focus()
   }, [busy])
 
   const submit = async (text: string) => {
@@ -151,28 +164,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
     <div className="oh-grid" data-testid="office-hours">
       <section className="oh-chat" aria-label={I18n.t('Office hours with the Dean')}>
         <div className="oh-chat-head">
-          <div>
-            <h2>{I18n.t('Office hours')}</h2>
-            <span className="oh-muted">
-              {I18n.t(
-                'Tell the Dean what you want to learn. It plans every course from where you are to your goal.',
-              )}
-            </span>
-          </div>
-          {messages.length > 0 && (
-            <Button
-              size="small"
-              withBackground={false}
-              interaction={sending ? 'disabled' : 'enabled'}
-              onClick={() => {
-                // eslint-disable-next-line no-alert
-                if (window.confirm(I18n.t('Start over? This conversation and plan are archived.')))
-                  reset()
-              }}
-            >
-              {I18n.t('Start over')}
-            </Button>
-          )}
+          <h2>{I18n.t('Office hours')}</h2>
         </div>
         <div className="oh-log" ref={log} aria-live="polite">
           {messages.length === 0 && (
@@ -182,7 +174,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
                 <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
                 <div className="oh-bubble">
                   {I18n.t(
-                    'Welcome to the Faculty. Tell me what you want to learn, as broad or as specific as you like. If there is a course, syllabus or folder of notes you want to build on, mention it.',
+                    'Welcome to the Faculty. Tell me what you want to learn, check in on how your courses are going, or ask to adjust your schedule — I coordinate with your course professors so everything stays on track.',
                   )}
                 </div>
               </div>
@@ -207,19 +199,19 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
                     <i />
                     <i />
                   </span>
-                  {activityLabel(state?.activity)}
-                  <button type="button" className="oh-link" onClick={cancel}>
+                  <span>{activityLabel(state?.activity)}</span>
+                  <CondensedButton size="small" onClick={cancel}>
                     {I18n.t('Stop')}
-                  </button>
+                  </CondensedButton>
                 </div>
               </div>
             </div>
           )}
           {failed && (
             <div className="oh-retry">
-              <Button size="small" onClick={retry}>
+              <CondensedButton size="small" onClick={retry}>
                 {I18n.t('Try again')}
-              </Button>
+              </CondensedButton>
             </div>
           )}
         </div>
@@ -229,19 +221,18 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
           </div>
         )}
         {messages.length === 0 && (
-          <div className="oh-suggest">
+          <Flex gap="x-small" wrap="wrap" className="oh-suggest">
             {EXAMPLES.map(e => (
-              <button
+              <Button
                 key={e()}
-                type="button"
-                className="oh-chip"
-                disabled={busy}
+                size="small"
+                interaction={busy ? 'disabled' : 'enabled'}
                 onClick={() => submit(e())}
               >
                 {e()}
-              </button>
+              </Button>
             ))}
-          </div>
+          </Flex>
         )}
         <form
           className="oh-compose"
@@ -250,26 +241,31 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             submit(draft)
           }}
         >
-          <textarea
-            id="office-hours-input"
-            className="oh-input"
-            rows={1}
-            value={draft}
-            disabled={busy}
-            aria-label={I18n.t('Message the Dean')}
-            placeholder={
-              messages.length
-                ? I18n.t('Ask the Dean anything, or tell it something about you')
-                : I18n.t('I want to learn…')
-            }
-            onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                submit(draft)
+          <div className="oh-compose-input">
+            <TextArea
+              id="office-hours-input"
+              textareaRef={el => {
+                composerRef.current = el
+              }}
+              label={<ScreenReaderContent>{I18n.t('Message the Dean')}</ScreenReaderContent>}
+              value={draft}
+              disabled={busy}
+              resize="none"
+              height="2.75rem"
+              placeholder={
+                messages.length
+                  ? I18n.t('Ask the Dean anything, check on a course, or start a new goal')
+                  : I18n.t('I want to learn…')
               }
-            }}
-          />
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  submit(draft)
+                }
+              }}
+            />
+          </div>
           <Button
             type="submit"
             color="primary"
@@ -279,7 +275,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
           </Button>
         </form>
       </section>
-      {state && <PlanPanel plan={state.plan} />}
+      {state && <PlanPanel plan={state.plan} faculty={state.faculty} />}
     </div>
   )
 }

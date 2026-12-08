@@ -22,16 +22,22 @@ import {
   cancelTurn,
   fetchOfficeHours,
   OfficeHoursError,
-  resetOfficeHours,
   retryTurn,
   sendText,
 } from './api'
 import type {OfficeHoursState, WidgetResponse} from './types'
 
-const POLL_MS = 1200
+const ACTIVE_POLL_MS = 1200
+const BACKGROUND_POLL_MS = 5000
 
 export function isThinking(state: OfficeHoursState | null) {
-  return !!state?.run && ['queued', 'running'].includes(state.run.status)
+  return !!state?.run && ['starting', 'queued', 'running'].includes(state.run.status)
+}
+
+export function hasActiveAssignments(state: OfficeHoursState | null) {
+  return (
+    state?.faculty?.assignments?.some(a => a.status === 'queued' || a.status === 'running') ?? false
+  )
 }
 
 export type OfficeHoursHook = {
@@ -43,10 +49,13 @@ export type OfficeHoursHook = {
   answer: (widgetId: string, response: WidgetResponse) => Promise<boolean>
   retry: () => Promise<void>
   cancel: () => Promise<void>
-  reset: () => Promise<void>
 }
 
-/** Office hours state, polled while the Dean is answering. */
+/**
+ * Office hours state, polled at 1.2s while the Dean is answering and at 5s
+ * while delegated Course Professor assignments are still in flight (so
+ * report-resume turns land automatically).
+ */
 export function useOfficeHours(): OfficeHoursHook {
   const [state, setState] = useState<OfficeHoursState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -69,22 +78,22 @@ export function useOfficeHours(): OfficeHoursHook {
     run(fetchOfficeHours).finally(() => setLoading(false))
   }, [run])
 
-  // While a turn runs, poll: Rails syncs the run from the agent runtime and
-  // returns its live activity, then the Dean's reply once it finishes.
-  // Each answer schedules the next poll; a failed poll (web server restarting)
-  // bumps `misses` so polling backs off and keeps going instead of stalling.
   const [misses, setMisses] = useState(0)
+  const thinking = isThinking(state)
+  const background = hasActiveAssignments(state)
+
   useEffect(() => {
-    if (!isThinking(state)) return
+    if (!thinking && !background) return undefined
+    const baseMs = thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS
     const timer = setTimeout(
       async () => {
         const ok = await run(fetchOfficeHours)
         setMisses(m => (ok ? 0 : m + 1))
       },
-      POLL_MS * Math.min(2 ** misses, 8),
+      baseMs * Math.min(2 ** misses, 8),
     )
     return () => clearTimeout(timer)
-  }, [state, misses, run])
+  }, [state, thinking, background, misses, run])
 
   const act = useCallback(
     async (action: () => Promise<OfficeHoursState>) => {
@@ -110,9 +119,6 @@ export function useOfficeHours(): OfficeHoursHook {
     },
     cancel: async () => {
       await act(cancelTurn)
-    },
-    reset: async () => {
-      await act(resetOfficeHours)
     },
   }
 }

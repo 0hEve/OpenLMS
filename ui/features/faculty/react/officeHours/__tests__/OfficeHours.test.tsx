@@ -1,0 +1,167 @@
+/*
+ * Copyright (C) 2026 - present Instructure, Inc.
+ *
+ * This file is part of Canvas.
+ *
+ * Canvas is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Affero General Public License as published by the Free
+ * Software Foundation, version 3 of the License.
+ *
+ * Canvas is distributed in the hope that it will be useful, but WITHOUT ANY
+ * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+ * A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Affero General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+import {cleanup, render, screen} from '@testing-library/react'
+import {activityLabel, OfficeHours} from '../OfficeHours'
+import type {OfficeHoursHook} from '../useOfficeHours'
+import type {OfficeHoursState} from '../types'
+
+function makeHook(state: OfficeHoursState): OfficeHoursHook {
+  return {
+    state,
+    loading: false,
+    sending: false,
+    error: null,
+    send: vi.fn().mockResolvedValue(true),
+    answer: vi.fn().mockResolvedValue(true),
+    retry: vi.fn().mockResolvedValue(undefined),
+    cancel: vi.fn().mockResolvedValue(undefined),
+  }
+}
+
+const basePlan = {
+  goals: [
+    {
+      id: 'maths',
+      text: 'Learn undergraduate maths',
+      stage: 'building',
+      path: [
+        {
+          code: 'MATH 101',
+          title: 'Calculus I',
+          status: 'full' as const,
+          syllabus_hours: 60,
+          course_id: 10,
+          runtime_state: 'working' as const,
+        },
+      ],
+    },
+  ],
+  knowledge: null,
+  availability: {days: {mon: 2, wed: 2, sat: 4}, weekly_hours: 8},
+  materials: [],
+  pace: 1,
+  projection: {
+    finish_on: '2027-02-01',
+    total_hours: 60,
+    effective_hours: 60,
+    pace: 1,
+    drafted: 1,
+    open_count: 1,
+    pending_reason: null,
+  },
+}
+
+describe('OfficeHours', () => {
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('keeps the composer enabled while a widget is open and renders compaction dividers + faculty roster', () => {
+    const state: OfficeHoursState = {
+      messages: [
+        {
+          id: 'm1',
+          role: 'system',
+          kind: 'compaction',
+          text: 'Earlier conversation summarized',
+          at: '2026-12-08T10:00:00Z',
+        },
+        {
+          id: 'm2',
+          role: 'dean',
+          text: 'Which topic should we focus on?',
+          at: '2026-12-08T10:01:00Z',
+          widgets: [
+            {
+              id: 'w1',
+              kind: 'choice',
+              title: 'Focus',
+              options: [
+                {id: 'o1', label: 'Calculus'},
+                {id: 'o2', label: 'Linear Algebra'},
+              ],
+              response: null,
+            },
+          ],
+        },
+      ],
+      plan: basePlan,
+      faculty: {
+        departments: [
+          {
+            slug: 'mathematics',
+            name: 'Mathematics',
+            courses: [
+              {
+                course_id: 10,
+                code: 'MATH 101',
+                title: 'Calculus I',
+                bot: 'course-10',
+                state: 'working',
+              },
+            ],
+          },
+        ],
+        courses: [],
+        assignments: [
+          {
+            id: 'as_1',
+            bot: 'course-10',
+            bot_label: 'MATH 101 Professor',
+            mode: 'work',
+            status: 'running',
+            summary: null,
+            error: null,
+            reported: false,
+            created_at: '2026-12-08T10:01:00Z',
+            finished_at: null,
+          },
+        ],
+      },
+      run: null,
+      updated_at: '2026-12-08T10:01:00Z',
+    }
+
+    render(<OfficeHours hook={makeHook(state)} />)
+
+    expect(screen.getByTestId('compaction-divider')).toHaveTextContent(
+      'Earlier conversation summarized',
+    )
+    expect(screen.getByTestId('widget-choice')).toBeInTheDocument()
+    const composer = screen.getByLabelText('Message the Dean')
+    expect(composer).not.toBeDisabled()
+    expect(screen.getByTestId('faculty-roster')).toHaveTextContent('Department of Mathematics')
+    expect(screen.getByTestId('active-assignments')).toHaveTextContent('MATH 101 Professor')
+  })
+
+  it('prefers server-provided faculty activity labels', () => {
+    expect(
+      activityLabel([
+        {
+          type: 'tool.started',
+          tool: 'mcp:openlms/faculty_coordinate',
+          label: 'Asking the MATH 221 professor…',
+        },
+      ]),
+    ).toBe('Asking the MATH 221 professor…')
+    expect(activityLabel([{type: 'status', label: 'Catching up on the conversation…'}])).toBe(
+      'Catching up on the conversation…',
+    )
+  })
+})

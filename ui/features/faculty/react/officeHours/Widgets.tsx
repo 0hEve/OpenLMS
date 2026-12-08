@@ -18,7 +18,16 @@
 
 import {useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
-import {Button} from '@instructure/ui-buttons'
+import {ScreenReaderContent} from '@instructure/ui-a11y-content'
+import {Button, CondensedButton} from '@instructure/ui-buttons'
+import {Checkbox, CheckboxGroup} from '@instructure/ui-checkbox'
+import {Flex} from '@instructure/ui-flex'
+import {NumberInput} from '@instructure/ui-number-input'
+import {Pill} from '@instructure/ui-pill'
+import {RadioInput, RadioInputGroup} from '@instructure/ui-radio-input'
+import {Text} from '@instructure/ui-text'
+import {TextInput} from '@instructure/ui-text-input'
+import {View} from '@instructure/ui-view'
 import {
   DAY_KEYS,
   type AvailabilityWidget,
@@ -56,139 +65,190 @@ export function dayLabel(day: DayKey) {
 }
 
 export function StatusPill({status}: {status: CourseStatus}) {
-  const label = {
-    placed: I18n.t('Placed out'),
-    review: I18n.t('Review'),
-    full: I18n.t('Full course'),
-  }[status]
-  return <span className={`oh-pill oh-pill-${status}`}>{label}</span>
+  const meta: Record<CourseStatus, {label: string; color: 'success' | 'warning' | 'info'}> = {
+    placed: {label: I18n.t('Placed out'), color: 'success'},
+    review: {label: I18n.t('Review'), color: 'warning'},
+    full: {label: I18n.t('Full course'), color: 'info'},
+  }
+  const {label, color} = meta[status]
+  return <Pill color={color}>{label}</Pill>
 }
 
 function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
   const [selected, setSelected] = useState<string[]>([])
   const [other, setOther] = useState('')
-  const pick = (id: string) => {
-    if (!widget.multiple) return onAnswer({selected: [id]})
-    setSelected(s => (s.includes(id) ? s.filter(x => x !== id) : [...s, id]))
-  }
+  const canContinue = selected.length > 0 || other.trim().length > 0
+
   return (
-    <div className="oh-widget-chips">
-      <div className="oh-chips">
-        {widget.options.map(o => (
-          <button
-            key={o.id}
-            type="button"
-            className={`oh-chip${selected.includes(o.id) ? ' is-selected' : ''}`}
-            title={o.hint}
-            disabled={disabled}
-            aria-pressed={widget.multiple ? selected.includes(o.id) : undefined}
-            onClick={() => pick(o.id)}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-      {(widget.multiple || widget.allow_other) && (
-        <div className="oh-row">
-          {widget.allow_other && (
-            <input
-              className="oh-input"
-              value={other}
-              disabled={disabled}
-              placeholder={I18n.t('Something else…')}
-              aria-label={I18n.t('Something else')}
-              onChange={e => setOther(e.target.value)}
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+      {widget.multiple ? (
+        <CheckboxGroup
+          name={`choice-${widget.id}`}
+          description={
+            <ScreenReaderContent>{widget.title || I18n.t('Options')}</ScreenReaderContent>
+          }
+          value={selected}
+          disabled={disabled}
+          onChange={vals => setSelected(vals.map(String))}
+        >
+          {widget.options.map(o => (
+            <Checkbox key={o.id} value={o.id} label={o.hint ? `${o.label} — ${o.hint}` : o.label} />
+          ))}
+        </CheckboxGroup>
+      ) : (
+        <RadioInputGroup
+          name={`choice-${widget.id}`}
+          description={
+            <ScreenReaderContent>{widget.title || I18n.t('Options')}</ScreenReaderContent>
+          }
+          value={selected[0] ?? ''}
+          disabled={disabled}
+          onChange={(_e, val) => setSelected([String(val)])}
+        >
+          {widget.options.map(o => (
+            <RadioInput
+              key={o.id}
+              value={o.id}
+              label={o.hint ? `${o.label} — ${o.hint}` : o.label}
             />
-          )}
-          <Button
-            size="small"
-            color="primary"
-            interaction={disabled || (!selected.length && !other.trim()) ? 'disabled' : 'enabled'}
-            onClick={() => onAnswer({selected, other})}
-          >
-            {I18n.t('Continue')}
-          </Button>
-        </div>
+          ))}
+        </RadioInputGroup>
       )}
-    </div>
+      <Flex gap="small" alignItems="end" margin="small 0 0">
+        {widget.allow_other && (
+          <Flex.Item shouldGrow shouldShrink>
+            <TextInput
+              renderLabel={<ScreenReaderContent>{I18n.t('Something else')}</ScreenReaderContent>}
+              value={other}
+              interaction={disabled ? 'disabled' : 'enabled'}
+              placeholder={I18n.t('Something else…')}
+              onChange={(_e, value) => setOther(value)}
+            />
+          </Flex.Item>
+        )}
+        <Button
+          size="small"
+          color="primary"
+          interaction={disabled || !canContinue ? 'disabled' : 'enabled'}
+          onClick={() => onAnswer({selected, other})}
+        >
+          {I18n.t('Continue')}
+        </Button>
+      </Flex>
+    </View>
   )
 }
 
 function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
+  const [picked, setPicked] = useState<string>('')
   const [text, setText] = useState('')
   const q = widget.questions[index]
   const total = widget.questions.length
+
   const record = (value: number | string) => {
     const next = {...answers, [q.id]: value}
     setAnswers(next)
+    setPicked('')
     setText('')
     if (index + 1 >= total) onAnswer({answers: next})
     else setIndex(index + 1)
   }
+
   return (
-    <div className="oh-card">
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
       <div className="oh-quiz-meta">
-        <span>{I18n.t('Question %{n} of %{total}', {n: index + 1, total})}</span>
-        {q.topic && <span>{q.topic}</span>}
+        <Text size="small" color="secondary">
+          {I18n.t('Question %{n} of %{total}', {n: index + 1, total})}
+        </Text>
+        {q.topic && (
+          <Text size="small" color="secondary">
+            {q.topic}
+          </Text>
+        )}
       </div>
       <div className="oh-quiz-bar" aria-hidden="true">
         <i style={{width: `${(index / total) * 100}%`}} />
       </div>
-      <p className="oh-quiz-q">{q.prompt}</p>
+      <View as="div" margin="x-small 0 small">
+        <Text weight="bold">{q.prompt}</Text>
+      </View>
       {q.options?.length ? (
-        <div className="oh-opts">
-          {q.options.map((option, i) => (
-            <button
-              key={option}
-              type="button"
-              className="oh-opt"
-              disabled={disabled}
-              onClick={() => record(i)}
-            >
-              <span className="oh-opt-key" aria-hidden="true">
-                {String.fromCharCode(65 + i)}
-              </span>
-              {option}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <form
-          className="oh-row"
-          onSubmit={e => {
-            e.preventDefault()
-            if (text.trim()) record(text.trim())
-          }}
-        >
-          <input
-            className="oh-input"
-            value={text}
+        <>
+          <RadioInputGroup
+            name={`quiz-${widget.id}-${q.id}`}
+            description={<ScreenReaderContent>{q.prompt}</ScreenReaderContent>}
+            value={picked}
             disabled={disabled}
-            aria-label={I18n.t('Your answer')}
-            placeholder={I18n.t('Your answer')}
-            onChange={e => setText(e.target.value)}
-          />
-          <Button
-            size="small"
-            color="primary"
-            type="submit"
-            interaction={disabled ? 'disabled' : 'enabled'}
+            onChange={(_e, val) => setPicked(String(val))}
           >
-            {I18n.t('Next')}
-          </Button>
-        </form>
+            {q.options.map((option, i) => (
+              <RadioInput
+                key={`${q.id}-${i}`}
+                value={String(i)}
+                label={`${String.fromCharCode(65 + i)}. ${option}`}
+              />
+            ))}
+          </RadioInputGroup>
+          <Flex gap="small" alignItems="center" justifyItems="space-between" margin="small 0 0">
+            <CondensedButton
+              size="small"
+              interaction={disabled ? 'disabled' : 'enabled'}
+              onClick={() => record('unsure')}
+            >
+              {I18n.t('I don’t know yet')}
+            </CondensedButton>
+            <Button
+              size="small"
+              color="primary"
+              interaction={disabled || picked === '' ? 'disabled' : 'enabled'}
+              onClick={() => record(Number(picked))}
+            >
+              {index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')}
+            </Button>
+          </Flex>
+        </>
+      ) : (
+        <>
+          <form
+            onSubmit={e => {
+              e.preventDefault()
+              if (text.trim()) record(text.trim())
+            }}
+          >
+            <Flex gap="small" alignItems="end">
+              <Flex.Item shouldGrow shouldShrink>
+                <TextInput
+                  renderLabel={<ScreenReaderContent>{I18n.t('Your answer')}</ScreenReaderContent>}
+                  value={text}
+                  interaction={disabled ? 'disabled' : 'enabled'}
+                  placeholder={I18n.t('Your answer')}
+                  onChange={(_e, value) => setText(value)}
+                />
+              </Flex.Item>
+              <Button
+                size="small"
+                color="primary"
+                type="submit"
+                interaction={disabled || !text.trim() ? 'disabled' : 'enabled'}
+              >
+                {index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')}
+              </Button>
+            </Flex>
+          </form>
+          <View as="div" margin="small 0 0">
+            <CondensedButton
+              size="small"
+              interaction={disabled ? 'disabled' : 'enabled'}
+              onClick={() => record('unsure')}
+            >
+              {I18n.t('I don’t know yet')}
+            </CondensedButton>
+          </View>
+        </>
       )}
-      <button
-        type="button"
-        className="oh-opt oh-opt-unsure"
-        disabled={disabled}
-        onClick={() => record('unsure')}
-      >
-        {I18n.t('I don’t know yet')}
-      </button>
-    </div>
+    </View>
   )
 }
 
@@ -206,71 +266,71 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
   const [days, setDays] = useState<Partial<Record<DayKey, number>>>({})
   const weekly = DAY_KEYS.reduce((sum, d) => sum + (days[d] || 0), 0)
   const set = (d: DayKey, hours: number) =>
-    setDays(current => ({...current, [d]: Math.max(0, Math.min(24, hours))}))
+    setDays(current => ({...current, [d]: Math.max(0, Math.min(24, Math.round(hours * 2) / 2))}))
+
   return (
-    <div className="oh-card">
-      <div className="oh-chips">
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+      <Flex gap="xx-small" wrap="wrap" margin="0 0 small">
         {PRESETS.map(p => (
-          <button
+          <Button
             key={p.label()}
-            type="button"
-            className="oh-chip"
-            disabled={disabled}
+            size="small"
+            interaction={disabled ? 'disabled' : 'enabled'}
             onClick={() => setDays(p.days)}
           >
             {p.label()}
-          </button>
+          </Button>
         ))}
-      </div>
+      </Flex>
       <div className="oh-days">
         {DAY_KEYS.map(d => {
           const hours = days[d] || 0
           return (
             <div key={d} className={`oh-day${hours ? ' is-on' : ''}`}>
-              <button
-                type="button"
-                className="oh-day-toggle"
-                aria-pressed={hours > 0}
+              <Checkbox
+                label={dayLabel(d)}
+                checked={hours > 0}
                 disabled={disabled}
-                onClick={() => set(d, hours ? 0 : 2)}
-              >
-                {dayLabel(d)}
-              </button>
-              <div className="oh-day-hours">
-                {hours ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      aria-label={I18n.t('Less time on %{day}', {day: dayLabel(d)})}
-                      onClick={() => set(d, hours - 0.5)}
-                    >
-                      −
-                    </button>
-                    <span>{formatHours(hours)}</span>
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      aria-label={I18n.t('More time on %{day}', {day: dayLabel(d)})}
-                      onClick={() => set(d, hours + (hours >= 4 ? 1 : 0.5))}
-                    >
-                      +
-                    </button>
-                  </>
-                ) : (
-                  <span className="oh-muted">{I18n.t('Off')}</span>
-                )}
-              </div>
+                onChange={() => set(d, hours ? 0 : 2)}
+              />
+              {hours > 0 ? (
+                <NumberInput
+                  renderLabel={
+                    <ScreenReaderContent>
+                      {I18n.t('Hours on %{day}', {day: dayLabel(d)})}
+                    </ScreenReaderContent>
+                  }
+                  size="medium"
+                  value={hours}
+                  interaction={disabled ? 'disabled' : 'enabled'}
+                  onIncrement={() => set(d, hours + (hours >= 4 ? 1 : 0.5))}
+                  onDecrement={() => set(d, hours - 0.5)}
+                  onChange={(_e, val) => {
+                    const n = Number(val)
+                    if (Number.isFinite(n)) set(d, n)
+                  }}
+                />
+              ) : (
+                <Text size="small" color="secondary">
+                  {I18n.t('Off')}
+                </Text>
+              )}
             </div>
           )
         })}
       </div>
-      {widget.note && <p className="oh-note">{widget.note}</p>}
+      {widget.note && (
+        <View as="div" margin="x-small 0 0">
+          <Text size="small" color="secondary">
+            {widget.note}
+          </Text>
+        </View>
+      )}
       <div className="oh-foot">
-        <span className="oh-muted">
-          <strong>{formatHours(weekly)}</strong>{' '}
+        <Text size="small" color="secondary">
+          <Text weight="bold">{formatHours(weekly)}</Text>{' '}
           {I18n.t('a week. No deadline: pace follows how you learn.')}
-        </span>
+        </Text>
         <Button
           size="small"
           color="primary"
@@ -280,7 +340,7 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
           {I18n.t('Use this schedule')}
         </Button>
       </div>
-    </div>
+    </View>
   )
 }
 
@@ -292,39 +352,37 @@ function MaterialView({widget, disabled, onAnswer}: Props<MaterialWidget>) {
       ? 'folder'
       : null
   return (
-    <div className="oh-card">
-      <label className="oh-label" htmlFor={`${widget.id}-ref`}>
-        {I18n.t('A folder on this Mac or a link')}
-      </label>
-      <input
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+      <TextInput
         id={`${widget.id}-ref`}
-        className="oh-input"
+        renderLabel={I18n.t('A folder on this Mac or a link')}
         value={ref}
-        disabled={disabled}
+        interaction={disabled ? 'disabled' : 'enabled'}
         placeholder="https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/"
-        onChange={e => setRef(e.target.value)}
+        onChange={(_e, value) => setRef(value)}
       />
-      <p className="oh-hint">
-        {kind === 'folder'
-          ? I18n.t(
-              'Read in place, never copied or uploaded. The faculty can read it but not change it.',
-            )
-          : kind === 'url'
-            ? I18n.t('The Dean reads the course page and builds from it.')
-            : widget.note ||
-              I18n.t(
-                'For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.',
-              )}
-      </p>
+      <View as="div" margin="xx-small 0 0">
+        <Text size="small" color="secondary">
+          {kind === 'folder'
+            ? I18n.t(
+                'Read in place, never copied or uploaded. The faculty can read it but not change it.',
+              )
+            : kind === 'url'
+              ? I18n.t('The Dean reads the course page and builds from it.')
+              : widget.note ||
+                I18n.t(
+                  'For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.',
+                )}
+        </Text>
+      </View>
       <div className="oh-foot">
-        <button
-          type="button"
-          className="oh-link"
-          disabled={disabled}
+        <CondensedButton
+          size="small"
+          interaction={disabled ? 'disabled' : 'enabled'}
           onClick={() => onAnswer({skip: true})}
         >
           {I18n.t('Nothing, use the library')}
-        </button>
+        </CondensedButton>
         <Button
           size="small"
           color="primary"
@@ -334,7 +392,7 @@ function MaterialView({widget, disabled, onAnswer}: Props<MaterialWidget>) {
           {I18n.t('Use this')}
         </Button>
       </div>
-    </div>
+    </View>
   )
 }
 
@@ -342,48 +400,76 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
   const [changing, setChanging] = useState(false)
   const [note, setNote] = useState('')
   return (
-    <div className="oh-card">
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
       <ol className="oh-proposal">
-        {widget.courses.map(c => (
-          <li key={c.code}>
+        {widget.courses.map((c, idx) => (
+          <li key={`${c.code}-${idx}`}>
             <div>
               <strong>{c.code}</strong> {c.title}
-              {c.why && <div className="oh-muted">{c.why}</div>}
+              {c.why && (
+                <div>
+                  <Text size="small" color="secondary">
+                    {c.why}
+                  </Text>
+                </div>
+              )}
             </div>
             <StatusPill status={c.status} />
           </li>
         ))}
       </ol>
-      {widget.note && <p className="oh-note">{widget.note}</p>}
+      {widget.note && (
+        <View as="div" margin="x-small 0 0">
+          <Text size="small" color="secondary">
+            {widget.note}
+          </Text>
+        </View>
+      )}
       {changing ? (
         <form
-          className="oh-row"
           onSubmit={e => {
             e.preventDefault()
-            onAnswer({decision: 'change', note})
+            if (note.trim()) onAnswer({decision: 'change', note})
           }}
         >
-          <input
-            className="oh-input"
-            value={note}
-            autoFocus={true}
-            disabled={disabled}
-            aria-label={I18n.t('What should change?')}
-            placeholder={I18n.t('What should change? e.g. push me harder')}
-            onChange={e => setNote(e.target.value)}
-          />
-          <Button
-            size="small"
-            type="submit"
-            interaction={disabled || !note.trim() ? 'disabled' : 'enabled'}
-          >
-            {I18n.t('Send')}
-          </Button>
+          <Flex gap="small" alignItems="end" margin="small 0 0">
+            <Flex.Item shouldGrow shouldShrink>
+              <TextInput
+                renderLabel={
+                  <ScreenReaderContent>{I18n.t('What should change?')}</ScreenReaderContent>
+                }
+                value={note}
+                interaction={disabled ? 'disabled' : 'enabled'}
+                placeholder={I18n.t('What should change? e.g. push me harder')}
+                onChange={(_e, value) => setNote(value)}
+              />
+            </Flex.Item>
+            <Button
+              size="small"
+              interaction={disabled ? 'disabled' : 'enabled'}
+              onClick={() => {
+                setChanging(false)
+                setNote('')
+              }}
+            >
+              {I18n.t('Cancel')}
+            </Button>
+            <Button
+              size="small"
+              color="primary"
+              type="submit"
+              interaction={disabled || !note.trim() ? 'disabled' : 'enabled'}
+            >
+              {I18n.t('Send')}
+            </Button>
+          </Flex>
         </form>
       ) : (
         <div className="oh-foot">
-          <span className="oh-muted">{I18n.t('Each course gets its own faculty agent.')}</span>
-          <span className="oh-actions">
+          <Text size="small" color="secondary">
+            {I18n.t('Each course gets its own faculty agent.')}
+          </Text>
+          <Flex gap="x-small">
             <Button
               size="small"
               interaction={disabled ? 'disabled' : 'enabled'}
@@ -399,10 +485,10 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
             >
               {I18n.t('Approve and start')}
             </Button>
-          </span>
+          </Flex>
         </div>
       )}
-    </div>
+    </View>
   )
 }
 
@@ -412,7 +498,13 @@ export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
   const props = {disabled, onAnswer}
   return (
     <div className="oh-widget" data-testid={`widget-${widget.kind}`}>
-      {widget.title && <div className="oh-widget-title">{widget.title}</div>}
+      {widget.title && (
+        <View as="div" margin="0 0 xx-small">
+          <Text size="small" weight="bold">
+            {widget.title}
+          </Text>
+        </View>
+      )}
       {widget.kind === 'choice' && <ChoiceView widget={widget} {...props} />}
       {widget.kind === 'quiz' && <QuizView widget={widget} {...props} />}
       {widget.kind === 'availability' && <AvailabilityView widget={widget} {...props} />}
