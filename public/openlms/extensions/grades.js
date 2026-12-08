@@ -368,13 +368,15 @@
     var cumulative = []
     var carried = []
     past.forEach(function (entry) {
-      if (entry.gpa == null || !entry.term.end) return
-      termPoints.push({t: entry.term.end, gpa: entry.gpa, label: entry.term.name})
       carried = carried.concat(
         entry.courses.map(function (c) {
           return rowFor(c, c.score)
         }),
       )
+      // A past term without dates still counts toward the cumulative line;
+      // it just gets no point of its own.
+      if (entry.gpa == null || !entry.term.end) return
+      termPoints.push({t: entry.term.end, gpa: entry.gpa, label: entry.term.name})
       var cum = weightedGpa(carried, state.scale)
       if (cum) cumulative.push({t: entry.term.end, gpa: cum.gpa, label: entry.term.name})
     })
@@ -903,7 +905,7 @@
     currentCourses().forEach(function (course) {
       var goal = goalCutoff(course)
       var score = shownScore(course)
-      var progress = goal && typeof score === 'number' ? score / goal.cutoff : 0
+      var progress = goal && typeof score === 'number' ? score / (goal.cutoff || 1) : 0
       var select = h(
         'select',
         {
@@ -1071,7 +1073,7 @@
       body.appendChild(sparkline(course))
       foot.textContent = ''
       var goal = goalCutoff(course)
-      var progress = goal && typeof score === 'number' ? Math.min(score / goal.cutoff, 1) : 0
+      var progress = goal && typeof score === 'number' ? Math.min(score / (goal.cutoff || 1), 1) : 0
       foot.appendChild(
         h('div', {class: 'olg-class-goal'}, [
           h('div', {class: 'olg-progress olg-progress-sm', 'aria-hidden': 'true'}, [
@@ -1295,7 +1297,6 @@
           method: 'dialog',
           class: 'olg-dialog-body',
           onsubmit: function (event) {
-            if (event.submitter && event.submitter.value !== 'save') return
             Object.keys(inputs).forEach(function (id) {
               var value = inputs[id].value
               if (value === '') delete state.goals.credits[id]
@@ -1327,7 +1328,14 @@
           h('div', {class: 'olg-dialog-actions'}, [
             openCustomize,
             h('span', {class: 'olg-spacer'}),
-            h('button', {value: 'cancel', class: 'olg-btn', text: 'Cancel'}),
+            h('button', {
+              type: 'button',
+              class: 'olg-btn',
+              text: 'Cancel',
+              onclick: function () {
+                dialog.close()
+              },
+            }),
             h('button', {value: 'save', class: 'olg-btn olg-btn-primary', text: 'Save'}),
           ]),
         ],

@@ -990,7 +990,6 @@ CanvasRails::Application.routes.draw do
     get :admin_merge
     get :admin_split
     get :user_for_merge
-    get :grades
     get :manageable_courses
     get "outcomes" => "outcomes#user_outcome_results"
     get "teacher_activity/course/:course_id" => "users#teacher_activity", :as => :course_teacher_activity

@@ -75,14 +75,18 @@ test('GPA uses Better Canvas bounds, credits, weights and custom grades', () => 
   assert.equal(result.rows.length, 2)
 
   // like Better Canvas: once it has a course list only listed courses count,
-  // and 0 credits or a 0% grade are skipped
+  // and 0 credits are skipped; a real 0% counts, as on the Grades page
   result = campus.computeGpa(courses, {
     gpa_calc_weighted: false,
     custom_cards: {1: {credits: 1, weight: 'ap'}, 2: {credits: 0}, 3: {credits: 1, gr: '0'}},
   })
   assert.equal(result.weighted, false)
+  assert.equal(result.gpa.toFixed(2), '1.85')
+  assert.equal(result.rows.length, 2)
+
+  // credits set on the Grades page also count a course Better Canvas hides
+  result = campus.computeGpa(courses, {custom_cards: {1: {credits: 1, hidden: true}}}, {1: 2})
   assert.equal(result.gpa.toFixed(2), '3.70')
-  assert.equal(result.rows.length, 1)
 
   // credits set on the Grades page win over Better Canvas's
   result = campus.computeGpa(courses, {custom_cards: {1: {credits: 1}}}, {1: 1, 2: '3'})

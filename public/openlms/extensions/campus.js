@@ -1143,10 +1143,12 @@
       var mine = own[course.id] != null && own[course.id] !== ''
       if (seeded && !custom[course.id] && !mine) return
       var saved = custom[course.id] || {credits: 1}
-      if (saved.hidden || saved.weight === 'dnc') return
+      // Credits set on the Grades page count a course Better Canvas hides.
+      if (!mine && (saved.hidden || saved.weight === 'dnc')) return
       var grade = saved.gr != null && saved.gr !== '' ? parseFloat(saved.gr) : course.score
-      // Better Canvas skips missing or 0% grades and 0 credits.
-      if (typeof grade !== 'number' || !grade) return
+      // Skip ungraded courses (Canvas sends null) and 0 credits; a real 0% counts,
+      // as it does on the Grades page.
+      if (typeof grade !== 'number' || isNaN(grade)) return
       var weight = parseFloat(mine ? own[course.id] : saved.credits)
       if (!weight) return
       var letter = scale.letterFor(grade)
