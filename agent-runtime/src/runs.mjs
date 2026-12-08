@@ -165,10 +165,28 @@ export class RunRegistry {
     return run;
   }
 
+  /**
+   * Hold a lane for work that spans several runs (a course event: its turn, its
+   * dreams and the memory writes between them). Runs queued on the lane meanwhile
+   * start once `fn` settles. `fn` must queue its own runs on another lane, such
+   * as `<lane>:events`, or it would wait for itself.
+   */
+  hold(lane, fn) {
+    const previous = this.lanes.get(lane) || Promise.resolve();
+    const job = previous.catch(() => {}).then(fn);
+    const tail = job.catch(() => {});
+    this.lanes.set(lane, tail);
+    tail.finally(() => {
+      if (this.lanes.get(lane) === tail) this.lanes.delete(lane);
+    });
+    return job;
+  }
+
   laneState(lane) {
     let queued = false;
     for (const run of this.runs.values()) {
-      if (run.lane !== lane || run.finished) continue;
+      // A course's event turns run in `<lane>:events` while they hold the lane.
+      if ((run.lane !== lane && run.lane !== `${lane}:events`) || run.finished) continue;
       if (run.status === "running") return "working";
       if (run.status === "queued") queued = true;
     }

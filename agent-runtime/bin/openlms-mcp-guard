@@ -43,8 +43,8 @@ input.on("line", (line) => {
     child.stdin.write(`${line}\n`); // let the server answer parse errors
     return;
   }
-  const { forward, replies } = guardLine(policy, message);
-  for (const reply of replies) process.stdout.write(`${JSON.stringify(reply)}\n`);
-  if (forward) child.stdin.write(`${JSON.stringify(forward)}\n`);
+  const { forward, reply } = guardLine(policy, message);
+  if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
+  else child.stdin.write(`${JSON.stringify(forward)}\n`);
 });
 input.on("close", () => child.stdin.end());

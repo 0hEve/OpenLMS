@@ -180,7 +180,17 @@ export class FacultyNetwork {
         .filter(Boolean)
         .join("\n\n");
 
-      const resumeSession = isConsult ? null : (sessionId ?? (providerId ? ws.metadata.sessions?.[providerId] || null : null));
+      // Read the saved session when the run starts, not when it is queued: a run
+      // ahead of it in the lane may save a new one or forget a broken one.
+      let resumeSession = null;
+      const resolveSession = () => {
+        if (isConsult) return null;
+        if (sessionId) return (resumeSession = sessionId);
+        const latest = providerId
+          ? loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome })
+          : null;
+        return (resumeSession = latest?.metadata.sessions?.[providerId] || null);
+      };
       return {
         role,
         botId,
@@ -191,7 +201,8 @@ export class FacultyNetwork {
         pool: isConsult ? "consult" : "work",
         label: label || (isConsult ? `${botLabel} (consult)` : botLabel),
         systemPrompt: facultyInstructions(policy, extra, { role, skillsIndex, botLabel }),
-        sessionId: resumeSession,
+        sessionId: isConsult ? null : sessionId,
+        resolveSession,
         scopedCourseId: ws.courseId,
         onFinish: (run) => {
           if (isConsult) return;

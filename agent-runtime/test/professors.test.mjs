@@ -35,6 +35,14 @@ fs.mkdirSync(materials, { recursive: true });
 const calls = [];
 // Each predicate fails the first turn it matches; every other turn completes.
 const failures = [];
+// A turn whose prompt says BLOCK waits here, like a long assignment from the Dean.
+const blocker = {};
+const resetBlocker = () => {
+  blocker.promise = new Promise((resolve) => {
+    blocker.release = resolve;
+  });
+};
+resetBlocker();
 const provider = (id) => ({
   id,
   label: id,
@@ -49,6 +57,7 @@ const provider = (id) => ({
     const hit = failures.findIndex((matches) => matches(run, opts));
     if (hit >= 0) failures.splice(hit, 1);
     calls.push({ lane: run.lane, label: run.label, ...opts });
+    if (opts.prompt.includes("BLOCK")) await blocker.promise;
     if (hit >= 0) return { status: "failed", error: "could not resume" };
     run.emit({ type: "session", sessionId: `sess-${calls.length}` });
     run.emit({ type: "message", text: `done ${calls.length}` });
@@ -107,6 +116,7 @@ before(async () => {
 });
 
 after(async () => {
+  blocker.release();
   await idle();
   server.close();
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -114,7 +124,7 @@ after(async () => {
 
 test("a course event wakes the professor in its scoped course run", async () => {
   const [turn] = await event("quiz.completed", "Scored 4/10 on integration by parts");
-  assert.equal(turn.lane, "course-242", "same lane as the Dean's assignments, so turns never overlap");
+  assert.equal(turn.lane, "course-242:events", "beside the course lane, which the event holds");
   assert.equal(turn.mcpServer.env.OPENLMS_MCP_ROLE, "course");
   assert.equal(turn.mcpServer.env.OPENLMS_SCOPED_COURSE_ID, "242");
   assert.equal(turn.policy.workspace, path.join(config.facultyRoot, "courses", "course-242"));
@@ -145,19 +155,60 @@ test("each turn reads saved state fresh, and a finished module triggers a dream 
   await idle();
   const turns = calls.slice(start);
   assert.deepEqual(turns.map((t) => t.label), ["awake module.completed", "dream.student", "dream.class"]);
-  assert.ok(turns.every((t) => t.lane === "course-242" && t.mcpServer.env.OPENLMS_SCOPED_COURSE_ID === "242"));
+  assert.ok(turns.every((t) => t.lane === "course-242:events" && t.mcpServer.env.OPENLMS_SCOPED_COURSE_ID === "242"));
   assert.match(turns[1].prompt, /Read pending journals/);
   const dreamState = JSON.parse(fs.readFileSync(path.join(ws.courseDir, ".dream-state.json"), "utf8"));
   assert.ok(dreamState.students["student-1"].lastDreamAt, "real dream turns advance the watermark");
 });
 
-test("a saved session that fails to resume is forgotten, so the next turn starts fresh", async () => {
-  failures.push((run, opts) => opts.prompt.includes("Can we slow down?"));
-  const [failed] = await event("student.message", "Can we slow down?");
-  assert.ok(failed.sessionId, "it tried to resume");
-  assert.equal(sessions().anthropic, undefined);
-  const [next] = await event("student.message", "Thanks");
-  assert.equal(next.sessionId, null);
+test("a saved session that fails to resume is forgotten and the event runs again on a fresh one", async () => {
+  failures.push((run, opts) => opts.prompt.includes("Can we slow down?") && opts.sessionId);
+  const turns = await event("student.message", "Can we slow down?");
+  await until(() => calls.filter((c) => c.prompt.includes("Can we slow down?")).length === 2, "the fresh retry");
+  await idle();
+  const attempts = calls.filter((c) => c.prompt.includes("Can we slow down?"));
+  assert.ok(attempts[0].sessionId, "the first attempt resumed");
+  assert.equal(attempts[1].sessionId, null, "the retry starts fresh");
+  assert.ok(turns.length >= 1);
+  assert.equal(sessions().anthropic, `sess-${calls.indexOf(attempts[1]) + 1}`, "and its session is saved");
+});
+
+test("an event waits for work already running in the course's lane, then reads state fresh", async () => {
+  // A long assignment from the Dean (PR #15) is running for this course.
+  const assignment = await api("/runs", { method: "POST", body: { prompt: "BLOCK: publish Unit 2", agent: { kind: "course", courseId: 242 } } });
+  assert.equal(assignment.status, 202, JSON.stringify(assignment.body));
+  await until(() => calls.some((c) => c.prompt.includes("BLOCK")), "the assignment to start");
+  const before = calls.length;
+  await api("/faculty/courses/242/events", { method: "POST", body: { type: "schedule.tick", summary: "Weekly check" } });
+  // While it runs, the assignment records how far material is authored.
+  const ahead = new Date(Date.now() + 60 * 86_400_000).toISOString();
+  updateCourseMetadata(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }), { authoredThroughAt: ahead });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls.length, before, "the event has not started a turn yet");
+  const roster = await api("/faculty/roster");
+  assert.equal(roster.body.courses.find((c) => c.bot === "course-242").state, "working");
+  blocker.release();
+  await until(() => calls.some((c) => c.label === "awake schedule.tick"), "the tick turn");
+  await idle();
+  const tick = calls.find((c) => c.label === "awake schedule.tick");
+  assert.match(tick.prompt, /Rolling buffer:\*\* buffer_healthy \((59|60)d remaining/, "the prompt sees what the assignment authored");
+  const blocked = calls.find((c) => c.prompt.includes("BLOCK"));
+  assert.equal(tick.sessionId, `sess-${calls.indexOf(blocked) + 1}`, "it resumes the session the assignment saved, read when the turn starts");
+});
+
+test("a run queued behind another resumes the session that run saved", async () => {
+  resetBlocker();
+  const first = await api("/runs", { method: "POST", body: { prompt: "BLOCK QUEUED-1 assignment", agent: { kind: "course", courseId: 242 } } });
+  await until(() => calls.some((c) => c.prompt.includes("QUEUED-1")), "the first run to start");
+  const second = await api("/runs", { method: "POST", body: { prompt: "QUEUED-2 assignment", agent: { kind: "course", courseId: 242 } } });
+  assert.equal(first.status, 202);
+  assert.equal(second.status, 202);
+  blocker.release();
+  await until(() => calls.some((c) => c.prompt.includes("QUEUED-2")), "the second run");
+  await idle();
+  const one = calls.find((c) => c.prompt.includes("QUEUED-1"));
+  const two = calls.find((c) => c.prompt.includes("QUEUED-2"));
+  assert.equal(two.sessionId, `sess-${calls.indexOf(one) + 1}`, "not the session saved before both were queued");
 });
 
 test("refuses bad events and agents", async () => {

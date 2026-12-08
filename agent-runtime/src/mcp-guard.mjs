@@ -69,23 +69,29 @@ export function guardMessage(policy, message) {
 
 /**
  * Check one parsed line. The server also runs JSON-RPC batches (arrays), so
- * every call in a batch is checked: the allowed ones go on as one batch, and
- * each refused one is answered on its own line.
- * @returns {{forward: object|object[]|null, replies: object[]}}
+ * every call in a batch is checked. A batch with a refused call is refused as a
+ * whole, answered with one array like any batch response, so nothing in it runs.
+ * @returns {{forward: object|object[]|null, reply: object|object[]|null}}
  */
 export function guardLine(policy, parsed) {
   if (!Array.isArray(parsed)) {
     const { forward, reply } = guardMessage(policy, parsed);
-    return reply ? { forward: null, replies: [reply] } : { forward, replies: [] };
+    return reply ? { forward: null, reply } : { forward, reply: null };
   }
-  const forward = [];
-  const replies = [];
-  for (const message of parsed) {
-    const result = guardMessage(policy, message);
-    if (result.reply) replies.push(result.reply);
-    else forward.push(result.forward);
-  }
-  return { forward: forward.length ? forward : null, replies };
+  const results = parsed.map((message) => guardMessage(policy, message));
+  if (!results.some((r) => r.reply)) return { forward: results.map((r) => r.forward), reply: null };
+  const reply = parsed
+    .map((message, i) => {
+      if (results[i].reply) return results[i].reply;
+      if (message?.id === undefined || message?.id === null) return null; // a notification gets no answer
+      return {
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32600, message: "Not run: another call in this batch was refused." },
+      };
+    })
+    .filter(Boolean);
+  return { forward: null, reply };
 }
 
 /** The env value a guarded MCP server reads its policy from. */

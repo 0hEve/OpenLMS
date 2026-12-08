@@ -26,20 +26,39 @@ const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolv
  * @param {object} deps.config   resolveConfig() output
  * @param {(body: object) => Promise<import("../runs.mjs").Run>} deps.startRun  the runtime's POST /runs
  */
-export function createProfessors({ config, startRun, log = () => {} }) {
+export function createProfessors({ config, runs, startRun, log = () => {} }) {
   let orchestrator = null;
+
+  const savedSessions = (courseId) => load(courseId)?.metadata.sessions || {};
 
   async function executor({ phase, spec, policy, metadata }) {
     // Dean dreams use a different sandbox; they do not run through course professors.
     if (policy.role !== "course") throw new Error("Only course professors run through the agent runtime");
-    const run = await startRun({
-      agent: { kind: "course", courseId: policy.courseId, mode: "work" },
-      prompt: spec.prompt,
-      // The course's AGENTS.md (Claude does not load it from the workspace by itself).
-      systemPrompt: spec.systemPrompt,
-      label: [phase, metadata?.eventType].filter(Boolean).join(" "),
-    });
+    const start = () =>
+      startRun({
+        agent: { kind: "course", courseId: policy.courseId, mode: "work" },
+        prompt: spec.prompt,
+        // The course's AGENTS.md (Claude does not load it from the workspace by itself).
+        systemPrompt: spec.systemPrompt,
+        label: [phase, metadata?.eventType].filter(Boolean).join(" "),
+        // The event holds the course lane (see dispatch); its turns run beside it.
+        lane: `course-${policy.courseId}:events`,
+      });
+    const before = savedSessions(policy.courseId);
+    let run = await start();
     await settled(run);
+    // A saved session that no longer resumes fails the turn before it does anything, and is
+    // forgotten (network.mjs). Run the event once more on a fresh session so it is not lost.
+    const resumeFailed =
+      run.status === "failed" &&
+      before[run.provider] &&
+      !savedSessions(policy.courseId)[run.provider] &&
+      !run.events.some((e) => e.type === "tool.started");
+    if (resumeFailed) {
+      log(`[professors] course ${policy.courseId}: saved session did not resume, retrying fresh`);
+      run = await start();
+      await settled(run);
+    }
     return { status: run.status, error: run.error, output: run.result || "", sessionId: run.sessionId };
   }
 
@@ -74,19 +93,24 @@ export function createProfessors({ config, startRun, log = () => {} }) {
       const b = bot(String(courseId));
       if (!b) throw new ProfessorError(404, `course ${courseId} has no professor yet`);
 
-      // The Dean and the professor itself change saved state between events
-      // (availability, folders, authored_through): read it fresh when the turn starts.
-      b.enqueue(async () => {
-        const fresh = load(b.courseId);
-        if (fresh) b.workspace = fresh;
-      });
-      b.handleEvent({
+      const event = {
         type,
         studentId: text(body.studentId, 64),
         title: text(body.title, 200),
         summary: text(body.summary, 4000),
         payload: body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : {},
-      }).catch((error) => log(`[professors] course ${courseId} ${type} failed: ${error.message}`));
+      };
+      // The whole event (turn, dreams, memory and git writes) holds the course lane, so
+      // work the Dean assigns never runs in between. It starts after work already queued
+      // and reads saved state then: the Dean and the professor change it between events.
+      runs
+        .hold(b.botId, async () => {
+          const fresh = load(b.courseId);
+          if (!fresh) throw new Error("the course workspace is gone");
+          b.workspace = fresh;
+          return b.handleEvent(event);
+        })
+        .catch((error) => log(`[professors] course ${courseId} ${type} failed: ${error.message}`));
       return { course_id: Number(courseId), bot: b.botId, type, lane: b.botId, queued: true };
     },
   };

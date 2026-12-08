@@ -73,7 +73,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     getAgentsUrl,
     log,
   });
-  const professors = createProfessors({ config, startRun: (body) => startRun(body), log });
+  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), log });
 
   function provider(id) {
     const found = providers[id];
@@ -137,6 +137,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     let runToken = null;
     let tokenCtx = null;
     let onFinish = null;
+    let resolveSession = null;
 
     if (body.agent && typeof body.agent === "object") {
       let prepared;
@@ -161,6 +162,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       pool = prepared.pool;
       label = prepared.label;
       sessionId = prepared.sessionId;
+      resolveSession = prepared.resolveSession || null;
       onFinish = prepared.onFinish;
 
       const coord = body._coordination || null;
@@ -219,7 +221,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
           policy,
           mcpServer,
           systemPrompt,
-          sessionId,
+          sessionId: resolveSession ? resolveSession() : sessionId,
         }),
     );
 

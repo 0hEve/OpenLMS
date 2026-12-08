@@ -70,7 +70,7 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   }
 });
 
-test("every call in a JSON-RPC batch is checked; allowed calls stay one batch", () => {
+test("every call in a JSON-RPC batch is checked; a batch with a refused call is refused whole", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-guard-batch-")));
   const home = path.join(root, "home");
   const facultyRoot = path.join(home, "Library", "OpenLMS", "faculty");
@@ -83,17 +83,20 @@ test("every call in a JSON-RPC batch is checked; allowed calls stay one batch", 
     call(1, "upload_file", { course_id: 1, file_path: path.join(home, "secret.token") }),
     call(2, "faculty_open_course", { course_id: 1, code: "X", title: "X", department: "X", materials: [home] }),
     call(3, "upload_file", { course_id: 1, file_path: path.join(materials, "notes.pdf") }),
-    { jsonrpc: "2.0", id: 4, method: "tools/list" },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
   ]);
-  assert.deepEqual(mixed.replies.map((r) => [r.id, r.result.isError]), [[1, true], [2, true]]);
-  assert.deepEqual(mixed.forward.map((m) => m.id), [3, 4], "the rest still go on as a batch");
+  assert.equal(mixed.forward, null, "nothing in the batch reaches the server");
+  assert.ok(Array.isArray(mixed.reply), "one array, like any batch response");
+  assert.deepEqual(mixed.reply.map((r) => [r.id, r.result?.isError ?? r.error.code]), [[1, true], [2, true], [3, -32600]]);
 
-  const clean = guardLine(policy, [{ jsonrpc: "2.0", id: 5, method: "tools/list" }]);
-  assert.ok(Array.isArray(clean.forward));
-  assert.deepEqual(clean.replies, []);
-  assert.equal(guardLine(policy, [call(6, "upload_file", { course_id: 1, file_path: "/etc/passwd" })]).forward, null);
-  const single = guardLine(policy, call(7, "list_modules", { course_id: 1 }));
-  assert.equal(single.forward.id, 7);
+  const clean = guardLine(policy, [call(4, "upload_file", { course_id: 1, file_path: path.join(materials, "notes.pdf") }), { jsonrpc: "2.0", id: 5, method: "tools/list" }]);
+  assert.equal(clean.reply, null);
+  assert.deepEqual(clean.forward.map((m) => m.id), [4, 5], "an allowed batch goes on as one batch");
+
+  const single = guardLine(policy, call(6, "upload_file", { course_id: 1, file_path: "/etc/passwd" }));
+  assert.equal(single.forward, null);
+  assert.equal(single.reply.id, 6);
+  assert.equal(guardLine(policy, call(7, "list_modules", { course_id: 1 })).forward.id, 7);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -114,4 +117,41 @@ test("the guard tells the MCP server its local paths are checked", async () => {
   });
   assert.deepEqual(seen, { guarded: "1", policy: null });
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the guard answers a batch with a refused call with one array on the wire", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-guard-wire-")));
+  const home = path.join(root, "home");
+  const facultyRoot = path.join(home, "Library", "OpenLMS", "faculty");
+  const policy = buildSandboxPolicy({ workspace: path.join(facultyRoot, "courses", "course-1") }, { facultyRoot, home });
+  const stub = path.join(root, "stub-batch.mjs");
+  fs.writeFileSync(
+    stub,
+    `import readline from "node:readline";
+readline.createInterface({ input: process.stdin }).on("line", (l) => {
+  const m = JSON.parse(l);
+  const answer = (x) => ({ jsonrpc: "2.0", id: x.id, result: { reached: true } });
+  process.stdout.write(JSON.stringify(Array.isArray(m) ? m.map(answer) : answer(m)) + "\\n");
+});`,
+  );
+  const spec = openlmsMcpServer({ nodeBinary: process.execPath, mcpEntrypoint: stub, webUrl: "http://x", openlmsHome: home }, policy);
+  const child = spawn(spec.command, spec.args, { env: spec.env, stdio: ["pipe", "pipe", "inherit"] });
+  const lines = readline.createInterface({ input: child.stdout });
+  const next = () => new Promise((resolve) => lines.once("line", (l) => resolve(JSON.parse(l))));
+  const call = (id, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "upload_file", arguments: args } });
+  try {
+    let reply = next();
+    child.stdin.write(`${JSON.stringify([call(1, { course_id: 1, file_path: path.join(home, "x") }), call(2, { course_id: 1, content: "hi", filename: "a.txt" })])}\n`);
+    const refused = await reply;
+    assert.ok(Array.isArray(refused));
+    assert.deepEqual(refused.map((r) => r.id), [1, 2]);
+    assert.ok(refused.every((r) => !r.result?.reached), "nothing reached the server");
+
+    reply = next();
+    child.stdin.write(`${JSON.stringify([call(3, { course_id: 1, content: "hi", filename: "a.txt" })])}\n`);
+    assert.deepEqual(await reply, [{ jsonrpc: "2.0", id: 3, result: { reached: true } }]);
+  } finally {
+    child.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
