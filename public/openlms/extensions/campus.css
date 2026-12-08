@@ -726,7 +726,7 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
 .olc-read::before {
   content: "";
   position: absolute;
-  inset: 5px;
+  inset: 7px;
   border: 1.5px solid var(--olc-card-muted);
   border-radius: 50%;
 }
