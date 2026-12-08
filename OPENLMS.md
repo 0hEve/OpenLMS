@@ -69,6 +69,13 @@ successor (BetterCampus) is not used; the campus shell below is OpenLMS's own co
 - **Dashboard rail**: streak (days since a due date was last missed), notifications (Canvas
   activity stream) and GPA (Better Canvas's bounds, credits and weights) above the Tasks for
   Canvas ring.
+- **Grades** (`/grades`, `public/openlms/extensions/grades.js` / `grades.css`; replaces Canvas's
+  all-courses grades page): term goal, a target letter per class, current term and cumulative
+  GPA with a trend chart over every term, a card per class with its score over the term and a
+  What if mode that projects the score and GPA from a slider, and a term-by-term history.
+  Grades come from the REST API (posted grades only); `users#grades` only passes course and term
+  names. Goals and per-course credits are saved in Canvas user custom data
+  (`edu.openlms/grades`) and the dashboard rail uses the same credits.
 - **Customize** opens one drawer with the Better Canvas and Tasks for Canvas settings. Settings
   live in the app's local storage.
 - The dashboard defaults to Canvas's widget dashboard. **Switch to old dashboard view** brings

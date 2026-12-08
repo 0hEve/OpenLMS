@@ -108,10 +108,15 @@
     return match ? decodeURIComponent(match[1]) : ''
   }
 
-  function api(path) {
+  function api(path, options) {
+    var body = options && options.body
+    var headers = {Accept: 'application/json', 'X-CSRF-Token': csrfToken()}
+    if (body) headers['Content-Type'] = 'application/json'
     return fetch(path, {
+      method: (options && options.method) || 'GET',
       credentials: 'same-origin',
-      headers: {Accept: 'application/json', 'X-CSRF-Token': csrfToken()},
+      headers: headers,
+      body: body ? JSON.stringify(body) : undefined,
     }).then(function (response) {
       if (!response.ok) throw new Error(path + ' ' + response.status)
       return response.json()
@@ -265,10 +270,7 @@
           title: page.label,
           'data-olc-page': page.id,
         },
-        [
-          icon,
-          h('span', {class: 'olc-label', text: page.label}),
-        ],
+        [icon, h('span', {class: 'olc-label', text: page.label})],
       ),
     ])
   }
@@ -1073,14 +1075,64 @@
   }
   var WEIGHT_BONUS = {honors: 0.5, ap: 1}
 
-  // Same math and skip rules as Better Canvas's GPA calculator, with its saved
-  // bounds, credits, weights and custom grades.
-  function computeGpa(courses, options) {
-    var bounds = options.gpa_calc_bounds || DEFAULT_BOUNDS
+  // Better Canvas's letter bounds (its GPA settings), or its defaults.
+  function gpaScale(options) {
+    var bounds = (options && options.gpa_calc_bounds) || DEFAULT_BOUNDS
     var letters = Object.keys(bounds).sort(function (a, b) {
       return bounds[b].cutoff - bounds[a].cutoff
     })
+    function letterFor(score) {
+      return (
+        letters.filter(function (l) {
+          return score >= bounds[l].cutoff
+        })[0] || letters[letters.length - 1]
+      )
+    }
+    return {
+      bounds: bounds,
+      letters: letters,
+      letterFor: letterFor,
+      pointsFor: function (score) {
+        return bounds[letterFor(score)].gpa
+      },
+      max: Math.max.apply(
+        null,
+        letters.map(function (l) {
+          return bounds[l].gpa
+        }),
+      ),
+    }
+  }
+
+  // Goals and credits saved on the Grades page (grades.js).
+  var GRADE_SETTINGS_URL = '/api/v1/users/self/custom_data/grades?ns=edu.openlms'
+  function gradeSettings() {
+    return api(GRADE_SETTINGS_URL)
+      .then(function (response) {
+        return (response && response.data) || {}
+      })
+      .catch(function () {
+        return {}
+      })
+  }
+
+  // Better Canvas's GPA settings: bounds, per-course credits and weights.
+  function gpaOptions() {
+    var chrome = bettercanvas()
+    return new Promise(function (resolve) {
+      if (!chrome) return resolve({})
+      chrome.storage.sync.get(['gpa_calc_bounds', 'custom_cards', 'gpa_calc_weighted'], resolve)
+    })
+  }
+
+  // Same math and skip rules as Better Canvas's GPA calculator, with its saved
+  // bounds, credits, weights and custom grades.
+  // `ownCredits` are the credits set on the Grades page (Canvas custom data),
+  // which win over Better Canvas's.
+  function computeGpa(courses, options, ownCredits) {
+    var scale = gpaScale(options)
     var custom = options.custom_cards || {}
+    var own = ownCredits || {}
     // Before Better Canvas has built its course list, count every course.
     var seeded = Object.keys(custom).length > 0
     var weighted = options.gpa_calc_weighted !== false
@@ -1088,19 +1140,17 @@
     var credits = 0
     var rows = []
     courses.forEach(function (course) {
-      if (seeded && !custom[course.id]) return
+      var mine = own[course.id] != null && own[course.id] !== ''
+      if (seeded && !custom[course.id] && !mine) return
       var saved = custom[course.id] || {credits: 1}
       if (saved.hidden || saved.weight === 'dnc') return
       var grade = saved.gr != null && saved.gr !== '' ? parseFloat(saved.gr) : course.score
       // Better Canvas skips missing or 0% grades and 0 credits.
       if (typeof grade !== 'number' || !grade) return
-      var weight = parseFloat(saved.credits)
+      var weight = parseFloat(mine ? own[course.id] : saved.credits)
       if (!weight) return
-      var letter =
-        letters.filter(function (l) {
-          return grade >= bounds[l].cutoff
-        })[0] || letters[letters.length - 1]
-      var gpa = bounds[letter].gpa + (weighted ? WEIGHT_BONUS[saved.weight] || 0 : 0)
+      var letter = scale.letterFor(grade)
+      var gpa = scale.bounds[letter].gpa + (weighted ? WEIGHT_BONUS[saved.weight] || 0 : 0)
       points += gpa * weight
       credits += weight
       rows.push({course: course, grade: grade, letter: letter})
@@ -1125,18 +1175,14 @@
       h('div', {class: 'olc-gpa-main'}, [value, meta]),
       list,
     ])
-    var chrome = bettercanvas()
-    var options = new Promise(function (resolve) {
-      if (!chrome) return resolve({})
-      chrome.storage.sync.get(['gpa_calc_bounds', 'custom_cards', 'gpa_calc_weighted'], resolve)
-    })
-    Promise.all([fetchCourses(), options])
+    Promise.all([fetchCourses(), gpaOptions(), gradeSettings()])
       .then(function (results) {
         var result = computeGpa(
           results[0].filter(function (c) {
             return c.student
           }),
           results[1] || {},
+          results[2].credits,
         )
         if (result.gpa === null) {
           value.textContent = '–'
@@ -1234,6 +1280,15 @@
     openSearch: openPalette,
     computeGpa: computeGpa,
     streakFrom: streakFrom,
+    // Shared with the Grades page (grades.js).
+    h: h,
+    api: api,
+    gpaScale: gpaScale,
+    gpaOptions: gpaOptions,
+    bettercanvas: bettercanvas,
+    weightBonus: WEIGHT_BONUS,
+    gradeSettings: gradeSettings,
+    gradeSettingsUrl: GRADE_SETTINGS_URL,
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)

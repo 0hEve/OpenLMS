@@ -68,7 +68,7 @@ describe "enrollment_date_restrictions" do
     expect(page.css(".past_enrollments tr")).to be_empty
   end
 
-  it "does not show date inactive/completed courses in grades" do
+  it "shows date inactive/completed courses as completed on the user page" do
     @course1 = course_factory(active_all: true)
     @course2 = course_factory(active_all: true)
     @course3 = course_factory(active_all: true)
@@ -90,10 +90,6 @@ describe "enrollment_date_restrictions" do
     @course3.enroll_user(@user, "StudentEnrollment", enrollment_state: "active")
     @course4.enroll_user(@user, "StudentEnrollment", enrollment_state: "active")
     user_session(@user)
-
-    get "/grades"
-    html = Nokogiri::HTML5(response.body)
-    expect(html.css(".course").length).to eq 2
 
     Account.default.account_users.create!(user: @user)
     @user.reload

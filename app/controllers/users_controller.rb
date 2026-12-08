@@ -110,67 +110,52 @@ class UsersController < ApplicationController
 
   MAX_UUIDS_IN_FILTER = 100
 
+  # OpenLMS: the Grades page (public/openlms/extensions/grades.js) works out
+  # GPA, goals and history in the browser from the REST API, which only shows
+  # posted grades. This page only names the learner's courses and terms.
   def grades
-    @user = User.where(id: params[:user_id]).first if params[:user_id].present?
-    @user ||= @current_user
-    if authorized_action(@user, @current_user, :read_grades)
-      crumb_url = polymorphic_url([@current_user]) if @user.grants_right?(@current_user, session, :view_statistics)
-      add_crumb(@current_user.short_name, crumb_url)
-      add_crumb(t("crumbs.grades", "Grades"), grades_path)
+    enrollments = @current_user.student_enrollments
+                               .where(workflow_state: %w[active completed])
+                               .joins(:course)
+                               .where.not(courses: { workflow_state: "deleted" })
+                               .preload(course: :enrollment_term)
+                               .to_a
+    courses = enrollments.map(&:course).uniq
+    colors = @current_user.custom_colors
+    js_env({ OPENLMS_GRADES: {
+             courses: courses.map do |course|
+               {
+                 id: course.id.to_s,
+                 code: course.course_code,
+                 name: course.name,
+                 term_id: course.enrollment_term_id&.to_s,
+                 start_at: course.start_at,
+                 end_at: course.conclude_at,
+                 weighted: course.apply_group_weights?,
+                 color: colors[course.asset_string],
+                 concluded: course.concluded?
+               }
+             end,
+             terms: courses.filter_map(&:enrollment_term).uniq.map do |term|
+               {
+                 id: term.id.to_s,
+                 name: term.name,
+                 start_at: term.start_at,
+                 end_at: term.end_at,
+                 default: term.default_term?
+               }
+             end
+           } })
 
-      current_active_enrollments = @user
-                                   .enrollments
-                                   .current
-                                   .preload(:course, :enrollment_state, :scores)
-                                   .shard(@user)
-                                   .to_a
-
-      @presenter = GradesPresenter.new(current_active_enrollments)
-
-      if @presenter.has_single_enrollment?
-        redirect_to course_grades_url(@presenter.single_enrollment.course_id)
-        return
-      end
-
-      @grading_periods = collected_grading_periods_for_presenter(
-        @presenter, params[:course_id], params[:grading_period_id]
-      )
-      @grades = grades_for_presenter(@presenter, @grading_periods)
-      js_env({ grades_for_student_url: })
-
-      ActiveRecord::Associations.preload(@observed_enrollments, :course)
-
-      @page_title = t(:page_title, "Grades")
-      js_bundle :user_grades
-      css_bundle :user_grades
-      render stream: can_stream_template?
-    end
-  end
-
-  def grades_for_student
-    enrollment = Enrollment.active.find(params[:enrollment_id])
-    return unless authorized_action(enrollment, @current_user, :read_grades)
-
-    grading_period_id = generate_grading_period_id(params[:grading_period_id])
-    opts = { grading_period_id: } if grading_period_id
-
-    grade_data = { hide_final_grades: enrollment.course.hide_final_grades? }
-
-    if enrollment.course.grants_any_right?(@current_user, session, :manage_grades, :view_all_grades)
-      grade_data[:unposted_grade] = enrollment.unposted_current_score(opts)
-      grade_data[:grade] = enrollment.computed_current_score(opts)
-      # since this page is read_only, and enrollment.computed_current_score(opts) is a percentage value,
-      # we can convert this into letter-grade
-    else
-      grade_data[:grade] = enrollment.effective_current_score(opts)
-    end
-    grading_standard = enrollment.course.grading_standard_or_default
-    grade_data[:restrict_quantitative_data] = enrollment.course.restrict_quantitative_data?(@current_user)
-    grade_data[:grading_scheme] = grading_standard.data
-    grade_data[:points_based_grading_scheme] = grading_standard.points_based?
-    grade_data[:scaling_factor] = grading_standard.scaling_factor
-
-    render json: grade_data
+    @page_title = t(:page_title, "Grades")
+    @show_left_side = false
+    add_body_class("openlms-grades-page")
+    version = OpenLms.extensions_version
+    page = helpers.tag.h1(@page_title, class: "screenreader-only") +
+           helpers.tag.div(id: "openlms-grades") +
+           helpers.tag.link(rel: "stylesheet", href: "/openlms/extensions/grades.css?v=#{version}") +
+           helpers.tag.script(src: "/openlms/extensions/grades.js?v=#{version}", defer: true)
+    render html: page, layout: true
   end
 
   def oauth
@@ -3136,12 +3121,6 @@ class UsersController < ApplicationController
     GoogleDrive::Client.create(client_secrets)
   end
 
-  def generate_grading_period_id(period_id)
-    # nil and '' will get converted to 0 in the .to_i call
-    id = period_id.to_i
-    (id == 0) ? nil : id
-  end
-
   def render_new_user_tutorial_statuses(user)
     render(json: { new_user_tutorial_statuses: { collapsed: user.new_user_tutorial_statuses } })
   end
@@ -3149,79 +3128,6 @@ class UsersController < ApplicationController
   def authenticate_observee
     Pseudonym.authenticate(params[:observee] || {},
                            [@domain_root_account.id] + @domain_root_account.trusted_account_ids)
-  end
-
-  def grades_for_presenter(presenter, grading_periods)
-    grades = {
-      student_enrollments: {},
-      observed_enrollments: {}
-    }
-    grouped_observed_enrollments = presenter.observed_enrollments.group_by(&:course_id)
-    grouped_observed_enrollments.each do |course_id, enrollments|
-      grading_period_id = generate_grading_period_id(
-        grading_periods.dig(course_id, :selected_period_id)
-      )
-      grades[:observed_enrollments][course_id] = {}
-      grades[:observed_enrollments][course_id] = grades_from_enrollments(
-        enrollments,
-        grading_period_id:
-      )
-    end
-
-    presenter.student_enrollments.each do |course, enrollment|
-      grading_period_id = generate_grading_period_id(
-        grading_periods.dig(course.id, :selected_period_id)
-      )
-      opts = { grading_period_id: } if grading_period_id
-      grades[:student_enrollments][course.id] = if course.grants_any_right?(@user, :manage_grades, :view_all_grades)
-                                                  enrollment.computed_current_score(opts)
-                                                else
-                                                  enrollment.effective_current_score(opts)
-                                                end
-    end
-    grades
-  end
-
-  def grades_from_enrollments(enrollments, grading_period_id: nil)
-    grades = {}
-    opts = { grading_period_id: } if grading_period_id
-    enrollments.each do |enrollment|
-      grades[enrollment.user_id] = if enrollment.course.grants_any_right?(@user, :manage_grades, :view_all_grades)
-                                     enrollment.computed_current_score(opts)
-                                   else
-                                     enrollment.effective_current_score(opts)
-                                   end
-    end
-    grades
-  end
-
-  def collected_grading_periods_for_presenter(presenter, course_id, grading_period_id)
-    observer_courses = presenter.observed_enrollments.map(&:course)
-    student_courses = presenter.student_enrollments.map(&:first)
-    teacher_courses = presenter.teacher_enrollments.map(&:course)
-    courses = observer_courses | student_courses | teacher_courses
-    grading_periods = {}
-
-    courses.each do |course|
-      next unless course.grading_periods?
-
-      course_periods = GradingPeriod.for(course)
-      grading_period_specified = grading_period_id &&
-                                 course_id && course_id.to_i == course.id
-
-      selected_period_id = if grading_period_specified
-                             grading_period_id.to_i
-                           else
-                             current_period = course_periods.find(&:current?)
-                             current_period ? current_period.id : 0
-                           end
-
-      grading_periods[course.id] = {
-        periods: course_periods,
-        selected_period_id:
-      }
-    end
-    grading_periods
   end
 
   def api_show_includes

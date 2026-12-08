@@ -84,6 +84,11 @@ test('GPA uses Better Canvas bounds, credits, weights and custom grades', () => 
   assert.equal(result.gpa.toFixed(2), '3.70')
   assert.equal(result.rows.length, 1)
 
+  // credits set on the Grades page win over Better Canvas's
+  result = campus.computeGpa(courses, {custom_cards: {1: {credits: 1}}}, {1: 1, 2: '3'})
+  // 3.7 * 1 + 3.0 * 3 = 12.7 over 4 credits; course 2 counts though Better Canvas lacks it
+  assert.equal(result.gpa.toFixed(2), (12.7 / 4).toFixed(2))
+
   assert.equal(campus.computeGpa([], {}).gpa, null)
 })
 
