@@ -7,7 +7,6 @@ const els = {
   doc: $('dv-doc'),
   side: $('dv-side'),
   list: $('dv-list'),
-  filters: $('dv-filters'),
   count: $('dv-count'),
   page: $('dv-page'),
   total: $('dv-total'),
@@ -23,7 +22,6 @@ const state = {
   current: 1,
   annotations: [],
   selected: null,
-  filter: 'all',
 }
 const LABELS = {
   point: 'Comment',
@@ -161,7 +159,6 @@ function shapeOf(ann, pageEl) {
 /* -------- Annotations on pages -------- */
 
 const topLevel = () => state.annotations.filter(a => a.annotation_type !== 'comment_reply')
-const numberOf = id => topLevel().findIndex(a => a.id === id) + 1
 
 function drawMarks(pageIndex) {
   const page = state.pages[pageIndex]
@@ -177,7 +174,6 @@ function drawMarks(pageIndex) {
       e.stopPropagation()
       select_(ann.id, {scrollList: true})
     }
-    const num = numberOf(ann.id)
     const title = ann.contents || LABELS[ann.annotation_type]
 
     if (ann.annotation_type === 'point' && shape.point) {
@@ -187,11 +183,10 @@ function drawMarks(pageIndex) {
           {
             class: cls,
             title,
-            'aria-label': `Comment ${num}`,
+            'aria-label': `Comment: ${title}`,
             style: {left: pct(shape.point.x), top: pct(shape.point.y), background: color},
             onclick: select,
           },
-          String(num),
         ),
       )
     } else if (ann.annotation_type === 'freetext' && shape.point) {
@@ -212,24 +207,6 @@ function drawMarks(pageIndex) {
         place(el, r)
         layer.append(el)
       })
-      const first = shape.rects[0]
-      if (first)
-        layer.append(
-          h(
-            'button',
-            {
-              class: 'dv-pin',
-              'aria-label': `Feedback ${num}`,
-              style: {
-                left: pct(Math.min(first.x + first.width, 0.985)),
-                top: pct(first.y),
-                background: color,
-              },
-              onclick: select,
-            },
-            String(num),
-          ),
-        )
     }
   }
 }
@@ -274,29 +251,8 @@ function header(ann) {
 function renderList() {
   if (!els.list) return
   const all = topLevel()
-  const categories = [...new Set(all.map(a => a.geometry?.category).filter(Boolean))]
-  if (!categories.includes(state.filter)) state.filter = 'all'
   if (els.count) els.count.textContent = String(all.length)
-  els.filters.replaceChildren(
-    ...(categories.length > 1 ? ['all', ...categories] : []).map(cat =>
-      h(
-        'button',
-        {
-          class: `dv-filter${state.filter === cat ? ' on' : ''}`,
-          'aria-pressed': String(state.filter === cat),
-          onclick: () => {
-            state.filter = cat
-            renderList()
-          },
-        },
-        cat === 'all' ? `All ${all.length}` : cat,
-      ),
-    ),
-  )
-
-  const shown =
-    state.filter === 'all' ? all : all.filter(a => a.geometry?.category === state.filter)
-  if (!shown.length) {
+  if (!all.length) {
     els.list.replaceChildren(
       h(
         'p',
@@ -304,11 +260,11 @@ function renderList() {
         'No feedback on this document yet. Comments from your AI faculty will show up here.',
       ),
     )
-    fitPanel()
     return
   }
+  // Minimal cards: the quote's color ties a card to its mark; the faculty author is implied.
   els.list.replaceChildren(
-    ...shown.map(ann => {
+    ...all.map(ann => {
       const g = ann.geometry || {}
       const replies = state.annotations.filter(r => r.parent_id === ann.id)
       const color = ann.color || 'var(--dv-brand)'
@@ -320,21 +276,6 @@ function renderList() {
           style: {'--c': color},
           onclick: () => select_(ann.id, {scrollPage: true}),
         },
-        h(
-          'div',
-          {class: 'dv-card-top'},
-          h('span', {class: 'dv-num', style: {background: color}}, String(numberOf(ann.id))),
-          h(
-            'span',
-            {class: 'dv-kind'},
-            `${LABELS[ann.annotation_type] || ann.annotation_type} · Page ${ann.page + 1}`,
-          ),
-          g.category ? h('span', {class: `dv-pill dv-cat-${g.category}`}, g.category) : null,
-        ),
-        header(ann),
-        g.rubric_criterion
-          ? h('div', {class: 'dv-rubric'}, 'Rubric: ', h('strong', {}, g.rubric_criterion))
-          : null,
         g.selectedText && ann.annotation_type !== 'freetext'
           ? h('blockquote', {}, g.selectedText)
           : null,
@@ -357,10 +298,9 @@ function renderList() {
                     h('input', {
                       name: 'reply',
                       placeholder: 'Reply',
-                      'aria-label': `Reply to comment ${numberOf(ann.id)}`,
+                      'aria-label': 'Reply to this comment',
                       autocomplete: 'off',
                     }),
-                    h('button', {class: 'dv-btn', type: 'submit'}, 'Reply'),
                   )
                 : null,
             )
@@ -368,7 +308,6 @@ function renderList() {
       )
     }),
   )
-  fitPanel()
 }
 
 // Scroll only `box`, never the Canvas page around the iframe.
@@ -427,22 +366,19 @@ function mountExternalPanel() {
     if (!slot) return
     const frame = slot.ownerDocument.createElement('iframe')
     Object.assign(frame, {src: `${location.pathname}?layout=panel`, title: 'Document feedback'})
-    frame.setAttribute('style', 'display:block;width:100%;height:120px;border:0;background:transparent')
+    frame.setAttribute('style', 'position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent')
     slot.replaceChildren(frame)
+    // Feedback takes the free height; Canvas's comments and form keep their size at the bottom.
+    slot.parentElement.style.cssText += ';display:flex;flex-direction:column'
+    slot.style.cssText = 'position:relative;flex:1 1 auto;min-height:240px'
+    const comments = slot.parentElement.querySelector('.comments')
+    if (comments) comments.style.cssText += ';height:auto;flex:0 1 auto;min-height:0;overflow:auto'
     els.side?.remove()
-    els.side = els.list = els.filters = null
+    els.side = els.list = null
     document.querySelector('[data-act="sidebar"]')?.remove()
   } catch {
     // cross-origin embed (e.g. the MCP simulator): keep the built-in sidebar
   }
-}
-
-// The panel frame grows with its cards, up to most of the window, then scrolls.
-function fitPanel() {
-  if (config.layout !== 'panel' || !window.frameElement || !els.side) return
-  const head = els.side.querySelector('.dv-side-head').offsetHeight
-  const max = Math.max(320, window.top.innerHeight * 0.75)
-  window.frameElement.style.height = `${Math.min(max, head + els.list.scrollHeight + 2)}px`
 }
 
 async function loadAnnotations() {
@@ -688,7 +624,7 @@ els.page?.addEventListener('change', () => goTo(parseInt(els.page.value, 10) || 
 let resizeTimer
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer)
-  resizeTimer = setTimeout(() => (els.doc ? state.fit && render() : fitPanel()), 150)
+  resizeTimer = setTimeout(() => els.doc && state.fit && render(), 150)
 })
 // Agents annotate out of band: pick up new feedback while the learner is reading.
 document.addEventListener(
@@ -709,7 +645,6 @@ syncTheme()
 const narrow = () => window.innerWidth <= 900
 if (config.layout === 'panel') {
   await loadAnnotations()
-  document.fonts?.ready.then(fitPanel)
 } else {
   mountExternalPanel()
   if (els.side && narrow()) toggleSidebar(false)
