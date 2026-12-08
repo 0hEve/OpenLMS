@@ -96,15 +96,3 @@
 .openlms-ext-frame--bettercanvas {
   background: #232323;
 }
-.openlms-ext-nav .ic-app-header__menu-list-link {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-/* The OpenLMS sidebar has its own Customize button. */
-@media (min-width: 768px) {
-  html.openlms-campus .openlms-ext-nav {
-    display: none;
-  }
-}

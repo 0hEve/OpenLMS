@@ -1,9 +1,9 @@
 /*
  * OpenLMS campus shell: the student-facing chrome around Canvas.
  *
- *   - A wide sidebar that replaces Canvas's icon rail on desktop widths:
- *     Customize, Search, the Canvas pages and a course list with each
- *     course's color and its pages one click away.
+ *   - The global navigation: Customize, Search, the pages and a course list
+ *     with each course's color and its pages one click away. A fixed sidebar
+ *     on desktop widths, a drawer behind the mobile header's menu button.
  *   - Search (Cmd/Ctrl+K) over pages, courses and upcoming or recent work.
  *   - Dashboard right rail: streak, notifications and GPA above the Tasks for
  *     Canvas to-do ring.
@@ -72,6 +72,14 @@
       '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m13.2 13.2 3.8 3.8"/></svg>',
     customize:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M3 5.5h7m4 0h3M3 14.5h3m4 0h7M3 10h11m3 0h0"/><circle cx="12" cy="5.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="14.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15.5" cy="10" r="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    dashboard:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M3.5 3.5h5v6h-5Zm8 0h5v3.5h-5Zm0 6.5h5v6.5h-5Zm-8 2.5h5v4h-5Z"/></svg>',
+    courses:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M4 4.5A1.5 1.5 0 0 1 5.5 3H16v11.5H5.5A1.5 1.5 0 0 0 4 16Zm0 11.5A1.5 1.5 0 0 0 5.5 17.5H16v-3"/></svg>',
+    calendar:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M3 8.5h14M7 2.8v3.4m6-3.4v3.4"/></svg>',
+    inbox:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M3 11.5 5 4.5h10l2 7v4.5H3Zm0 0h4.2l1 2h3.6l1-2H17"/></svg>',
     grades:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3.5 16.5V9m4.5 7.5V4m4.5 12.5v-5m4.5 5V7"/></svg>',
     collapse:
@@ -204,38 +212,15 @@
   var sidebar = null
   var sectionsState = load(SECTIONS_KEY) || {}
 
-  function readCanvasPages() {
-    var pages = []
-    document.querySelectorAll('#menu > li > a[href]').forEach(function (link) {
-      if (link.id === 'global_nav_profile_link') return
-      var label = (link.querySelector('.menu-item__text') || link).textContent.trim()
-      var svg = link.querySelector('svg')
-      var badge = link.querySelector('.menu-item__badge')
-      pages.push({
-        id: link.id,
-        label: label,
-        href: link.getAttribute('href'),
-        icon: svg ? svg.cloneNode(true) : null,
-        badge: badge && badge.textContent.trim(),
-      })
-    })
-    if (
-      !pages.some(function (p) {
-        return p.href.endsWith('/grades')
-      })
-    ) {
-      var calendarIndex = pages.findIndex(function (p) {
-        return p.id === 'global_nav_calendar_link'
-      })
-      pages.splice(calendarIndex < 0 ? pages.length : calendarIndex, 0, {
-        id: 'openlms_nav_grades_link',
-        label: 'Grades',
-        href: '/grades',
-        iconHtml: ICON.grades,
-      })
-    }
-    return pages
-  }
+  // The global pages; the inbox id is what refreshInboxBadge() looks for.
+  var PAGES = [
+    {id: 'dashboard', label: 'Dashboard', href: '/', icon: 'dashboard'},
+    {id: 'courses', label: 'Courses', href: '/courses', icon: 'courses'},
+    {id: 'grades', label: 'Grades', href: '/grades', icon: 'grades'},
+    {id: 'calendar', label: 'Calendar', href: '/calendar', icon: 'calendar'},
+    {id: 'inbox', label: 'Inbox', href: '/conversations', icon: 'inbox'},
+    {id: 'faculty', label: 'Faculty', href: '/faculty', icon: 'cap'},
+  ]
 
   function sectionToggle(name, label, extra) {
     var open = sectionsState[name] !== false
@@ -268,9 +253,7 @@
   }
 
   function pageLink(page) {
-    var icon = h('span', {class: 'olc-icon', 'aria-hidden': 'true'})
-    if (page.icon) icon.appendChild(page.icon)
-    else if (page.iconHtml) icon.innerHTML = page.iconHtml
+    var icon = h('span', {class: 'olc-icon', 'aria-hidden': 'true', html: ICON[page.icon]})
     var active = samePath(page.href)
     return h('li', null, [
       h(
@@ -285,7 +268,6 @@
         [
           icon,
           h('span', {class: 'olc-label', text: page.label}),
-          page.badge ? h('span', {class: 'olc-badge', text: page.badge}) : null,
         ],
       ),
     ])
@@ -379,8 +361,9 @@
   }
 
   function buildSidebar() {
-    var header = document.getElementById('header')
-    if (!header) {
+    // Pages without Canvas navigation (no-headers, content-only) have no
+    // mobile header either.
+    if (!document.getElementById('mobile-header')) {
       root.classList.remove('openlms-campus')
       return
     }
@@ -390,7 +373,7 @@
 
     var pagesSection = sectionToggle('pages', 'Pages')
     var pageList = h('ul', {class: 'olc-list'})
-    readCanvasPages().forEach(function (page) {
+    PAGES.forEach(function (page) {
       pageList.appendChild(pageLink(page))
     })
     pagesSection.appendChild(pageList)
@@ -440,7 +423,6 @@
             {
               type: 'button',
               class: 'olc-primary',
-              'data-openlms-customize': '',
               title: 'Customize Better Canvas and Tasks for Canvas',
               onclick: function () {
                 window.OpenLMSExtensions.openSettings()
@@ -489,40 +471,50 @@
       ]),
     ])
     document.body.appendChild(sidebar)
-    document.body.appendChild(mobileActions())
     root.classList.add('openlms-campus-ready')
+    bindDrawer()
     refreshInboxBadge()
   }
 
-  // Narrow windows keep Canvas's own mobile navigation; give them Search and
-  // Customize as floating buttons.
-  function mobileActions() {
-    return h('div', {class: 'olc-mobile-actions'}, [
-      h('button', {
-        type: 'button',
-        class: 'olc-fab',
-        'aria-label': 'Search',
-        html: ICON.search,
-        onclick: function () {
-          openPalette()
-        },
-      }),
-      hasCustomize()
-        ? h('button', {
-            type: 'button',
-            class: 'olc-fab',
-            'aria-label': 'Customize',
-            html: ICON.customize,
-            onclick: function () {
-              window.OpenLMSExtensions.openSettings()
-            },
-          })
-        : null,
-    ])
+  // Narrow windows: the mobile header's hamburger opens the sidebar as a drawer.
+  function bindDrawer() {
+    var burger = document.querySelector('.mobile-header-hamburger')
+    if (!burger) return
+    var backdrop = h('div', {class: 'olc-backdrop'})
+    document.body.appendChild(backdrop)
+    burger.setAttribute('aria-controls', 'openlms-campus')
+    burger.setAttribute('aria-expanded', 'false')
+
+    function setOpen(open, returnFocus) {
+      root.classList.toggle('openlms-campus-open', open)
+      burger.setAttribute('aria-expanded', String(open))
+      if (open) sidebar.querySelector('a, button').focus()
+      else if (returnFocus) burger.focus()
+    }
+    burger.addEventListener('click', function (event) {
+      event.preventDefault()
+      setOpen(!root.classList.contains('openlms-campus-open'))
+    })
+    backdrop.addEventListener('click', function () {
+      setOpen(false, true)
+    })
+    // Search and Customize open over the page; close the drawer behind them.
+    sidebar.addEventListener('click', function (event) {
+      if (event.target.closest('.olc-primary, .olc-search')) setOpen(false)
+    })
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && root.classList.contains('openlms-campus-open')) {
+        setOpen(false, true)
+      }
+    })
+    var wide = window.matchMedia('(min-width: 768px)')
+    wide.addEventListener('change', function () {
+      if (wide.matches) setOpen(false)
+    })
   }
 
   function refreshInboxBadge() {
-    var inbox = sidebar && sidebar.querySelector('[data-olc-page="global_nav_conversations_link"]')
+    var inbox = sidebar && sidebar.querySelector('[data-olc-page="inbox"]')
     if (!inbox) return
     api('/api/v1/conversations/unread_count')
       .then(function (data) {
@@ -575,7 +567,7 @@
 
   function paletteSources() {
     var items = []
-    readCanvasPages().forEach(function (page) {
+    PAGES.forEach(function (page) {
       items.push({group: 'Pages', title: page.label, href: page.href})
     })
     return Promise.all([

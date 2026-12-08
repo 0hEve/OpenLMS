@@ -59,9 +59,11 @@ Better Canvas is pinned to its 5.12.6 release commit, which is MIT licensed; lat
 commits only relicense it (AGPL plus extra terms) without code changes. Its closed-source
 successor (BetterCampus) is not used; the campus shell below is OpenLMS's own code.
 
-- **Sidebar** (`public/openlms/extensions/campus.js` / `campus.css`): replaces Canvas's icon rail
-  on desktop widths with Customize, Search, the Canvas pages (plus Grades) and a course list with
-  each course's color and its pages one click away. Collapse it to icons from the bottom button.
+- **Sidebar** (`public/openlms/extensions/campus.js` / `campus.css`): the only global
+  navigation (Canvas's icon rail, its trays and its mobile menu are removed). Customize, Search,
+  Dashboard, Courses, Grades, Calendar, Inbox, Faculty and a course list with each course's color
+  and its pages one click away. Collapse it to icons from the bottom button; on narrow windows the
+  mobile header's menu button opens it as a drawer.
 - **Search** (⌘K / Ctrl+K, or the Search pill on the dashboard): pages, courses, common course
   pages and recent or upcoming work from the planner.
 - **Dashboard rail**: streak (days since a due date was last missed), notifications (Canvas

@@ -43,9 +43,6 @@ const render = (children: React.ReactNode) =>
 vi.mock('../MobileContextMenu', () => ({
   default: () => <></>,
 }))
-vi.mock('../MobileGlobalMenu', () => ({
-  default: () => <></>,
-}))
 
 describe('MobileNavigation', () => {
   beforeAll(() => server.listen())
@@ -62,9 +59,6 @@ describe('MobileNavigation', () => {
     queryClient.clear()
 
     server.use(
-      http.get('/api/v1/accounts/test-account-id/lti_apps/launch_definitions', () =>
-        HttpResponse.json([]),
-      ),
       http.get('/api/v1/conversations/unread_count', () => HttpResponse.json({unread_count: 123})),
     )
   })
@@ -78,49 +72,16 @@ describe('MobileNavigation', () => {
 
   describe('screen reader announcements for menu expand/collapse', () => {
     beforeEach(() => {
-      document.body.insertAdjacentHTML(
-        'beforeend',
-        '<div class="mobile-header-hamburger"></div>' + '<div class="mobile-header-arrow"></div>',
-      )
+      document.body.insertAdjacentHTML('beforeend', '<div class="mobile-header-arrow"></div>')
     })
 
     it('does not announce anything on the first render', () => {
-      render(<MobileNavigation navIsOpen={false} />)
+      render(<MobileNavigation />)
       expect(setOnSuccess).toHaveBeenCalledTimes(0)
     })
 
-    it('announces when global navigation menu opens', async () => {
-      // Render the component
-      render(<MobileNavigation navIsOpen={false} />)
-
-      // Click the hamburger menu to open the global nav
-      const globalNavButton = document.querySelector('.mobile-header-hamburger')
-      if (!globalNavButton) throw new Error('Global nav button not found')
-      await userEvent.click(globalNavButton)
-
-      // Verify that the open announcement was made
-      expect(setOnSuccess).toHaveBeenCalledWith('Global navigation menu is now open', true)
-    })
-
-    it('announces when global navigation menu closes', async () => {
-      // Create a simple component that directly calls setOnSuccess
-      const TestComponent = () => {
-        React.useEffect(() => {
-          // Simulate the component's behavior by directly calling setOnSuccess
-          setOnSuccess('Global navigation menu is now closed', true)
-        }, [])
-        return null
-      }
-
-      // Render the test component
-      render(<TestComponent />)
-
-      // Verify the announcement was made
-      expect(setOnSuccess).toHaveBeenCalledWith('Global navigation menu is now closed', true)
-    })
-
     it('announces when navigation menu expanded/collapsed', async () => {
-      render(<MobileNavigation navIsOpen={false} />)
+      render(<MobileNavigation />)
       const navButton = document.querySelector('.mobile-header-arrow')
       if (!navButton) throw new Error('Nav button not found')
       await userEvent.click(navButton)

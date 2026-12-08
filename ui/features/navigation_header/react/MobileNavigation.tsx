@@ -18,7 +18,6 @@
 
 import React, {useContext, useEffect, useState, useRef} from 'react'
 import $ from 'jquery'
-import {Tray} from '@instructure/ui-tray'
 import {View} from '@instructure/ui-view'
 import {useQuery} from '@tanstack/react-query'
 import {Spinner} from '@instructure/ui-spinner'
@@ -38,12 +37,12 @@ const I18n = createI18nScope('MobileNavigation')
 const mobileHeaderInboxUnreadBadge = document.getElementById('mobileHeaderInboxUnreadBadge')
 
 const MobileContextMenu = React.lazy(() => import('./MobileContextMenu'))
-const MobileGlobalMenu = React.lazy(() => import('./MobileGlobalMenu'))
 
-const MobileNavigation: React.FC<{navIsOpen?: boolean}> = ({navIsOpen = false}) => {
+// OpenLMS: the hamburger opens the campus sidebar (public/openlms/extensions/campus.js);
+// this only handles the course navigation under the mobile header.
+function MobileNavigation() {
   const {setOnSuccess} = useContext(AlertManagerContext)
 
-  const [globalNavIsOpen, setGlobalNavIsOpen] = useState(navIsOpen)
   const [contextNavIsOpen, setContextNavIsOpen] = useState(false)
   const firstRender = useRef(true)
 
@@ -66,11 +65,6 @@ const MobileNavigation: React.FC<{navIsOpen?: boolean}> = ({navIsOpen = false}) 
   }, [hasUnreadConversationsCount, unreadConversationsCount])
 
   useEffect(() => {
-    $('.mobile-header-hamburger').on('touchstart click', event => {
-      event.preventDefault()
-      setGlobalNavIsOpen(true)
-    })
-
     $('.mobile-header-blueprint-button').on('touchstart click', () => {
       window.openBPSidebar()
     })
@@ -103,15 +97,6 @@ const MobileNavigation: React.FC<{navIsOpen?: boolean}> = ({navIsOpen = false}) 
   }, [contextNavIsOpen, setOnSuccess])
 
   useEffect(() => {
-    if (!firstRender.current) {
-      const message = globalNavIsOpen
-        ? I18n.t('Global navigation menu is now open')
-        : I18n.t('Global navigation menu is now closed')
-      setOnSuccess(message, true)
-    }
-  }, [globalNavIsOpen, setOnSuccess])
-
-  useEffect(() => {
     firstRender.current = false
   }, [])
 
@@ -123,21 +108,6 @@ const MobileNavigation: React.FC<{navIsOpen?: boolean}> = ({navIsOpen = false}) 
 
   return (
     <>
-      {globalNavIsOpen && (
-        <Tray
-          size="large"
-          label={I18n.t('Global Navigation')}
-          open={globalNavIsOpen}
-          onDismiss={() => setGlobalNavIsOpen(false)}
-          shouldCloseOnDocumentClick={true}
-        >
-          {globalNavIsOpen && (
-            <React.Suspense fallback={spinner}>
-              <MobileGlobalMenu onDismiss={() => setGlobalNavIsOpen(false)} />
-            </React.Suspense>
-          )}
-        </Tray>
-      )}
       {contextNavIsOpen && (
         <React.Suspense fallback={spinner}>
           <MobileContextMenu spinner={spinner} />

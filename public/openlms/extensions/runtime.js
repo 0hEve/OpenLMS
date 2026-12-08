@@ -497,27 +497,6 @@
     close.focus()
   }
 
-  // Fallback entry point in Canvas's own navigation. The OpenLMS sidebar
-  // (campus.js) replaces that navigation on wide screens and has its own
-  // Customize button, so this one only shows on narrow windows.
-  function addNavigationButton() {
-    var menu = document.getElementById('menu')
-    if (!menu || menu.querySelector('.openlms-ext-nav') || !available().length) return
-    var item = document.createElement('li')
-    item.className = 'ic-app-header__menu-list-item openlms-ext-nav'
-    var button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'ic-app-header__menu-list-link'
-    button.setAttribute('data-openlms-customize', '')
-    button.innerHTML =
-      '<div class="menu-item-icon-container" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 2.5 2.5 0 0 0 1.8-4.2 1 1 0 0 1 .7-1.7H17a5 5 0 0 0 5-5C22 6.1 17.5 2 12 2Zm-5.5 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></div><div class="menu-item__text">Customize</div>'
-    button.addEventListener('click', function () {
-      openSettings()
-    })
-    item.appendChild(button)
-    menu.appendChild(item)
-  }
-
   var OpenLMSExtensions = {
     register: function (ns, options) {
       var info = ext(ns)
@@ -557,10 +536,5 @@
       },
       true,
     )
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', addNavigationButton)
-    } else {
-      addNavigationButton()
-    }
   }
 })()
