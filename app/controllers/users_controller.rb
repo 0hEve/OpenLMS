@@ -1257,6 +1257,18 @@ class UsersController < ApplicationController
     render json: { hidden: true }
   end
 
+  # OpenLMS: mark one stream item read or unread for the current user, so
+  # the dashboard bell can mark a notification read without opening it.
+  # Canvas only changes this through the underlying asset, and skips the
+  # stream item when the asset is already in that state.
+  def mark_stream_item_read
+    change_stream_item_read_state("read")
+  end
+
+  def mark_stream_item_unread
+    change_stream_item_read_state("unread")
+  end
+
   # @API Hide all stream items
   # Hide all stream items for the user
   #
@@ -1277,6 +1289,17 @@ class UsersController < ApplicationController
     end
     render json: { hidden: true }
   end
+
+  def change_stream_item_read_state(new_state)
+    item = @current_user.shard.activate do
+      @current_user.stream_item_instances.where(stream_item_id: Shard.relative_id_for(params[:id], Shard.current, Shard.current)).first
+    end
+    return render json: { message: "stream item not found" }, status: :not_found unless item
+
+    item.update_attribute(:workflow_state, new_state) # observer handles cache invalidation
+    render json: { read_state: new_state == "read" }
+  end
+  private :change_stream_item_read_state
 
   # @API Upload a file
   #

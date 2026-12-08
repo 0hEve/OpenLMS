@@ -705,9 +705,13 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   font-weight: 600;
   line-height: 1.35;
 }
-/* The circle at the end of each row: filled while unread, a ring once read.
-   Clicking it clears the notification. */
-.olc-clear {
+/* Read notifications sink below the unread ones and fade. */
+.olc-activity .is-read a {
+  opacity: 0.55;
+}
+/* The circle at the end of each row: hollow while unread, filled gray once
+   read. Clicking it toggles the read state. */
+.olc-read {
   position: relative;
   flex: none;
   width: 24px;
@@ -719,37 +723,27 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   background: none;
   cursor: pointer;
 }
-.olc-clear::before {
+.olc-read::before {
   content: "";
   position: absolute;
-  inset: 6px;
+  inset: 5px;
   border: 1.5px solid var(--olc-card-muted);
   border-radius: 50%;
 }
-.olc-activity .is-unread .olc-clear::before {
-  border-color: var(--olc-accent);
-  background: var(--olc-accent);
+.olc-read:hover::before,
+.olc-read:focus-visible::before {
+  border-color: var(--olc-card-text);
 }
-.olc-clear:hover::before,
-.olc-clear:focus-visible::before {
-  inset: 3px;
-  border-color: var(--olc-accent);
-  background: var(--olc-accent);
+.olc-activity .is-read .olc-read::before {
+  border-color: var(--olc-card-muted);
+  background: var(--olc-card-muted);
+  opacity: 0.6;
 }
-.olc-clear:hover::after,
-.olc-clear:focus-visible::after {
-  content: "";
-  position: absolute;
-  top: 7px;
-  left: 9.5px;
-  width: 4px;
-  height: 8px;
-  border: solid #fff;
-  border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
+.olc-activity .is-read .olc-read:hover::before,
+.olc-activity .is-read .olc-read:focus-visible::before {
+  opacity: 1;
 }
-.olc-clear:disabled {
-  opacity: 0.4;
+.olc-read:disabled {
   cursor: default;
 }
 #openlms-rail .olc-empty {
