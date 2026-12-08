@@ -24,6 +24,15 @@ export function shiftIsoDate(isoString, deltaDays) {
   return date.toISOString();
 }
 
+// OpenLMS GPA weight. Shared so the Dean and Course Professors use one rule.
+export const CREDIT_HOURS_SCHEMA = {
+  type: "number",
+  minimum: 0.5,
+  maximum: 12,
+  description:
+    "US credit hours from the course's scope: about 45 hours of a typical student's total work (instruction, practice, assessment) per credit, so a standard semester course is 3-4. Use the official credits of the real course it is based on when known. Never derive it from the learner's pace or weekly hours.",
+};
+
 export function summarizeCourse(c) {
   if (!c) return null;
   return omitUndefined({
@@ -37,6 +46,7 @@ export function summarizeCourse(c) {
     time_zone: c.time_zone,
     syllabus_body: c.syllabus_body,
     total_students: c.total_students,
+    credit_hours: c.credit_hours,
     enrollments: c.enrollments,
     html_url: c.html_url,
   });

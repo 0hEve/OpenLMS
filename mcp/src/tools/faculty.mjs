@@ -1,4 +1,4 @@
-import { omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
+import { CREDIT_HOURS_SCHEMA, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
 
 const runtimeUrl = () =>
   (process.env.OPENLMS_AGENTS_URL || `http://127.0.0.1:${process.env.OPENLMS_AGENTS_PORT || "3941"}`).replace(/\/+$/, "");
@@ -48,6 +48,7 @@ export function createFacultyNetworkTools(client) {
           department: { type: "string" },
           goal_id: { type: "string" },
           syllabus_hours: { type: "number" },
+          credit_hours: CREDIT_HOURS_SCHEMA,
           materials: { type: "array", items: { type: "string" } },
           source_urls: { type: "array", items: { type: "string" } },
           weekly_availability: { type: "object" },
@@ -81,6 +82,9 @@ export function createFacultyNetworkTools(client) {
             await client.post(`/courses/${courseId}/enrollments`, {
               enrollment: { user_id: learner.id, type: "StudentEnrollment", enrollment_state: "active", notify: false },
             });
+          }
+          if (args.credit_hours !== undefined) {
+            await client.put(`/courses/${courseId}/settings`, { credit_hours: args.credit_hours });
           }
           const provisioned = await callRuntime(
             "POST",

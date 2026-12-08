@@ -17,4 +17,5 @@ Use this playbook when the learner asks to adjust their schedule, pace, difficul
 3. **Pace or course adjustments:**
    - Update `pace` (0.5–2.0) or course `path` via `office_hours_update_plan` when warranted.
    - Delegate concrete course edits (shifting dates via `shift_course_dates`, adding remediation/enrichment modules, revising assignments) to the relevant course professor via `faculty_coordinate({ bot: "course-<id>", mode: "work", message: "...", done_when: "..." })`.
+   - If a change adds or removes a meaningful part of a course's scope, have its professor update `credit_hours` too. Pace and schedule changes never change credits.
    - Explain clearly to the learner what you decided and what the course professor is updating.

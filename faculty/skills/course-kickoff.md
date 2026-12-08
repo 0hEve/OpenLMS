@@ -14,6 +14,7 @@ Use this playbook when the learner approves a learning path (or asks to start th
      - `code`, `title`, `department`, `goal_id`
      - `materials` (local folder paths from the plan) and `source_urls` (reference links)
      - `syllabus_hours` (from your drafted syllabus, if available)
+     - `credit_hours` (the US credit hours you decided in learning-path design)
      - `kickoff`: a clear, self-contained brief for the new Course Professor telling it:
        - the learner's goal, placement strengths/gaps, and weekly availability;
        - the syllabus outline you drafted (summarize key units & target hours so the professor can refine it into its canonical `artifacts/syllabus.typ` or `.tex` and Canvas syllabus);

@@ -18,5 +18,6 @@ Use this playbook when bootstrapping a new course or revising its syllabus.
 3. **Record authoritative hours:**
    - Call `set_syllabus` on your Canvas course so the learner can read the syllabus inside OpenLMS.
    - Call `faculty_course_update({ syllabus_hours: <total>, status_note: "Syllabus drafted" })` so the Dean's learning plan and projected finish date stay accurate.
+   - Check the course's US credit hours (`get_course` shows `credit_hours`). If none is set, or your syllabus changes the course's scope, set them with `update_course({ course_id, credit_hours })`: about 45 hours of a typical student's total work per credit (a standard semester course is 3–4), or the official credits of the real course it follows. Credits weight the learner's GPA, so base them on the course's scope, never on the learner's pace or weekly hours.
 4. **Update memory:**
    - Record concise pointers (not full syllabus text) in `MEMORY.md` (<= 150 lines) and `resource-map.md`.

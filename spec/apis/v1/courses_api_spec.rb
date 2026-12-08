@@ -5325,6 +5325,7 @@ describe CoursesController, type: :request do
                                "banner_image_id" => nil,
                                "banner_image_url" => nil,
                                "course_color" => nil,
+                               "credit_hours" => nil,
                                "friendly_name" => nil,
                                "filter_speed_grader_by_student_group" => false,
                                "grading_standard_enabled" => false,
@@ -5408,6 +5409,7 @@ describe CoursesController, type: :request do
                                "banner_image_id" => nil,
                                "banner_image_url" => nil,
                                "course_color" => "#AABBCC",
+                               "credit_hours" => nil,
                                "friendly_name" => "drama",
                                "filter_speed_grader_by_student_group" => true,
                                "grading_standard_enabled" => false,
@@ -5456,6 +5458,37 @@ describe CoursesController, type: :request do
           expect(@course.homeroom_course?).to be true
           expect(@course.default_due_time).to eq "09:00:00"
           expect(@course.conditional_release?).to be false
+        end
+
+        describe "credit_hours" do
+          def put_credit_hours(value, expected_status: 200)
+            api_call(:put,
+                     "/api/v1/courses/#{@course.id}/settings",
+                     { controller: "courses", action: "update_settings", course_id: @course.to_param, format: "json" },
+                     { credit_hours: value },
+                     {},
+                     { expected_status: })
+          end
+
+          it "stores credit hours rounded to the nearest half and shows them in the course json" do
+            expect(put_credit_hours("3.7")["credit_hours"]).to be 3.5
+            expect(@course.reload.credit_hours).to be 3.5
+
+            json = api_call(:get, "/api/v1/courses/#{@course.id}", { controller: "courses", action: "show", id: @course.to_param, format: "json" })
+            expect(json["credit_hours"]).to be 3.5
+          end
+
+          it "clears credit hours with an empty value" do
+            put_credit_hours(4)
+            expect(put_credit_hours("")["credit_hours"]).to be_nil
+            expect(@course.reload.credit_hours).to be_nil
+          end
+
+          it "rejects credit hours outside 0.5 to 12" do
+            put_credit_hours(4)
+            %w[0 13 abc].each { |value| put_credit_hours(value, expected_status: 400) }
+            expect(@course.reload.credit_hours).to be 4.0
+          end
         end
 
         it "does not enable conditional_release unless the account allows it" do
@@ -5553,6 +5586,7 @@ describe CoursesController, type: :request do
                                "banner_image_id" => nil,
                                "banner_image_url" => nil,
                                "course_color" => nil,
+                               "credit_hours" => nil,
                                "friendly_name" => nil,
                                "filter_speed_grader_by_student_group" => false,
                                "grading_standard_enabled" => false,

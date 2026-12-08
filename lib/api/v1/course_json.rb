@@ -80,6 +80,7 @@ module Api::V1
       @hash["hide_final_grades"] = @course.hide_final_grades?
       @hash["workflow_state"] = @course.api_state
       @hash["course_format"] = @course.course_format if @course.course_format.present?
+      @hash["credit_hours"] = @course.credit_hours
       @hash["restrict_enrollments_to_course_dates"] = !!@course.restrict_enrollments_to_course_dates
       if (visibility = @course.overridden_course_visibility)
         @hash["overridden_course_visibility"] = visibility

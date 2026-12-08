@@ -1,4 +1,4 @@
-import { omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
+import { CREDIT_HOURS_SCHEMA, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
 
 export function createCourseTools(client) {
   return [
@@ -218,7 +218,7 @@ export function createCourseTools(client) {
     {
       name: "update_course",
       description:
-        "Update course metadata, dates, syllabus, default view, or lifecycle state (publish/unpublish/conclude).",
+        "Update course metadata, dates, syllabus, default view, credit hours, or lifecycle state (publish/unpublish/conclude).",
       inputSchema: {
         type: "object",
         required: ["course_id"],
@@ -237,6 +237,7 @@ export function createCourseTools(client) {
             type: "boolean",
             description: "Weight final grade based on assignment group percentages.",
           },
+          credit_hours: CREDIT_HOURS_SCHEMA,
           event: {
             type: "string",
             enum: ["offer", "claim", "conclude", "delete", "undelete"],
@@ -257,8 +258,14 @@ export function createCourseTools(client) {
           apply_assignment_group_weights: args.apply_assignment_group_weights,
           event: args.event,
         });
-        const updated = await client.put(`/courses/${courseId}`, { course: courseBody });
-        return summarizeCourse(updated);
+        let creditHours;
+        if (args.credit_hours !== undefined) {
+          ({ credit_hours: creditHours } = await client.put(`/courses/${courseId}/settings`, { credit_hours: args.credit_hours }));
+        }
+        const updated = Object.keys(courseBody).length
+          ? await client.put(`/courses/${courseId}`, { course: courseBody })
+          : await client.get(`/courses/${courseId}`);
+        return summarizeCourse(creditHours === undefined ? updated : { ...updated, credit_hours: creditHours });
       },
     },
 
