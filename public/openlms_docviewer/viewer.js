@@ -493,6 +493,18 @@ function layoutPdf() {
   drawAllMarks()
 }
 
+/* Converted Office HTML lands on the Canvas origin, so keep only inert markup. */
+function safeHtml(html) {
+  const body = new DOMParser().parseFromString(html, 'text/html').body
+  for (const el of body.querySelectorAll('script, iframe, object, embed, link, meta, base, form')) el.remove()
+  for (const el of body.querySelectorAll('*')) {
+    for (const {name, value} of Array.from(el.attributes)) {
+      if (name.startsWith('on') || /^\s*javascript:/i.test(value)) el.removeAttribute(name)
+    }
+  }
+  return [...body.childNodes]
+}
+
 async function renderText() {
   const resp = await fetch(config.contentUrl, {credentials: 'same-origin'})
   const body = await resp.text()
@@ -501,8 +513,7 @@ async function renderText() {
     class: config.renderer === 'office_html' ? 'dv-surface dv-office' : 'dv-surface dv-plain',
     style: {fontSize: `${14 * state.scale}px`},
   })
-  if (config.renderer === 'office_html')
-    surface.append(...new DOMParser().parseFromString(body, 'text/html').body.childNodes)
+  if (config.renderer === 'office_html') surface.append(...safeHtml(body))
   else surface.textContent = body
   el.prepend(surface)
   state.pages = [{index: 0, el}]

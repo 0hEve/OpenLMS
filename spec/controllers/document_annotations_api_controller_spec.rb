@@ -100,6 +100,17 @@ describe DocumentAnnotationsApiController do
     expect(rects.first.values_at("x", "y", "width", "height")).to all(be_between(0, 1))
   end
 
+  it "keeps markup with the faculty: learners can read but not write course-file annotations" do
+    create_annotations(@text_file, [{ quote: "T(n) = 2T(n/2) + O(n)", comment: "Recurrence" }])
+    user_session(@student)
+
+    get :index, params: { file_id: @text_file.id }, as: :json
+    expect(response.parsed_body["annotations"].size).to eq 1
+    create_annotations(@text_file, [{ quote: "Merge Sort", comment: "Self-graded" }])
+    expect(response).to have_http_status(:forbidden)
+    expect(DocumentAnnotation.where(attachment: @text_file).count).to eq 1
+  end
+
   it "lets students read but not change feedback on a submitted student-annotation attempt" do
     pdf = attachment_model(context: @course, filename: "reading.pdf", content_type: "application/pdf")
     assignment = @course.assignments.create!(title: "Annotate", submission_types: "student_annotation", annotatable_attachment: pdf)

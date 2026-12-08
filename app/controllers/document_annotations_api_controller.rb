@@ -28,6 +28,8 @@ class DocumentAnnotationsApiController < ApplicationController
   before_action :load_attachment
   before_action :load_scope, only: %i[index create]
   before_action :load_annotation, only: %i[update destroy]
+  # Markup is the AI faculty's job; learners only reply, through the viewer session.
+  before_action :require_faculty, except: :index
 
   def index
     json = {
@@ -222,6 +224,10 @@ class DocumentAnnotationsApiController < ApplicationController
       return deny(:bad_request, "annotation_context is required for student-annotation documents")
     end
     true
+  end
+
+  def require_faculty
+    deny(:forbidden, "Only course faculty can write document annotations") unless can_moderate?
   end
 
   def deny(status, message)
