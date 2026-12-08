@@ -8,6 +8,7 @@ import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveSelection } from "./settings-store.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
+import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
 import { CoordinationError } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
 
@@ -72,6 +73,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     getAgentsUrl,
     log,
   });
+  const professors = createProfessors({ config, startRun: (body) => startRun(body), log });
 
   function provider(id) {
     const found = providers[id];
@@ -308,6 +310,11 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
           const body = await readJson(req);
           return send(res, 201, await network.openCourse(body, runCtx));
         }
+        // Canvas events for a course's professor. Rails sends these, never an agent.
+        if (parts[1] === "courses" && method === "POST" && parts.length === 4 && parts[3] === "events") {
+          if (!isAdminToken) throw new HttpError(403, "admin token required");
+          return send(res, 202, professors.dispatch(parts[2], await readJson(req)));
+        }
         if (parts[1] === "coordinate" && method === "POST" && parts.length === 2) {
           const body = await readJson(req);
           const uniqueRoot = `admin_${crypto.randomUUID()}`;
@@ -364,7 +371,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
           }
         }
       } catch (error) {
-        if (error instanceof SandboxError || error instanceof CoordinationError) {
+        if (error instanceof SandboxError || error instanceof CoordinationError || error instanceof ProfessorError) {
           throw new HttpError(error.status || 422, error.message);
         }
         throw error;

@@ -79,6 +79,13 @@ export class CodexAppServerProviderAdapter extends FacultyProviderAdapter {
   }
 }
 
+/** Whatever provider and model the learner picked in the Faculty tab (the agent runtime decides). */
+export class RuntimeProviderAdapter extends FacultyProviderAdapter {
+  constructor(options) {
+    super("runtime", options);
+  }
+}
+
 /**
  * Deterministic in-process provider adapter for tests and local dry runs.
  */
@@ -122,11 +129,13 @@ export function createProviderAdapter(providerName = "claude-code", options = {}
     case "codex-app-server":
     case "codex":
       return new CodexAppServerProviderAdapter(options);
+    case "runtime":
+      return new RuntimeProviderAdapter(options);
     case "mock":
       return new MockProviderAdapter(options);
     default:
       throw new Error(
-        `Unknown faculty provider "${providerName}" (expected: claude-code, codex-app-server, mock)`,
+        `Unknown faculty provider "${providerName}" (expected: runtime, claude-code, codex-app-server, mock)`,
       );
   }
 }

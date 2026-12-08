@@ -50,6 +50,7 @@ reaches it through Rails (`/faculty/agents/...`, see `AgentProvidersController`)
 | GET | `/runs/:id?events=1&after=N` | run state and its events |
 | GET | `/runs/:id/stream?after=N` | Server-Sent Events |
 | POST | `/runs/:id/cancel` | interrupt |
+| POST | `/faculty/courses/:id/events` | `{type, summary?, studentId?, title?, payload?}` → wake the course's professor (below) |
 
 ### Starting a run
 
@@ -69,6 +70,16 @@ POST /runs
 `provider`, `model` and `effort` are optional and default to the selection made in the Faculty
 tab. Paths must be absolute. Runs in the same `lane` run one after another. Pass the `sessionId` from a `session`
 event to continue a Codex thread or Claude session.
+
+### Course events
+
+`POST /faculty/courses/242/events {"type": "quiz.completed", "summary": "Scored 4/10 on integration by parts"}`
+wakes the professor of course 242 (a course the Dean opened with `faculty_open_course`). Its
+`faculty/` course bot writes the wake prompt (the event, course memory, dreamed mastery,
+weekly availability and rolling-buffer status), journals the event, and every few events
+consolidates memory ("dreaming"). Each of those turns is an ordinary course-professor run in lane
+`course-242`: the same sandbox, scoped MCP tools and saved session as work the Dean assigns.
+Only the admin token may send events; answers `202` once queued.
 
 Events: `session`, `status`, `text.delta`, `reasoning.delta`, `message`, `reasoning`,
 `tool.started`, `tool.completed`, `files.changed`, `sandbox.denied`, `usage`, `error`,

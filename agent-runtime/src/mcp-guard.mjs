@@ -67,6 +67,27 @@ export function guardMessage(policy, message) {
   return { forward: { ...message, params: { ...message.params, arguments: checked } } };
 }
 
+/**
+ * Check one parsed line. The server also runs JSON-RPC batches (arrays), so
+ * every call in a batch is checked: the allowed ones go on as one batch, and
+ * each refused one is answered on its own line.
+ * @returns {{forward: object|object[]|null, replies: object[]}}
+ */
+export function guardLine(policy, parsed) {
+  if (!Array.isArray(parsed)) {
+    const { forward, reply } = guardMessage(policy, parsed);
+    return reply ? { forward: null, replies: [reply] } : { forward, replies: [] };
+  }
+  const forward = [];
+  const replies = [];
+  for (const message of parsed) {
+    const result = guardMessage(policy, message);
+    if (result.reply) replies.push(result.reply);
+    else forward.push(result.forward);
+  }
+  return { forward: forward.length ? forward : null, replies };
+}
+
 /** The env value a guarded MCP server reads its policy from. */
 export function encodePolicy(policy) {
   return JSON.stringify({ workspace: policy.workspace, readable: policy.readable });

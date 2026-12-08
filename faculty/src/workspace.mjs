@@ -137,8 +137,8 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 ## Boundaries
 - **Writable directory (yours ONLY):** \`${policy.workingDirectory}\`
 - **Read-only local mounts:**\n${mounts}${urls}
-- **Read-only Dean context:** \`${policy.readOnlyRoots.find((r) => r.endsWith(`${path.sep}dean`)) || "../../dean"}\`
-- **Isolation:** Never access sibling courses under \`../\`, OpenLMS tokens, or DB files. Use \`openlms_faculty\` MCP scoped to \`course_id=${courseId}\`.
+- **Dean context:** the Dean's profile of the learner comes with your instructions and each event prompt.
+- **Isolation:** Never access sibling courses under \`../\`, OpenLMS tokens, or DB files. Use \`openlms\` MCP scoped to \`course_id=${courseId}\`.
 
 ## Workspace Layout (Single Source of Truth)
 - \`MEMORY.md\` — Always-loaded index (**<= 150 lines**); pointers only, updated during dreaming.

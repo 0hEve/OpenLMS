@@ -59,7 +59,7 @@ export function buildStudentDreamPrompt(workspace, studentId, pendingJournals) {
     `# Student Dream — ${workspace.courseCode || workspace.title} (\`${sid}\`)`,
     "",
     "1. Read pending journals:\n" + list,
-    `2. Cross-check recent Canvas grades/quizzes/annotations (course_id=${workspace.courseId}) via \`openlms_faculty\` MCP if needed.`,
+    `2. Cross-check recent Canvas grades/quizzes/annotations (course_id=${workspace.courseId}) via \`openlms\` MCP if needed.`,
     `3. Update \`students/${sid}/dreamed/mastery.md\`: distill recurring gaps with evidence and **retire** resolved weaknesses.`,
     `4. Update \`students/${sid}/dreamed/pacing.md\`: compare actual pace to the ${workspace.metadata?.weeklyHours ?? 6} hrs/week availability and note whether to speed up, slow down, or adjust projected completion.`,
     `5. Keep \`MEMORY.md\` <= ${MAX_MEMORY_LINES} lines (pointers only).`,

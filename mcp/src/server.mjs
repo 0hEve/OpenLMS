@@ -57,7 +57,7 @@ function isToolAllowed(tool, role, scopedCourseId) {
   return false;
 }
 
-function scopedArguments(courseId, tool, args) {
+function scopedArguments(courseId, tool, args, { guardedPaths = false } = {}) {
   if (!isCourseTool(tool)) throw new Error(`Tool "${tool.name}" is unavailable in course scope`);
   if (tool.name === "list_calendar_events") {
     if (args.course_ids !== undefined && (!Array.isArray(args.course_ids) ||
@@ -79,8 +79,11 @@ function scopedArguments(courseId, tool, args) {
     }
   }
   if (args.page_url === "." || args.page_url === "..") throw new Error("Invalid page URL");
-  if (tool.name === "upload_file" && args.file_path !== undefined) {
+  if (tool.name === "upload_file" && args.file_path !== undefined && !guardedPaths) {
     throw new Error("Course-scoped uploads require inline content");
+  }
+  if (tool.name === "update_course" && args.event === "delete") {
+    throw new Error("A course agent cannot delete its course");
   }
   return { ...args, course_id: courseId };
 }
@@ -89,7 +92,7 @@ function scopedArguments(courseId, tool, args) {
  * Lightweight, zero-dependency MCP JSON-RPC 2.0 server over stdio.
  */
 export class MCPServer {
-  constructor({ name, version, instructions = "", scopedCourseId = undefined, role = undefined }) {
+  constructor({ name, version, instructions = "", scopedCourseId = undefined, role = undefined, guardedPaths = undefined }) {
     this.serverInfo = { name, version };
     this.instructions = instructions;
     const rawScope = scopedCourseId === undefined ? process.env.OPENLMS_SCOPED_COURSE_ID : scopedCourseId;
@@ -105,6 +108,8 @@ export class MCPServer {
     if (this.role === "course" && !this.scopedCourseId) {
       throw new Error("OPENLMS_MCP_ROLE=course requires OPENLMS_SCOPED_COURSE_ID");
     }
+    // Set by agent-runtime's openlms-mcp-guard, which checks every local path before it gets here.
+    this.guardedPaths = guardedPaths ?? process.env.OPENLMS_MCP_GUARDED === "1";
     this.tools = new Map();
     this.resources = new Map();
     this.prompts = new Map();
@@ -140,7 +145,7 @@ export class MCPServer {
           description: t.description,
           inputSchema: t.inputSchema || { type: "object", properties: {} },
         };
-        if (this.scopedCourseId && t.name === "upload_file") {
+        if (this.scopedCourseId && !this.guardedPaths && t.name === "upload_file") {
           const { file_path, ...properties } = def.inputSchema.properties;
           def.inputSchema = { ...def.inputSchema, properties };
           def.description = "Upload inline UTF-8 or base64 content to this course.";
@@ -247,7 +252,7 @@ export class MCPServer {
               throw new Error(`Tool "${tool.name}" is unavailable for role "${this.role || "course"}"`);
             }
             const needsCourseScope = Boolean(this.scopedCourseId) && !tool.roles;
-            const effectiveArgs = needsCourseScope ? scopedArguments(this.scopedCourseId, tool, args) : args;
+            const effectiveArgs = needsCourseScope ? scopedArguments(this.scopedCourseId, tool, args, { guardedPaths: this.guardedPaths }) : args;
             const output = await tool.handler(effectiveArgs, {
               scopedCourseId: this.scopedCourseId,
               role: this.role,

@@ -59,6 +59,7 @@ export {
   ClaudeCodeProviderAdapter,
   CodexAppServerProviderAdapter,
   MockProviderAdapter,
+  RuntimeProviderAdapter,
   createProviderAdapter,
 } from "./providers.mjs";
 

@@ -30,7 +30,7 @@ faculty/
 - **Time & rolling horizon:** Courses use weekly availability (`weeklyAvailability` / `weeklyHours`) and an adaptive `projectedCompletionAt`—never a hard cutoff. `evaluateBufferStatus` keeps ~28 days authored ahead and extends as the learner progresses.
 - **Single source of truth:** Canvas holds grades, submissions, and published files; `artifacts/` holds the canonical editable source; memory files store concise observations and pointers only.
 - **Three-stage dreaming:** Student dreams consolidate pending `journal/` files into `dreamed/{mastery,pacing}.md`; class dreams cross-check all enrolled students into `class-memory.md`; Dean dreams cross-check courses into `dean/`. Placeholder turns leave journals pending.
-- **Provider integration:** Both `ClaudeCodeProviderAdapter` and `CodexAppServerProviderAdapter` deliver `{ spec, workspace, policy, broker }` with `AGENTS.md` instructions and a course-scoped `openlms-mcp` server (`OPENLMS_SCOPED_COURSE_ID`). Dean turns receive no Canvas MCP server.
+- **Provider integration:** The agent runtime hosts the course bots (`agent-runtime/src/faculty/professors.mjs`) with provider `runtime`: every turn, awake or dreaming, runs as a course-professor run (course sandbox, `openlms` MCP scoped to the course, saved session, the Faculty tab's provider and model). Canvas events reach a bot through `POST /faculty/courses/:id/events`. `claude-code` and `codex-app-server` adapters still produce a launch spec for an injected executor; without one (CLI, tests) turns are placeholders. Dean dreams do not run through the runtime yet.
 
 ## CLI & Tests
 

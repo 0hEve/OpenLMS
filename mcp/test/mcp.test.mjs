@@ -740,3 +740,31 @@ test("faculty_open_course creates Canvas course, enrolls learner, and provisions
     await mockRuntime.close();
   }
 });
+
+test("a course professor cannot delete its course, and uploads local files only behind the guard", async () => {
+  const mock = await startMockCanvas({});
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "test-token-123" });
+    const professor = (guardedPaths) => {
+      const server = new MCPServer({ name: "openlms-faculty", version: "0.1.0", role: "course", scopedCourseId: "10", guardedPaths });
+      registerFacultyCapabilities(server, client);
+      return {
+        tools: async () => (await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools,
+        call: (name, args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+      };
+    };
+    const guarded = professor(true);
+    const del = await guarded.call("update_course", { course_id: 10, event: "delete" });
+    assert.equal(del.result.isError, true);
+    assert.match(del.result.content[0].text, /cannot delete/);
+    assert.ok((await guarded.tools()).find((t) => t.name === "upload_file").inputSchema.properties.file_path);
+
+    const bare = professor(false);
+    assert.equal((await bare.tools()).find((t) => t.name === "upload_file").inputSchema.properties.file_path, undefined);
+    const upload = await bare.call("upload_file", { course_id: 10, file_path: "/tmp/x.pdf" });
+    assert.match(upload.result.content[0].text, /inline content/);
+    assert.equal(mock.requests.length, 0, "refused before reaching Canvas");
+  } finally {
+    await mock.close();
+  }
+});

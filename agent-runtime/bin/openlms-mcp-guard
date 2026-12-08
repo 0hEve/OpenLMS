@@ -4,7 +4,7 @@
 // Requests that name local files outside the run's folders are refused here.
 import { spawn } from "node:child_process";
 import readline from "node:readline";
-import { decodePolicy, guardMessage } from "../src/mcp-guard.mjs";
+import { decodePolicy, guardLine } from "../src/mcp-guard.mjs";
 
 let policy;
 try {
@@ -21,6 +21,9 @@ if (!entrypoint) {
 
 const env = { ...process.env };
 delete env.OPENLMS_MCP_POLICY;
+// Every local path reaches the server only after the checks below, so a
+// course-scoped server may accept upload_file's file_path (compiled PDFs).
+env.OPENLMS_MCP_GUARDED = "1";
 const child = spawn(process.execPath, [entrypoint], { env, stdio: ["pipe", "pipe", "inherit"] });
 child.stdin.on("error", () => {});
 child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
@@ -40,8 +43,8 @@ input.on("line", (line) => {
     child.stdin.write(`${line}\n`); // let the server answer parse errors
     return;
   }
-  const { forward, reply } = guardMessage(policy, message);
-  if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
-  else child.stdin.write(`${JSON.stringify(forward)}\n`);
+  const { forward, replies } = guardLine(policy, message);
+  for (const reply of replies) process.stdout.write(`${JSON.stringify(reply)}\n`);
+  if (forward) child.stdin.write(`${JSON.stringify(forward)}\n`);
 });
 input.on("close", () => child.stdin.end());

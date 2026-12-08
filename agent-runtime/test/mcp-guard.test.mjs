@@ -6,6 +6,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { test } from "node:test";
 
+import { guardLine } from "../src/mcp-guard.mjs";
 import { openlmsMcpServer } from "../src/mcp.mjs";
 import { buildSandboxPolicy } from "../src/sandbox.mjs";
 
@@ -67,4 +68,50 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   } finally {
     child.kill();
   }
+});
+
+test("every call in a JSON-RPC batch is checked; allowed calls stay one batch", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-guard-batch-")));
+  const home = path.join(root, "home");
+  const facultyRoot = path.join(home, "Library", "OpenLMS", "faculty");
+  const materials = path.join(home, "Studies");
+  fs.mkdirSync(materials, { recursive: true });
+  const policy = buildSandboxPolicy({ workspace: path.join(facultyRoot, "courses", "course-1"), readRoots: [materials] }, { facultyRoot, home });
+  const call = (id, name, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+
+  const mixed = guardLine(policy, [
+    call(1, "upload_file", { course_id: 1, file_path: path.join(home, "secret.token") }),
+    call(2, "faculty_open_course", { course_id: 1, code: "X", title: "X", department: "X", materials: [home] }),
+    call(3, "upload_file", { course_id: 1, file_path: path.join(materials, "notes.pdf") }),
+    { jsonrpc: "2.0", id: 4, method: "tools/list" },
+  ]);
+  assert.deepEqual(mixed.replies.map((r) => [r.id, r.result.isError]), [[1, true], [2, true]]);
+  assert.deepEqual(mixed.forward.map((m) => m.id), [3, 4], "the rest still go on as a batch");
+
+  const clean = guardLine(policy, [{ jsonrpc: "2.0", id: 5, method: "tools/list" }]);
+  assert.ok(Array.isArray(clean.forward));
+  assert.deepEqual(clean.replies, []);
+  assert.equal(guardLine(policy, [call(6, "upload_file", { course_id: 1, file_path: "/etc/passwd" })]).forward, null);
+  const single = guardLine(policy, call(7, "list_modules", { course_id: 1 }));
+  assert.equal(single.forward.id, 7);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("the guard tells the MCP server its local paths are checked", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-guard-env-")));
+  const home = path.join(root, "home");
+  const facultyRoot = path.join(home, "faculty");
+  const policy = buildSandboxPolicy({ workspace: path.join(facultyRoot, "courses", "course-9") }, { facultyRoot, home });
+  const stub = path.join(root, "stub-env.mjs");
+  fs.writeFileSync(stub, `process.stdout.write(JSON.stringify({ guarded: process.env.OPENLMS_MCP_GUARDED ?? null, policy: process.env.OPENLMS_MCP_POLICY ?? null }) + "\\n");`);
+  const spec = openlmsMcpServer({ nodeBinary: process.execPath, mcpEntrypoint: stub, webUrl: "http://x", openlmsHome: home }, policy, { role: "course", scopedCourseId: 9 });
+  const seen = await new Promise((resolve) => {
+    const child = spawn(spec.command, spec.args, { env: spec.env, stdio: ["pipe", "pipe", "inherit"] });
+    readline.createInterface({ input: child.stdout }).once("line", (l) => {
+      child.kill();
+      resolve(JSON.parse(l));
+    });
+  });
+  assert.deepEqual(seen, { guarded: "1", policy: null });
+  fs.rmSync(root, { recursive: true, force: true });
 });

@@ -29,6 +29,7 @@ import {
   provisionCourseWorkspace,
   provisionDepartment,
   registerArtifactSource,
+  createProviderAdapter,
 } from "../src/index.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -278,6 +279,42 @@ test("separate course bots run concurrently while intra-course events serialize 
   assert.equal(peak, 2);
   assert.ok(timeline.indexOf("end:course-101:quiz.completed") < timeline.indexOf("start:course-101:submission.submitted"));
 
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("runtime provider turns go through the host's executor and fail loudly", async () => {
+  const tmp = makeTempDir();
+  const specs = [];
+  const orchestrator = new FacultyOrchestrator({
+    facultyRoot: path.join(tmp, "faculty"),
+    openlmsHome: tmp,
+    defaultProvider: "runtime",
+    autoDream: false,
+    initGit: false,
+    commitSnapshots: false,
+    providerFactory: (name) =>
+      createProviderAdapter(name, {
+        executor: async ({ spec }) => {
+          specs.push(spec);
+          return { status: "completed", output: "ok", sessionId: "s1" };
+        },
+      }),
+  });
+  const bot = orchestrator.registerCourse({ courseId: "7", title: "Probability" });
+  assert.equal(bot.provider.name, "runtime");
+  const result = await orchestrator.dispatchEvent({ courseId: "7", type: "quiz.completed", summary: "3/10" });
+  assert.equal(result.run.placeholder, false);
+  assert.match(specs[0].systemPrompt, /AI Professor for \*\*Probability\*\*/);
+  assert.match(specs[0].prompt, /via `openlms` MCP/);
+  await assert.rejects(
+    createProviderAdapter("runtime", { executor: async () => ({ status: "failed", error: "signed out" }) }).runTurn({
+      botId: "course-7",
+      workspace: bot.workspace,
+      policy: bot.workspace.policy,
+      prompt: "x",
+    }),
+    /signed out/,
+  );
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
