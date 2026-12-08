@@ -938,7 +938,6 @@
   var ACTIVITY_LABELS = {
     Announcement: 'Announcement',
     Conversation: 'Message',
-    Message: 'Notification',
     Submission: 'Feedback',
     DiscussionTopic: 'Discussion',
     DiscussionEntry: 'Discussion',
@@ -1013,6 +1012,17 @@
     return unread.sort(newestFirst).concat(read.sort(newestFirst))
   }
 
+  // Every page of the stream: the bell counts unread items of any age, so
+  // the list has to hold them all or some could never be marked read.
+  function loadAllActivity(page, items) {
+    return api('/api/v1/users/self/activity_stream?per_page=100&page=' + page).then(
+      function (batch) {
+        items = items.concat(batch)
+        return batch.length < 100 || page >= 10 ? items : loadAllActivity(page + 1, items)
+      },
+    )
+  }
+
   function loadActivity(popover, onChange) {
     popover.textContent = ''
     var items = []
@@ -1071,10 +1081,13 @@
       })
       return h('li', {class: unread ? 'is-unread' : 'is-read'}, [
         h('a', {href: item.html_url || '#'}, [
-          h('span', {
-            class: 'olc-activity-type',
-            text: ACTIVITY_LABELS[item.type] || item.type,
-          }),
+          // Plain notifications need no label; feedback, announcements etc. do.
+          item.type === 'Message'
+            ? null
+            : h('span', {
+                class: 'olc-activity-type',
+                text: ACTIVITY_LABELS[item.type] || item.type,
+              }),
           h('span', {class: 'olc-activity-title', text: title}),
           when
             ? h('span', {
@@ -1102,7 +1115,7 @@
       })
     }
 
-    api('/api/v1/users/self/activity_stream?per_page=50')
+    loadAllActivity(1, [])
       .then(function (data) {
         items = data
         render()

@@ -705,6 +705,11 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   font-weight: 600;
   line-height: 1.35;
 }
+/* No type label: the title sits beside the date. */
+.olc-activity-title:first-child {
+  grid-row: 1;
+  grid-column: 1;
+}
 /* Read notifications sink below the unread ones and fade. */
 .olc-activity .is-read a {
   opacity: 0.55;
