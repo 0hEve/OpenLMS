@@ -18,6 +18,7 @@
 
 import {useCallback} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
+import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Alert} from '@instructure/ui-alerts'
 import {Button} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
@@ -37,10 +38,11 @@ export function AiProvidersSettings() {
 
   return (
     <View as="div" maxWidth="52rem" data-testid="ai-providers-settings">
-      <Flex alignItems="center" margin="0 0 medium" gap="small">
-        <Flex.Item shouldGrow shouldShrink>
-          <Heading level="h1">{I18n.t('AI Providers')}</Heading>
-        </Flex.Item>
+      {/* The breadcrumb, account menu and tab already name the page. */}
+      <ScreenReaderContent>
+        <Heading level="h1">{I18n.t('AI Providers')}</Heading>
+      </ScreenReaderContent>
+      <Flex alignItems="center" justifyItems="end" margin="0 0 medium" gap="small">
         <Button
           size="small"
           renderIcon={<IconRefreshLine />}
