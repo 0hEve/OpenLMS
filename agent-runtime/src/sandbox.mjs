@@ -70,6 +70,31 @@ export function tooBroad(dir, home, { tmpdir = os.tmpdir() } = {}) {
   return secrets.some((s) => isInside(dir, s) || isInside(s, dir));
 }
 
+/** Validate one learner-supplied material folder against sandbox boundaries. */
+export function validateMaterialDir(raw, { home, facultyRoot, openlmsHome }) {
+  if (typeof raw !== "string" || !path.isAbsolute(raw)) {
+    throw new SandboxError(`material folder must be an absolute path: ${raw}`);
+  }
+  const dir = canonicalPath(raw);
+  let stat;
+  try {
+    stat = fs.statSync(dir);
+  } catch {
+    throw new SandboxError(`material folder does not exist: ${raw}`);
+  }
+  if (!stat.isDirectory()) throw new SandboxError(`material path is not a folder: ${raw}`);
+  if (
+    tooBroad(dir, home) ||
+    isInside(facultyRoot, dir) ||
+    isInside(dir, facultyRoot) ||
+    isInside(openlmsHome, dir) ||
+    isInside(dir, openlmsHome)
+  ) {
+    throw new SandboxError(`material folder is too broad to share with an agent: ${raw}`);
+  }
+  return dir;
+}
+
 /**
  * Validate and normalise a run's filesystem policy.
  * @param {{workspace: string, readRoots?: string[], writeRoots?: string[], internalReadRoots?: string[], mode?: "work"|"consult"}} input
@@ -90,32 +115,11 @@ export function buildSandboxPolicy(input, config) {
   if (!isInside(workspace, facultyRoot) || workspace === facultyRoot) {
     throw new SandboxError(`workspace must be a folder inside ${facultyRoot}`);
   }
-  if (mode === "work") fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
-  else if (!fs.existsSync(workspace)) fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
 
   const readRoots = [];
   for (const raw of input.readRoots || []) {
-    if (typeof raw !== "string" || !path.isAbsolute(raw)) {
-      throw new SandboxError(`material folder must be an absolute path: ${raw}`);
-    }
-    const dir = canonicalPath(raw);
-    let stat;
-    try {
-      stat = fs.statSync(dir);
-    } catch {
-      throw new SandboxError(`material folder does not exist: ${raw}`);
-    }
-    if (!stat.isDirectory()) throw new SandboxError(`material path is not a folder: ${raw}`);
-    // The faculty tree itself would expose other courses' private solution keys.
-    if (
-      tooBroad(dir, home) ||
-      isInside(facultyRoot, dir) ||
-      isInside(dir, facultyRoot) ||
-      isInside(openlmsHome, dir) ||
-      isInside(dir, openlmsHome)
-    ) {
-      throw new SandboxError(`material folder is too broad to share with an agent: ${raw}`);
-    }
+    const dir = validateMaterialDir(raw, { home, facultyRoot, openlmsHome });
     if (!readRoots.includes(dir)) readRoots.push(dir);
   }
 

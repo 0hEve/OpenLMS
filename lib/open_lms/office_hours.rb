@@ -21,13 +21,9 @@ require "fileutils"
 require "securerandom"
 
 module OpenLms
-  # Office hours state store: the learner's single persistent conversation with
-  # the Dean of Faculty (Chief of Staff).
-  #
-  # State lives outside the Dean's writable workspace in host-owned
-  # $OPENLMS_HOME/faculty/state/office-hours/session.json (guarded by flock,
-  # 0600, atomic rename), so the Dean can never bypass validation by editing
-  # session.json with its file tools.
+  # Host-owned state for the learner's single persistent Office Hours chat.
+  # Stored outside faculty/dean/ in faculty/state/office-hours/session.json
+  # (flock + atomic rename, 0600) so the Dean cannot edit its own state directly.
   class OfficeHours
     class Invalid < StandardError; end
 
@@ -40,17 +36,10 @@ module OpenLms
     MAX_TEXT = 20_000
     MAX_GOALS = 12
 
-    def self.home
-      ENV["OPENLMS_HOME"].presence || File.join(Dir.home, "Library", "Application Support", "OpenLMS")
-    end
-
-    def self.state_dir
-      File.join(home, "faculty", "state", "office-hours")
-    end
-
-    def self.legacy_file
-      File.join(home, "faculty", "office-hours", "session.json")
-    end
+    def self.home = ENV["OPENLMS_HOME"].presence || File.join(Dir.home, "Library", "Application Support", "OpenLMS")
+    def self.state_dir = File.join(home, "faculty", "state", "office-hours")
+    def self.legacy_file = File.join(home, "faculty", "office-hours", "session.json")
+    def self.today = (defined?(Time.zone) && Time.zone) ? Time.zone.today : Time.now.utc.to_date
 
     attr_reader :dir
 
@@ -59,15 +48,9 @@ module OpenLms
       @migrate_legacy = migrate_legacy
     end
 
-    def file
-      File.join(dir, "session.json")
-    end
+    def file = File.join(dir, "session.json")
+    def read = with_lock(File::LOCK_SH) { load }
 
-    def read
-      with_lock(File::LOCK_SH) { load }
-    end
-
-    # Read, change and write the state under one exclusive lock.
     def update
       with_lock(File::LOCK_EX) do
         state = load
@@ -91,60 +74,35 @@ module OpenLms
     end
 
     def blank_compaction
-      {
-        "summary" => nil,
-        "through" => nil,
-        "at" => nil,
-        "count" => 0,
-        "last_attempt_at" => nil,
-        "attempts" => 0,
-        "last_outcome" => nil
-      }
+      { "summary" => nil, "through" => nil, "at" => nil, "count" => 0, "last_attempt_at" => nil, "attempts" => 0, "last_outcome" => nil }
     end
 
     def blank_plan
-      {
-        "goals" => [],
-        "knowledge" => nil,
-        "availability" => nil,
-        "materials" => [],
-        "pace" => 1.0
-      }
+      { "goals" => [], "knowledge" => nil, "availability" => nil, "materials" => [], "pace" => 1.0 }
     end
 
     # --- learner side -------------------------------------------------------
 
     def self.message(role, text, extra = {})
-      {
-        "id" => "msg_#{SecureRandom.hex(6)}",
-        "role" => role,
-        "text" => text.to_s[0, MAX_TEXT],
-        "at" => Time.now.utc.iso8601
-      }.merge(extra)
+      { "id" => "msg_#{SecureRandom.hex(6)}", "role" => role, "text" => text.to_s[0, MAX_TEXT], "at" => Time.now.utc.iso8601 }.merge(extra)
     end
 
     def self.find_widget(state, widget_id)
-      state["messages"].each do |m|
-        (m["widgets"] || []).each { |w| return w if w["id"] == widget_id }
-      end
+      state["messages"].each { |m| (m["widgets"] || []).each { |w| return w if w["id"] == widget_id } }
       nil
     end
 
-    # Validates a learner's answer to a widget and returns [response, summary],
-    # where summary is the learner-visible chat line and the agent prompt.
     def self.normalize_response(widget, raw)
       raw = stringify(raw)
       case widget["kind"]
       when "choice"
-        ids = Array(raw["selected"]).map(&:to_s)
         options = widget["options"].index_by { |o| o["id"] }
-        ids &= options.keys
+        ids = (Array(raw["selected"]).map(&:to_s) & options.keys)
         ids = ids.first(1) unless widget["multiple"]
         other = raw["other"].to_s.strip[0, 2000]
         raise Invalid, "Pick an option." if ids.empty? && other.empty?
 
-        labels = ids.map { |id| options[id]["label"] }
-        labels << other if other.present?
+        labels = ids.map { |id| options[id]["label"] } + [other].compact_blank
         [{ "selected" => ids, "other" => other.presence }.compact, labels.join(", ")]
       when "quiz"
         answers = {}
@@ -174,18 +132,16 @@ module OpenLms
         summary = "#{format_hours(weekly)} a week: " + DAYS.filter_map { |d| "#{d.capitalize} #{format_hours(days[d])}" if days[d] }.join(", ")
         [{ "days" => days, "weekly_hours" => weekly }, summary]
       when "material"
-        if raw["skip"].to_s == "true"
-          [{ "skip" => true }, "Nothing for now, use the library"]
-        else
-          ref = raw["ref"].to_s.strip[0, 2000]
-          kind = material_kind(ref)
-          raise Invalid, "Paste a link (https://…) or a folder path (/… or ~/…)." unless kind
+        return [{ "skip" => true }, "Nothing for now, use the library"] if raw["skip"].to_s == "true"
 
-          ref = File.expand_path(ref) if kind == "folder"
-          raise Invalid, "That folder does not exist on this Mac." if kind == "folder" && !File.directory?(ref)
+        ref = raw["ref"].to_s.strip[0, 2000]
+        kind = material_kind(ref)
+        raise Invalid, "Paste a link (https://…) or a folder path (/… or ~/…)." unless kind
 
-          [{ "kind" => kind, "ref" => ref }, ref]
-        end
+        ref = File.expand_path(ref) if kind == "folder"
+        raise Invalid, "That folder does not exist on this Mac." if kind == "folder" && !File.directory?(ref)
+
+        [{ "kind" => kind, "ref" => ref }, ref]
       when "proposal"
         decision = raw["decision"].to_s
         raise Invalid, "Unknown decision." unless %w[approve change].include?(decision)
@@ -206,9 +162,8 @@ module OpenLms
     end
 
     def self.format_hours(value)
-      value = value.to_f
-      value = value.to_i if (value % 1).zero?
-      "#{value} h"
+      v = value.to_f
+      "#{(v % 1).zero? ? v.to_i : v} h"
     end
 
     # --- agent side (MCP) ---------------------------------------------------
@@ -238,86 +193,63 @@ module OpenLms
       widget.compact.merge("response" => nil)
     end
 
-    # Merge the Dean's update into the plan. Supports both multi-goal `goals`
-    # and shorthand `goal` / `path` / `stage`. Projection is never stored—it is
-    # derived dynamically from availability, pace, and syllabus_hours.
     def self.merge_plan(plan, raw)
       raw = stringify(raw)
       plan = normalize_plan(plan)
 
-      if raw.key?("goals")
-        plan["goals"] = Array(raw["goals"]).first(MAX_GOALS).map.with_index { |g, i| normalize_goal(g, i) }
-      end
-
-      if raw.key?("goal") || raw.key?("path") || raw.key?("stage")
-        target = active_goal(plan)
-        if raw.key?("goal")
-          g = raw["goal"] || {}
-          if g.blank?
-            plan["goals"].delete(target) if target
-            target = nil
-          else
-            if target.nil?
-              target = { "id" => short(g["id"], 60) || "goal_#{plan["goals"].length + 1}", "stage" => "intake", "path" => [] }
-              plan["goals"] << target
-            end
-            target["id"] = short(g["id"], 60) || target["id"]
-            target["text"] = short!(g["text"], 1000, "goal text")
-            target["breadth"] = enum(g["breadth"], %w[broad focused specific]) if g.key?("breadth")
-            target["summary"] = short(g["summary"], 1000) if g.key?("summary")
-            target.compact!
-          end
-        end
-        if raw.key?("path")
-          target ||= begin
-            g = { "id" => "goal_#{plan["goals"].length + 1}", "text" => "Learning plan", "stage" => "planning", "path" => [] }
-            plan["goals"] << g
-            g
-          end
-          target["path"] = Array(raw["path"]).first(30).map { |c| course(c) }
-        end
-        if raw.key?("stage") && target
-          target["stage"] = enum(raw["stage"], GOAL_STAGES) || target["stage"]
-        end
-      end
+      plan["goals"] = Array(raw["goals"]).first(MAX_GOALS).map.with_index { |g, i| normalize_goal(g, i) } if raw.key?("goals")
+      apply_goal_shorthand!(plan, raw) if raw.key?("goal") || raw.key?("path") || raw.key?("stage")
 
       if raw.key?("knowledge")
         k = raw["knowledge"] || {}
         plan["knowledge"] = k.blank? ? nil : { "summary" => short(k["summary"], 1000), "strengths" => strings(k["strengths"]), "gaps" => strings(k["gaps"]), "evidence" => short(k["evidence"], 500) }.compact
       end
-
       if raw.key?("materials")
         plan["materials"] = Array(raw["materials"]).first(20).map do |m|
           ref = short!(m["ref"], 2000, "material ref")
           { "kind" => enum(m["kind"], %w[folder url library]) || material_kind(ref) || "library", "ref" => ref, "label" => short(m["label"], 200), "status" => enum(m["status"], %w[linked reading read refused]) || "linked", "note" => short(m["note"], 500) }.compact
         end
       end
-
       if raw.key?("pace")
         pace = raw["pace"].to_f
         raise Invalid, "pace must be between 0.5 and 2.0" unless pace.between?(0.5, 2.0)
 
         plan["pace"] = pace.round(2)
       end
-
       plan.delete("projection")
       plan
     end
 
-    # Lift legacy v1 single-goal plans into the v2 multi-goal shape.
+    def self.apply_goal_shorthand!(plan, raw)
+      target = active_goal(plan)
+      if raw.key?("goal")
+        g = raw["goal"] || {}
+        if g.blank?
+          plan["goals"].delete(target) if target
+          target = nil
+        else
+          target ||= { "id" => short(g["id"], 60) || "goal_#{plan["goals"].length + 1}", "stage" => "intake", "path" => [] }.tap { |n| plan["goals"] << n }
+          target.merge!(
+            "id" => short(g["id"], 60) || target["id"],
+            "text" => short!(g["text"], 1000, "goal text"),
+            "breadth" => g.key?("breadth") ? enum(g["breadth"], %w[broad focused specific]) : target["breadth"],
+            "summary" => g.key?("summary") ? short(g["summary"], 1000) : target["summary"]
+          ).compact!
+        end
+      end
+      if raw.key?("path")
+        target ||= { "id" => "goal_#{plan["goals"].length + 1}", "text" => "Learning plan", "stage" => "planning", "path" => [] }.tap { |n| plan["goals"] << n }
+        target["path"] = Array(raw["path"]).first(30).map { |c| course(c) }
+      end
+      target["stage"] = enum(raw["stage"], GOAL_STAGES) || target["stage"] if raw.key?("stage") && target
+    end
+
     def self.normalize_plan(raw)
       plan = (raw || {}).deep_dup
       goals = Array(plan["goals"])
       if goals.empty? && (plan["goal"].present? || Array(plan["path"]).any?)
         g = plan["goal"] || {}
-        goals = [{
-          "id" => short(g["id"], 60) || "goal_1",
-          "text" => short(g["text"], 1000) || "Learning plan",
-          "breadth" => enum(g["breadth"], %w[broad focused specific]),
-          "summary" => short(g["summary"], 1000),
-          "stage" => enum(plan["stage"], GOAL_STAGES) || "intake",
-          "path" => Array(plan["path"]).map { |c| course(c) }
-        }.compact]
+        goals = [{ "id" => short(g["id"], 60) || "goal_1", "text" => short(g["text"], 1000) || "Learning plan", "breadth" => enum(g["breadth"], %w[broad focused specific]), "summary" => short(g["summary"], 1000), "stage" => enum(plan["stage"], GOAL_STAGES) || "intake", "path" => Array(plan["path"]).map { |c| course(c) } }.compact]
       end
       {
         "goals" => goals,
@@ -333,125 +265,53 @@ module OpenLms
       goals.reverse.find { |g| g["stage"] != "completed" } || goals.last
     end
 
-    # Derived projection: computed on read from syllabus_hours (preferring live
-    # course state from the faculty roster when course_id exists), weekly
-    # availability, and pace. Never persisted, so availability/hours changes
-    # never leave a stale finish date.
-    def self.today
-      (defined?(Time.zone) && Time.zone) ? Time.zone.today : Time.now.utc.to_date
-    end
-
+    # Derived on read from syllabus_hours (preferring live roster hours), availability, and pace.
     def self.compute_projection(plan, roster: nil, today: self.today)
       plan = normalize_plan(plan)
-      roster_hours = {}
-      Array(roster && roster["courses"]).each do |c|
-        cid = c["course_id"].to_i
-        hrs = c["syllabus_hours"].to_f
-        roster_hours[cid] = hrs if cid.positive? && hrs.positive?
+      roster_hours = Array(roster && roster["courses"]).each_with_object({}) do |c, h|
+        h[c["course_id"].to_i] = c["syllabus_hours"].to_f if c["course_id"].to_i.positive? && c["syllabus_hours"].to_f.positive?
       end
-
-      open_courses = plan["goals"]
-                     .reject { |g| g["stage"] == "completed" }
-                     .flat_map { |g| Array(g["path"]) }
-                     .reject { |c| c["status"] == "placed" }
-
-      effective_hours = open_courses.map do |c|
-        cid = c["course_id"].to_i
-        (cid.positive? && roster_hours[cid]) || c["syllabus_hours"].to_f
-      end
-
-      open_count = open_courses.length
-      drafted = effective_hours.count(&:positive?)
-      total_hours = effective_hours.sum.round(1)
+      open = plan["goals"].reject { |g| g["stage"] == "completed" }.flat_map { |g| Array(g["path"]) }.reject { |c| c["status"] == "placed" }
+      hours = open.map { |c| roster_hours[c["course_id"].to_i] || c["syllabus_hours"].to_f }
+      open_count = open.length
+      drafted = hours.count(&:positive?)
+      total = hours.sum.round(1)
       pace = (plan["pace"] || 1.0).to_f.clamp(0.5, 2.0)
+      base = { "finish_on" => nil, "total_hours" => total, "pace" => pace, "drafted" => drafted, "open_count" => open_count }
 
-      if open_count.zero?
-        return {
-          "finish_on" => nil,
-          "total_hours" => 0.0,
-          "pace" => pace,
-          "drafted" => 0,
-          "open_count" => 0,
-          "pending_reason" => "Appears once the faculty has drafted your syllabi."
-        }
-      end
+      return base.merge("pending_reason" => "Appears once the faculty has drafted your syllabi.") if open_count.zero?
+      return base.merge("pending_reason" => "Appears once the faculty has drafted every syllabus (#{drafted} of #{open_count} so far).") if drafted < open_count
 
-      if drafted < open_count
-        return {
-          "finish_on" => nil,
-          "total_hours" => total_hours,
-          "pace" => pace,
-          "drafted" => drafted,
-          "open_count" => open_count,
-          "pending_reason" => "Appears once the faculty has drafted every syllabus (#{drafted} of #{open_count} so far)."
-        }
-      end
-
-      avail = plan["availability"]
-      days_map = (avail && avail["days"]).is_a?(Hash) ? avail["days"] : {}
+      days_map = plan.dig("availability", "days").is_a?(Hash) ? plan["availability"]["days"] : {}
       weekly = days_map.values.sum(&:to_f).round(2)
-      if weekly <= 0
-        return {
-          "finish_on" => nil,
-          "total_hours" => total_hours,
-          "pace" => pace,
-          "drafted" => drafted,
-          "open_count" => open_count,
-          "pending_reason" => "Share your weekly study hours to project a finish date."
-        }
-      end
+      return base.merge("pending_reason" => "Share your weekly study hours to project a finish date.") if weekly <= 0
 
-      remaining = (total_hours * pace).round(2)
-      full_weeks = (remaining / weekly).floor
-      # Keep at least one week to walk day-by-day so the final study day is exact.
-      skip_weeks = [full_weeks - 1, 0].max
+      remaining = (total * pace).round(2)
+      skip_weeks = [(remaining / weekly).floor - 1, 0].max
       remaining -= skip_weeks * weekly
       cursor = today + (skip_weeks * 7)
-
-      # Walk forward from tomorrow (or end of skipped weeks) to find exact finish day.
       366.times do
         cursor += 1
-        hours_today = days_map[WDAY_KEYS[cursor.wday]].to_f
-        next unless hours_today.positive?
+        h = days_map[WDAY_KEYS[cursor.wday]].to_f
+        next unless h.positive?
 
-        remaining -= hours_today
+        remaining -= h
         break if remaining <= 1e-6
       end
-
-      {
-        "finish_on" => cursor.iso8601,
-        "total_hours" => total_hours,
-        "effective_hours" => (total_hours * pace).round(1),
-        "pace" => pace,
-        "drafted" => drafted,
-        "open_count" => open_count,
-        "pending_reason" => nil
-      }
+      base.merge("finish_on" => cursor.iso8601, "effective_hours" => (total * pace).round(1), "pending_reason" => nil)
     end
 
-    # Decorate plan for API/UI/prompt with derived projection + live roster hours.
     def self.present_plan(plan, roster: nil, today: self.today)
       normalized = normalize_plan(plan)
-      roster_by_id = Array(roster && roster["courses"]).index_by { |c| c["course_id"].to_i }
-      enriched_goals = normalized["goals"].map do |g|
+      by_id = Array(roster && roster["courses"]).index_by { |c| c["course_id"].to_i }
+      goals = normalized["goals"].map do |g|
         path = Array(g["path"]).map do |c|
-          cid = c["course_id"].to_i
-          live = cid.positive? ? roster_by_id[cid] : nil
-          next c unless live
-
-          c.merge(
-            "syllabus_hours" => live["syllabus_hours"] || c["syllabus_hours"],
-            "department" => live["department_name"] || c["department"],
-            "runtime_state" => live["state"],
-            "status_note" => live["status_note"]
-          ).compact
+          live = c["course_id"].to_i.positive? ? by_id[c["course_id"].to_i] : nil
+          live ? c.merge("syllabus_hours" => live["syllabus_hours"] || c["syllabus_hours"], "department" => live["department_name"] || c["department"], "runtime_state" => live["state"], "status_note" => live["status_note"]).compact : c
         end
         g.merge("path" => path)
       end
-      normalized.merge(
-        "goals" => enriched_goals,
-        "projection" => compute_projection(normalized, roster:, today:)
-      )
+      normalized.merge("goals" => goals, "projection" => compute_projection(normalized, roster:, today:))
     end
 
     def self.normalize_goal(raw, index = 0)
@@ -486,26 +346,11 @@ module OpenLms
       items.each_with_index.map { |item, i| yield(stringify(item), i) }
     end
 
-    # Params, hashes and nil alike, with string keys.
-    def self.stringify(raw)
-      (raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw.to_h).deep_stringify_keys
-    end
-
-    def self.strings(value)
-      Array(value).map { |s| short(s, 200) }.compact_blank.first(20)
-    end
-
-    def self.enum(value, allowed)
-      allowed.include?(value.to_s) ? value.to_s : nil
-    end
-
-    def self.short(value, max)
-      value.nil? ? nil : value.to_s.strip[0, max].presence
-    end
-
-    def self.short!(value, max, name)
-      short(value, max) || raise(Invalid, "#{name} is required")
-    end
+    def self.stringify(raw) = (raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw.to_h).deep_stringify_keys
+    def self.strings(value) = Array(value).map { |s| short(s, 200) }.compact_blank.first(20)
+    def self.enum(value, allowed) = allowed.include?(value.to_s) ? value.to_s : nil
+    def self.short(value, max) = value.nil? ? nil : value.to_s.strip[0, max].presence
+    def self.short!(value, max, name) = short(value, max) || raise(Invalid, "#{name} is required")
 
     private
 
@@ -513,42 +358,31 @@ module OpenLms
       maybe_migrate_legacy!
       return blank unless File.exist?(file)
 
-      state = JSON.parse(File.read(file))
-      merged = blank.merge(state)
-      merged["plan"] = self.class.normalize_plan(merged["plan"])
-      merged["compaction"] = blank_compaction.merge(merged["compaction"] || {})
-      merged
+      state = blank.merge(JSON.parse(File.read(file)))
+      state["plan"] = self.class.normalize_plan(state["plan"])
+      state["compaction"] = blank_compaction.merge(state["compaction"] || {})
+      state
     rescue JSON::ParserError
       blank
     end
 
     def maybe_migrate_legacy!
-      return unless @migrate_legacy && !File.exist?(file)
-
-      legacy = self.class.legacy_file
-      return unless File.exist?(legacy)
+      return unless @migrate_legacy && !File.exist?(file) && File.exist?(self.class.legacy_file)
 
       FileUtils.mkdir_p(dir, mode: 0o700)
-      raw = JSON.parse(File.read(legacy))
-      # Old provider sessions belong to faculty/office-hours/ cwd; clear so the
-      # Dean starts cleanly in faculty/dean/ with transcript context.
+      raw = JSON.parse(File.read(self.class.legacy_file))
       raw["session"] = nil
       raw["run"] = nil if raw["run"].is_a?(Hash) && %w[starting queued running].include?(raw["run"]["status"])
       File.write(file, JSON.generate(raw), perm: 0o600)
 
-      # Copy legacy workspace files (placement/answers*.md, syllabi/, etc.) into
-      # faculty/dean/ without overwriting existing files.
-      legacy_dir = File.dirname(legacy)
+      legacy_dir = File.dirname(self.class.legacy_file)
       dean_dir = File.join(self.class.home, "faculty", "dean")
       FileUtils.mkdir_p(dean_dir, mode: 0o700)
       Dir.children(legacy_dir).each do |entry|
         next if %w[session.json .lock archive].include?(entry)
 
-        src = File.join(legacy_dir, entry)
         dst = File.join(dean_dir, entry)
-        next if File.exist?(dst)
-
-        FileUtils.cp_r(src, dst)
+        FileUtils.cp_r(File.join(legacy_dir, entry), dst) unless File.exist?(dst)
       end
     rescue JSON::ParserError, SystemCallError
       nil
@@ -559,8 +393,7 @@ module OpenLms
         overflow = state["messages"].shift(state["messages"].length - MAX_MESSAGES)
         archive_dir = File.join(dir, "archive")
         FileUtils.mkdir_p(archive_dir, mode: 0o700)
-        archive_file = File.join(archive_dir, "messages-#{Time.now.utc.strftime("%Y%m%dT%H%M%S")}.jsonl")
-        File.open(archive_file, "a", 0o600) do |f|
+        File.open(File.join(archive_dir, "messages-#{Time.now.utc.strftime("%Y%m%dT%H%M%S")}.jsonl"), "a", 0o600) do |f|
           overflow.each { |m| f.puts(JSON.generate(m)) }
         end
       end

@@ -17,25 +17,30 @@
   }
 }
 
+.oh-chat,
+.oh-panel {
+  border: 1px solid #d5dbe1;
+  border-radius: 8px;
+  background: #fff;
+}
+
 .oh-chat {
   display: flex;
   flex-direction: column;
   min-height: calc(100vh - 150px);
   max-height: calc(100vh - 120px);
-  border: 1px solid #d5dbe1;
-  border-radius: 8px;
-  background: #fff;
   overflow: hidden;
 }
 
 .oh-chat-head {
-  padding: 0.9rem 1.15rem;
+  padding: 0.85rem 1.15rem;
   border-bottom: 1px solid #e6ebef;
 }
 
-.oh-chat-head h2 {
-  margin: 0 0 0.15rem;
-  font-size: 1.05rem;
+.oh-chat-head h2,
+.oh-panel-head h2 {
+  margin: 0;
+  font-size: 1rem;
   font-weight: 700;
 }
 
@@ -59,7 +64,6 @@
   align-self: flex-end;
   justify-content: flex-end;
 }
-
 .oh-msg.is-dean {
   align-self: flex-start;
 }
@@ -79,13 +83,20 @@
   margin-top: 0.15rem;
 }
 
-.oh-msg-body {
+.oh-msg-body,
+.oh-panel,
+.oh-section,
+.oh-goals,
+.oh-depts,
+.oh-finish-date {
   display: flex;
   flex-direction: column;
+}
+
+.oh-msg-body {
   gap: 0.45rem;
   min-width: 0;
 }
-
 .oh-who {
   font-size: 0.78rem;
   font-weight: 600;
@@ -146,12 +157,10 @@
   font-size: 0.85rem;
   color: #556572;
 }
-
 .oh-dots {
   display: inline-flex;
   gap: 3px;
 }
-
 .oh-dots i {
   width: 5px;
   height: 5px;
@@ -159,11 +168,9 @@
   background: #556572;
   animation: oh-pulse 1.2s infinite ease-in-out;
 }
-
 .oh-dots i:nth-child(2) {
   animation-delay: 0.2s;
 }
-
 .oh-dots i:nth-child(3) {
   animation-delay: 0.4s;
 }
@@ -183,7 +190,6 @@
   align-self: flex-start;
   padding-left: 2.4rem;
 }
-
 .oh-suggest {
   padding: 0 1.15rem 0.75rem;
 }
@@ -201,29 +207,33 @@
   flex: 1;
   min-width: 0;
 }
-
 .oh-widget {
   margin-top: 0.25rem;
 }
-
 .oh-card {
   background: #fff;
 }
 
-.oh-quiz-meta {
+.oh-quiz-meta,
+.oh-section-head,
+.oh-path-row,
+.oh-dept-list li,
+.oh-proposal li {
   display: flex;
   justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.35rem;
+  align-items: center;
+  gap: 0.5rem;
 }
 
+.oh-quiz-meta {
+  margin-bottom: 0.35rem;
+}
 .oh-quiz-bar {
   height: 4px;
   border-radius: 999px;
   background: #e6ebef;
   overflow: hidden;
 }
-
 .oh-quiz-bar i {
   display: block;
   height: 100%;
@@ -235,7 +245,6 @@
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
   gap: 0.5rem;
 }
-
 .oh-day {
   padding: 0.45rem 0.55rem;
   border: 1px solid #e1e6eb;
@@ -244,7 +253,6 @@
   flex-direction: column;
   gap: 0.35rem;
 }
-
 .oh-day.is-on {
   border-color: #0374b5;
   background: #f5fafe;
@@ -261,110 +269,57 @@
   border-top: 1px solid #edf1f4;
 }
 
-.oh-proposal {
-  margin: 0;
-  padding-left: 1.25rem;
+.oh-proposal,
+.oh-path-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-}
-
-.oh-proposal li {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.75rem;
-  align-items: flex-start;
+  gap: 0.45rem;
 }
 
 .oh-panel {
-  border: 1px solid #d5dbe1;
-  border-radius: 8px;
-  background: #fff;
   padding: 1rem;
-  display: flex;
-  flex-direction: column;
   gap: 1rem;
 }
-
-.oh-panel-head h2 {
-  margin: 0 0 0.15rem;
-  font-size: 1rem;
-  font-weight: 700;
-}
-
 .oh-section {
   border-top: 1px solid #edf1f4;
   padding-top: 0.85rem;
-  display: flex;
-  flex-direction: column;
   gap: 0.5rem;
 }
-
 .oh-section-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
   font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: #556572;
 }
-
 .oh-goals {
-  display: flex;
-  flex-direction: column;
   gap: 0.85rem;
 }
-
-.oh-path-list {
-  margin: 0.45rem 0 0;
-  padding-left: 1.15rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-}
-
-.oh-path-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.4rem;
-}
-
 .oh-path-code {
   font-weight: 600;
   font-size: 0.88rem;
 }
-
 .oh-path-title {
   font-size: 0.85rem;
   color: #2d3b45;
 }
-
 .oh-finish.is-set {
   background: #f5fafe;
   border-radius: 6px;
   padding: 0.75rem;
   border-top: none;
 }
-
 .oh-finish-date {
-  display: flex;
-  flex-direction: column;
   gap: 0.15rem;
 }
-
 .oh-finish-date strong {
   font-size: 1.05rem;
 }
-
 .oh-depts {
-  display: flex;
-  flex-direction: column;
   gap: 0.65rem;
 }
-
 .oh-dept-list,
 .oh-assignments {
   list-style: none;
@@ -373,12 +328,5 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
-}
-
-.oh-dept-list li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.4rem;
   font-size: 0.88rem;
 }

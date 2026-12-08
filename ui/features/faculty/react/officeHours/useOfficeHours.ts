@@ -17,28 +17,52 @@
  */
 
 import {useCallback, useEffect, useState} from 'react'
-import {
-  answerWidget,
-  cancelTurn,
-  fetchOfficeHours,
-  OfficeHoursError,
-  retryTurn,
-  sendText,
-} from './api'
+import doFetchApi, {FetchApiError} from '@canvas/do-fetch-api-effect'
 import type {OfficeHoursState, WidgetResponse} from './types'
 
+const BASE = '/faculty/office_hours'
 const ACTIVE_POLL_MS = 1200
 const BACKGROUND_POLL_MS = 5000
 
-export function isThinking(state: OfficeHoursState | null) {
-  return !!state?.run && ['starting', 'queued', 'running'].includes(state.run.status)
+export class OfficeHoursError extends Error {
+  status: number
+  code?: string
+  state?: OfficeHoursState
+
+  constructor(message: string, status: number, code?: string, state?: OfficeHoursState) {
+    super(message)
+    this.status = status
+    this.code = code
+    this.state = state
+  }
 }
 
-export function hasActiveAssignments(state: OfficeHoursState | null) {
-  return (
-    state?.faculty?.assignments?.some(a => a.status === 'queued' || a.status === 'running') ?? false
-  )
+async function call(path: string, method = 'GET', body?: object): Promise<OfficeHoursState> {
+  try {
+    const {json} = await doFetchApi<OfficeHoursState>({path: `${BASE}${path}`, method, body})
+    return json as OfficeHoursState
+  } catch (error) {
+    if (error instanceof FetchApiError) {
+      let parsed: {error?: string; code?: string; state?: OfficeHoursState} = {}
+      try {
+        parsed = await error.response.json()
+      } catch {}
+      throw new OfficeHoursError(
+        parsed.error || error.message,
+        error.response.status,
+        parsed.code,
+        parsed.state,
+      )
+    }
+    throw error
+  }
 }
+
+export const isThinking = (state: OfficeHoursState | null) =>
+  !!state?.run && ['starting', 'queued', 'running'].includes(state.run.status)
+
+export const hasActiveAssignments = (state: OfficeHoursState | null) =>
+  state?.faculty?.assignments?.some(a => a.status === 'queued' || a.status === 'running') ?? false
 
 export type OfficeHoursHook = {
   state: OfficeHoursState | null
@@ -51,11 +75,6 @@ export type OfficeHoursHook = {
   cancel: () => Promise<void>
 }
 
-/**
- * Office hours state, polled at 1.2s while the Dean is answering and at 5s
- * while delegated Course Professor assignments are still in flight (so
- * report-resume turns land automatically).
- */
 export function useOfficeHours(): OfficeHoursHook {
   const [state, setState] = useState<OfficeHoursState | null>(null)
   const [loading, setLoading] = useState(true)
@@ -75,7 +94,7 @@ export function useOfficeHours(): OfficeHoursHook {
   }, [])
 
   useEffect(() => {
-    run(fetchOfficeHours).finally(() => setLoading(false))
+    run(() => call('')).finally(() => setLoading(false))
   }, [run])
 
   const [misses, setMisses] = useState(0)
@@ -84,13 +103,12 @@ export function useOfficeHours(): OfficeHoursHook {
 
   useEffect(() => {
     if (!thinking && !background) return undefined
-    const baseMs = thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS
     const timer = setTimeout(
       async () => {
-        const ok = await run(fetchOfficeHours)
+        const ok = await run(() => call(''))
         setMisses(m => (ok ? 0 : m + 1))
       },
-      baseMs * Math.min(2 ** misses, 8),
+      (thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS) * Math.min(2 ** misses, 8),
     )
     return () => clearTimeout(timer)
   }, [state, thinking, background, misses, run])
@@ -112,13 +130,14 @@ export function useOfficeHours(): OfficeHoursHook {
     loading,
     sending,
     error,
-    send: text => act(() => sendText(text)),
-    answer: (widgetId, response) => act(() => answerWidget(widgetId, response)),
+    send: text => act(() => call('/messages', 'POST', {text})),
+    answer: (widgetId, response) =>
+      act(() => call('/messages', 'POST', {widget_id: widgetId, response})),
     retry: async () => {
-      await act(retryTurn)
+      await act(() => call('/retry', 'POST'))
     },
     cancel: async () => {
-      await act(cancelTurn)
+      await act(() => call('/cancel', 'POST'))
     },
   }
 }

@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {useState} from 'react'
+import {type ReactNode, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
@@ -42,17 +42,24 @@ import {
 } from './types'
 
 const I18n = createI18nScope('faculty')
+const interact = (off: boolean): 'disabled' | 'enabled' => (off ? 'disabled' : 'enabled')
 
 type Answer = (response: WidgetResponse) => void
 type Props<W> = {widget: W; disabled: boolean; onAnswer: Answer}
 
-export function formatHours(value: number) {
-  const rounded = Math.round(value * 10) / 10
-  return I18n.t('%{hours} h', {hours: rounded})
+function Card({children}: {children: ReactNode}) {
+  return (
+    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+      {children}
+    </View>
+  )
 }
 
+export const formatHours = (value: number) =>
+  I18n.t('%{hours} h', {hours: Math.round(value * 10) / 10})
+
 export function dayLabel(day: DayKey) {
-  const labels: Record<DayKey, string> = {
+  return {
     mon: I18n.t('Mon'),
     tue: I18n.t('Tue'),
     wed: I18n.t('Wed'),
@@ -60,33 +67,29 @@ export function dayLabel(day: DayKey) {
     fri: I18n.t('Fri'),
     sat: I18n.t('Sat'),
     sun: I18n.t('Sun'),
-  }
-  return labels[day]
+  }[day]
 }
 
 export function StatusPill({status}: {status: CourseStatus}) {
-  const meta: Record<CourseStatus, {label: string; color: 'success' | 'warning' | 'info'}> = {
-    placed: {label: I18n.t('Placed out'), color: 'success'},
-    review: {label: I18n.t('Review'), color: 'warning'},
-    full: {label: I18n.t('Full course'), color: 'info'},
-  }
-  const {label, color} = meta[status]
+  const {label, color} = {
+    placed: {label: I18n.t('Placed out'), color: 'success' as const},
+    review: {label: I18n.t('Review'), color: 'warning' as const},
+    full: {label: I18n.t('Full course'), color: 'info' as const},
+  }[status]
   return <Pill color={color}>{label}</Pill>
 }
 
 function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
   const [selected, setSelected] = useState<string[]>([])
   const [other, setOther] = useState('')
-  const canContinue = selected.length > 0 || other.trim().length > 0
+  const desc = <ScreenReaderContent>{widget.title || I18n.t('Options')}</ScreenReaderContent>
 
   return (
-    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+    <Card>
       {widget.multiple ? (
         <CheckboxGroup
           name={`choice-${widget.id}`}
-          description={
-            <ScreenReaderContent>{widget.title || I18n.t('Options')}</ScreenReaderContent>
-          }
+          description={desc}
           value={selected}
           disabled={disabled}
           onChange={vals => setSelected(vals.map(String))}
@@ -98,9 +101,7 @@ function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
       ) : (
         <RadioInputGroup
           name={`choice-${widget.id}`}
-          description={
-            <ScreenReaderContent>{widget.title || I18n.t('Options')}</ScreenReaderContent>
-          }
+          description={desc}
           value={selected[0] ?? ''}
           disabled={disabled}
           onChange={(_e, val) => setSelected([String(val)])}
@@ -120,32 +121,33 @@ function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
             <TextInput
               renderLabel={<ScreenReaderContent>{I18n.t('Something else')}</ScreenReaderContent>}
               value={other}
-              interaction={disabled ? 'disabled' : 'enabled'}
+              interaction={interact(disabled)}
               placeholder={I18n.t('Something else…')}
-              onChange={(_e, value) => setOther(value)}
+              onChange={(_e, v) => setOther(v)}
             />
           </Flex.Item>
         )}
         <Button
           size="small"
           color="primary"
-          interaction={disabled || !canContinue ? 'disabled' : 'enabled'}
+          interaction={interact(disabled || (!selected.length && !other.trim()))}
           onClick={() => onAnswer({selected, other})}
         >
           {I18n.t('Continue')}
         </Button>
       </Flex>
-    </View>
+    </Card>
   )
 }
 
 function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
-  const [picked, setPicked] = useState<string>('')
+  const [picked, setPicked] = useState('')
   const [text, setText] = useState('')
   const q = widget.questions[index]
   const total = widget.questions.length
+  const nextLabel = index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')
 
   const record = (value: number | string) => {
     const next = {...answers, [q.id]: value}
@@ -157,7 +159,7 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
   }
 
   return (
-    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+    <Card>
       <div className="oh-quiz-meta">
         <Text size="small" color="secondary">
           {I18n.t('Question %{n} of %{total}', {n: index + 1, total})}
@@ -175,80 +177,54 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
         <Text weight="bold">{q.prompt}</Text>
       </View>
       {q.options?.length ? (
-        <>
-          <RadioInputGroup
-            name={`quiz-${widget.id}-${q.id}`}
-            description={<ScreenReaderContent>{q.prompt}</ScreenReaderContent>}
-            value={picked}
-            disabled={disabled}
-            onChange={(_e, val) => setPicked(String(val))}
-          >
-            {q.options.map((option, i) => (
-              <RadioInput
-                key={`${q.id}-${i}`}
-                value={String(i)}
-                label={`${String.fromCharCode(65 + i)}. ${option}`}
-              />
-            ))}
-          </RadioInputGroup>
-          <Flex gap="small" alignItems="center" justifyItems="space-between" margin="small 0 0">
-            <CondensedButton
-              size="small"
-              interaction={disabled ? 'disabled' : 'enabled'}
-              onClick={() => record('unsure')}
-            >
-              {I18n.t('I don’t know yet')}
-            </CondensedButton>
-            <Button
-              size="small"
-              color="primary"
-              interaction={disabled || picked === '' ? 'disabled' : 'enabled'}
-              onClick={() => record(Number(picked))}
-            >
-              {index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')}
-            </Button>
-          </Flex>
-        </>
+        <RadioInputGroup
+          name={`quiz-${widget.id}-${q.id}`}
+          description={<ScreenReaderContent>{q.prompt}</ScreenReaderContent>}
+          value={picked}
+          disabled={disabled}
+          onChange={(_e, val) => setPicked(String(val))}
+        >
+          {q.options.map((opt, i) => (
+            <RadioInput
+              key={`${q.id}-${i}`}
+              value={String(i)}
+              label={`${String.fromCharCode(65 + i)}. ${opt}`}
+            />
+          ))}
+        </RadioInputGroup>
       ) : (
-        <>
-          <form
-            onSubmit={e => {
+        <TextInput
+          renderLabel={<ScreenReaderContent>{I18n.t('Your answer')}</ScreenReaderContent>}
+          value={text}
+          interaction={interact(disabled)}
+          placeholder={I18n.t('Your answer')}
+          onChange={(_e, v) => setText(v)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && text.trim()) {
               e.preventDefault()
-              if (text.trim()) record(text.trim())
-            }}
-          >
-            <Flex gap="small" alignItems="end">
-              <Flex.Item shouldGrow shouldShrink>
-                <TextInput
-                  renderLabel={<ScreenReaderContent>{I18n.t('Your answer')}</ScreenReaderContent>}
-                  value={text}
-                  interaction={disabled ? 'disabled' : 'enabled'}
-                  placeholder={I18n.t('Your answer')}
-                  onChange={(_e, value) => setText(value)}
-                />
-              </Flex.Item>
-              <Button
-                size="small"
-                color="primary"
-                type="submit"
-                interaction={disabled || !text.trim() ? 'disabled' : 'enabled'}
-              >
-                {index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')}
-              </Button>
-            </Flex>
-          </form>
-          <View as="div" margin="small 0 0">
-            <CondensedButton
-              size="small"
-              interaction={disabled ? 'disabled' : 'enabled'}
-              onClick={() => record('unsure')}
-            >
-              {I18n.t('I don’t know yet')}
-            </CondensedButton>
-          </View>
-        </>
+              record(text.trim())
+            }
+          }}
+        />
       )}
-    </View>
+      <Flex gap="small" alignItems="center" justifyItems="space-between" margin="small 0 0">
+        <CondensedButton
+          size="small"
+          interaction={interact(disabled)}
+          onClick={() => record('unsure')}
+        >
+          {I18n.t('I don’t know yet')}
+        </CondensedButton>
+        <Button
+          size="small"
+          color="primary"
+          interaction={interact(disabled || (q.options?.length ? picked === '' : !text.trim()))}
+          onClick={() => record(q.options?.length ? Number(picked) : text.trim())}
+        >
+          {nextLabel}
+        </Button>
+      </Flex>
+    </Card>
   )
 }
 
@@ -265,17 +241,17 @@ const PRESETS: {label: () => string; days: Partial<Record<DayKey, number>>}[] = 
 function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget>) {
   const [days, setDays] = useState<Partial<Record<DayKey, number>>>({})
   const weekly = DAY_KEYS.reduce((sum, d) => sum + (days[d] || 0), 0)
-  const set = (d: DayKey, hours: number) =>
-    setDays(current => ({...current, [d]: Math.max(0, Math.min(24, Math.round(hours * 2) / 2))}))
+  const set = (d: DayKey, h: number) =>
+    setDays(cur => ({...cur, [d]: Math.max(0, Math.min(24, Math.round(h * 2) / 2))}))
 
   return (
-    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+    <Card>
       <Flex gap="xx-small" wrap="wrap" margin="0 0 small">
         {PRESETS.map(p => (
           <Button
             key={p.label()}
             size="small"
-            interaction={disabled ? 'disabled' : 'enabled'}
+            interaction={interact(disabled)}
             onClick={() => setDays(p.days)}
           >
             {p.label()}
@@ -302,7 +278,7 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
                   }
                   size="medium"
                   value={hours}
-                  interaction={disabled ? 'disabled' : 'enabled'}
+                  interaction={interact(disabled)}
                   onIncrement={() => set(d, hours + (hours >= 4 ? 1 : 0.5))}
                   onDecrement={() => set(d, hours - 0.5)}
                   onChange={(_e, val) => {
@@ -334,13 +310,13 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
         <Button
           size="small"
           color="primary"
-          interaction={disabled || !weekly ? 'disabled' : 'enabled'}
+          interaction={interact(disabled || !weekly)}
           onClick={() => onAnswer({days})}
         >
           {I18n.t('Use this schedule')}
         </Button>
       </div>
-    </View>
+    </Card>
   )
 }
 
@@ -351,34 +327,35 @@ function MaterialView({widget, disabled, onAnswer}: Props<MaterialWidget>) {
     : /^(\/|~\/)/.test(ref.trim())
       ? 'folder'
       : null
+  const hint =
+    kind === 'folder'
+      ? I18n.t(
+          'Read in place, never copied or uploaded. The faculty can read it but not change it.',
+        )
+      : kind === 'url'
+        ? I18n.t('The Dean reads the course page and builds from it.')
+        : widget.note ||
+          I18n.t('For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.')
+
   return (
-    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+    <Card>
       <TextInput
         id={`${widget.id}-ref`}
         renderLabel={I18n.t('A folder on this Mac or a link')}
         value={ref}
-        interaction={disabled ? 'disabled' : 'enabled'}
+        interaction={interact(disabled)}
         placeholder="https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/"
-        onChange={(_e, value) => setRef(value)}
+        onChange={(_e, v) => setRef(v)}
       />
       <View as="div" margin="xx-small 0 0">
         <Text size="small" color="secondary">
-          {kind === 'folder'
-            ? I18n.t(
-                'Read in place, never copied or uploaded. The faculty can read it but not change it.',
-              )
-            : kind === 'url'
-              ? I18n.t('The Dean reads the course page and builds from it.')
-              : widget.note ||
-                I18n.t(
-                  'For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.',
-                )}
+          {hint}
         </Text>
       </View>
       <div className="oh-foot">
         <CondensedButton
           size="small"
-          interaction={disabled ? 'disabled' : 'enabled'}
+          interaction={interact(disabled)}
           onClick={() => onAnswer({skip: true})}
         >
           {I18n.t('Nothing, use the library')}
@@ -386,13 +363,13 @@ function MaterialView({widget, disabled, onAnswer}: Props<MaterialWidget>) {
         <Button
           size="small"
           color="primary"
-          interaction={disabled || !kind ? 'disabled' : 'enabled'}
+          interaction={interact(disabled || !kind)}
           onClick={() => onAnswer({ref: ref.trim()})}
         >
           {I18n.t('Use this')}
         </Button>
       </div>
-    </View>
+    </Card>
   )
 }
 
@@ -400,7 +377,7 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
   const [changing, setChanging] = useState(false)
   const [note, setNote] = useState('')
   return (
-    <View as="div" className="oh-card" padding="small" borderWidth="small" borderRadius="medium">
+    <Card>
       <ol className="oh-proposal">
         {widget.courses.map((c, idx) => (
           <li key={`${c.code}-${idx}`}>
@@ -439,14 +416,14 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
                   <ScreenReaderContent>{I18n.t('What should change?')}</ScreenReaderContent>
                 }
                 value={note}
-                interaction={disabled ? 'disabled' : 'enabled'}
+                interaction={interact(disabled)}
                 placeholder={I18n.t('What should change? e.g. push me harder')}
-                onChange={(_e, value) => setNote(value)}
+                onChange={(_e, v) => setNote(v)}
               />
             </Flex.Item>
             <Button
               size="small"
-              interaction={disabled ? 'disabled' : 'enabled'}
+              interaction={interact(disabled)}
               onClick={() => {
                 setChanging(false)
                 setNote('')
@@ -458,7 +435,7 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
               size="small"
               color="primary"
               type="submit"
-              interaction={disabled || !note.trim() ? 'disabled' : 'enabled'}
+              interaction={interact(disabled || !note.trim())}
             >
               {I18n.t('Send')}
             </Button>
@@ -470,17 +447,13 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
             {I18n.t('Each course gets its own faculty agent.')}
           </Text>
           <Flex gap="x-small">
-            <Button
-              size="small"
-              interaction={disabled ? 'disabled' : 'enabled'}
-              onClick={() => setChanging(true)}
-            >
+            <Button size="small" interaction={interact(disabled)} onClick={() => setChanging(true)}>
               {I18n.t('Change something')}
             </Button>
             <Button
               size="small"
               color="primary"
-              interaction={disabled ? 'disabled' : 'enabled'}
+              interaction={interact(disabled)}
               onClick={() => onAnswer({decision: 'approve'})}
             >
               {I18n.t('Approve and start')}
@@ -488,11 +461,10 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
           </Flex>
         </div>
       )}
-    </View>
+    </Card>
   )
 }
 
-/** A structured question the Dean asked through office_hours_ask. */
 export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
   if (widget.response) return null
   const props = {disabled, onAnswer}
