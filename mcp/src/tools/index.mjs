@@ -8,6 +8,7 @@ import { createCommunicationTools } from "./communications.mjs";
 import { createCalendarTools } from "./calendar.mjs";
 import { createFileTools } from "./files.mjs";
 import { createAnnotationTools } from "./annotations.mjs";
+import { createOfficeHoursTools } from "./office_hours.mjs";
 
 export function createFacultyTools(client) {
   return [
@@ -21,6 +22,7 @@ export function createFacultyTools(client) {
     ...createCalendarTools(client),
     ...createFileTools(client),
     ...createAnnotationTools(client),
+    ...createOfficeHoursTools(client),
   ];
 }
 

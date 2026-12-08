@@ -19,13 +19,19 @@
 import {useProvidersOverview} from '@canvas/ai-providers'
 import {View} from '@instructure/ui-view'
 import {ModelPicker} from './ModelPicker'
+import {OfficeHours} from './officeHours/OfficeHours'
+import {useOfficeHours} from './officeHours/useOfficeHours'
 
-/** The Faculty tab. For now: the current model, top left. */
+/** The Faculty tab: the model the faculty runs on, and office hours with the Dean. */
 export function FacultyApp() {
   const state = useProvidersOverview()
+  const officeHours = useOfficeHours()
   return (
     <View as="div" padding="small 0" data-testid="faculty-app">
-      <ModelPicker state={state} />
+      <View as="div" margin="0 0 small">
+        <ModelPicker state={state} />
+      </View>
+      <OfficeHours hook={officeHours} />
     </View>
   )
 }

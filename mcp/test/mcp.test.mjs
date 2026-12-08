@@ -593,3 +593,49 @@ test("course scope limits MCP discovery and calls before contacting Canvas", asy
     await mock.close();
   }
 });
+
+test("office hours tools post widgets and plan updates to the Dean's API", async () => {
+  const mock = await startMockCanvas({
+    "POST /api/v1/openlms/office_hours/widgets": ({ body }) => ({ widget: { id: "w_1", ...body.widget } }),
+    "PUT /api/v1/openlms/office_hours/plan": ({ body }) => ({ plan: body.plan }),
+    "GET /api/v1/openlms/office_hours": { messages: [], plan: { path: [] } },
+  });
+
+  try {
+    const server = createTestServer(mock.baseUrl);
+    const names = server.listTools().map((t) => t.name);
+    for (const name of ["office_hours_get", "office_hours_ask", "office_hours_update_plan"]) {
+      assert.ok(names.includes(name), `${name} is registered`);
+    }
+
+    const ask = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 40,
+      method: "tools/call",
+      params: {
+        name: "office_hours_ask",
+        arguments: { kind: "choice", options: [{ label: "Pass an exam" }, { label: "Deep understanding" }] },
+      },
+    });
+    assert.equal(ask.result.isError, false);
+
+    const plan = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 41,
+      method: "tools/call",
+      params: {
+        name: "office_hours_update_plan",
+        arguments: { goal: { text: "Teach me maths", breadth: "broad" } },
+      },
+    });
+    assert.equal(plan.result.isError, false);
+
+    const [widgetReq, planReq] = mock.requests;
+    assert.equal(widgetReq.body.widget.kind, "choice");
+    assert.equal(widgetReq.body.widget.options.length, 2);
+    assert.equal(widgetReq.headers.authorization, "Bearer test-token-123");
+    assert.deepEqual(planReq.body.plan.goal, { text: "Teach me maths", breadth: "broad" });
+  } finally {
+    await mock.close();
+  }
+});
