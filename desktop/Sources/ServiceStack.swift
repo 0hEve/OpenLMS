@@ -9,6 +9,7 @@ final class ServiceStack {
     let pgPort: Int
     let redisPort: Int
     let webPort: Int
+    let agentsPort: Int
     let baseUrl: String
 
     private var children: [String: pid_t] = [:]
@@ -26,6 +27,7 @@ final class ServiceStack {
         self.pgPort = Int(env["OPENLMS_PG_PORT"] ?? "54329") ?? 54329
         self.redisPort = Int(env["OPENLMS_REDIS_PORT"] ?? "63799") ?? 63799
         self.webPort = Int(env["OPENLMS_WEB_PORT"] ?? "3939") ?? 3939
+        self.agentsPort = Int(env["OPENLMS_AGENTS_PORT"] ?? "3941") ?? 3941
         self.baseUrl = "http://localhost:\(webPort)"
     }
 
@@ -282,6 +284,18 @@ final class ServiceStack {
         try waitFor(timeoutSeconds: 120, intervalSeconds: 0.25, what: "Canvas") {
             self.httpOk("\(self.baseUrl)/health_check")
         }
+
+        startAgentRuntime()
+    }
+
+    /// The AI faculty runtime (Codex app-server + Claude Agent SDK). Optional:
+    /// Canvas works without it, so a failure is logged instead of shown.
+    private func startAgentRuntime() {
+        if ServiceStack.isPortOpen(agentsPort) { return }
+        DispatchQueue.global(qos: .utility).async {
+            do { try self.spawnService("agents") }
+            catch { NSLog("OpenLMS: AI faculty runtime did not start: \(error.localizedDescription)") }
+        }
     }
 
     func desktopToken() throws -> String {
@@ -365,7 +379,7 @@ final class ServiceStack {
             terminatePid(jobsPid, signal: SIGTERM, timeoutSeconds: 5)
         }
 
-        for name in ["web", "redis", "postgres"] {
+        for name in ["agents", "web", "redis", "postgres"] {
             guard let pid = active[name] else { continue }
             let sig: Int32 = (name == "postgres") ? SIGINT : SIGTERM
             terminatePid(pid, signal: sig, timeoutSeconds: 8)

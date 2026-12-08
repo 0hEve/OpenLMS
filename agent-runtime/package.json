@@ -1,0 +1,21 @@
+{
+  "name": "@openlms/agent-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local AI faculty runtime: Codex app-server and Claude Agent SDK connectors wired to the OpenLMS Faculty MCP server.",
+  "type": "module",
+  "license": "AGPL-3.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "openlms-agents": "bin/openlms-agents"
+  },
+  "scripts": {
+    "start": "node bin/openlms-agents",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.337"
+  }
+}

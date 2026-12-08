@@ -1,0 +1,157 @@
+// Agent runs: one turn of one provider in one sandbox. Events are normalised
+// across providers, kept in memory for live streaming (SSE), and appended to
+// OPENLMS_HOME/agents/runs/<id>.jsonl as the raw transcript course memory
+// can later consolidate.
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+
+import { ensureDir } from "./config.mjs";
+
+const MAX_EVENTS_IN_MEMORY = 2_000;
+const MAX_FINISHED_RUNS = 50;
+
+export class Run extends EventEmitter {
+  constructor({ provider, model, effort, lane, label, workspace, transcriptDir }) {
+    super();
+    this.id = `run_${crypto.randomUUID()}`;
+    this.provider = provider;
+    this.model = model;
+    this.effort = effort;
+    this.lane = lane || null;
+    this.label = label || null;
+    this.workspace = workspace;
+    this.status = "queued";
+    this.sessionId = null;
+    this.error = null;
+    this.result = null;
+    this.createdAt = new Date().toISOString();
+    this.startedAt = null;
+    this.finishedAt = null;
+    this.events = [];
+    this.seq = 0;
+    this.cancelRequested = false;
+    this.text = "";
+    this.transcript = transcriptDir ? path.join(transcriptDir, `${this.id}.jsonl`) : null;
+    this.setMaxListeners(50);
+  }
+
+  emit(eventOrName, ...rest) {
+    if (typeof eventOrName === "string") return super.emit(eventOrName, ...rest);
+    const event = { seq: ++this.seq, at: new Date().toISOString(), ...eventOrName };
+    if (event.type === "session" && event.sessionId) this.sessionId = event.sessionId;
+    if (event.type === "message") this.text = event.text;
+    // Deltas stream live but are not stored one by one: the completed message is.
+    if (!event.type.endsWith(".delta")) {
+      this.events.push(event);
+      if (this.events.length > MAX_EVENTS_IN_MEMORY) this.events.splice(0, this.events.length - MAX_EVENTS_IN_MEMORY);
+      if (this.transcript) {
+        // One append stream per run keeps transcript lines in order.
+        if (!this.transcriptStream) {
+          this.transcriptStream = fs.createWriteStream(this.transcript, { flags: "a", mode: 0o600 });
+          this.transcriptStream.on("error", () => {});
+        }
+        this.transcriptStream.write(`${JSON.stringify(event)}\n`);
+      }
+    }
+    return super.emit("event", event);
+  }
+
+  toJSON({ includeEvents = false } = {}) {
+    return {
+      id: this.id,
+      provider: this.provider,
+      model: this.model,
+      effort: this.effort,
+      lane: this.lane,
+      label: this.label,
+      workspace: this.workspace,
+      status: this.status,
+      sessionId: this.sessionId,
+      error: this.error,
+      result: this.result,
+      createdAt: this.createdAt,
+      startedAt: this.startedAt,
+      finishedAt: this.finishedAt,
+      ...(includeEvents ? { events: this.events } : {}),
+    };
+  }
+
+  get finished() {
+    return ["completed", "failed", "cancelled"].includes(this.status);
+  }
+}
+
+export class RunRegistry {
+  constructor({ runsDir, log = () => {} }) {
+    this.runsDir = ensureDir(runsDir);
+    this.runs = new Map();
+    this.lanes = new Map();
+    this.log = log;
+  }
+
+  /**
+   * Queue a run. Runs that share a lane (one course) run one after another, so
+   * a course agent never races itself over the same workspace and memory.
+   * @param {object} meta
+   * @param {(run: Run) => Promise<{status: string, error?: string|null, sessionId?: string|null, result?: string}>} execute
+   */
+  start(meta, execute) {
+    const run = new Run({ ...meta, transcriptDir: this.runsDir });
+    this.runs.set(run.id, run);
+    const previous = (run.lane && this.lanes.get(run.lane)) || Promise.resolve();
+    const job = previous
+      .catch(() => {})
+      .then(async () => {
+        if (run.cancelRequested) {
+          this.finish(run, { status: "cancelled" });
+          return;
+        }
+        run.status = "running";
+        run.startedAt = new Date().toISOString();
+        run.emit({ type: "status", status: "running" });
+        try {
+          const outcome = await execute(run);
+          this.finish(run, outcome);
+        } catch (error) {
+          this.log(`[runs] ${run.id} failed: ${error.stack || error.message}`);
+          this.finish(run, { status: "failed", error: error.message });
+        }
+      });
+    if (run.lane) {
+      this.lanes.set(run.lane, job);
+      job.finally(() => {
+        if (this.lanes.get(run.lane) === job) this.lanes.delete(run.lane);
+      });
+    }
+    this.prune();
+    return run;
+  }
+
+  finish(run, outcome) {
+    run.status = outcome.status || "failed";
+    run.error = outcome.error || null;
+    run.result = outcome.result ?? (run.text || null);
+    if (outcome.sessionId) run.sessionId = outcome.sessionId;
+    run.finishedAt = new Date().toISOString();
+    run.emit({ type: "completed", status: run.status, error: run.error, sessionId: run.sessionId });
+    run.transcriptStream?.end();
+    run.emit("finished");
+  }
+
+  get(id) {
+    return this.runs.get(id) || null;
+  }
+
+  list() {
+    return [...this.runs.values()].map((run) => run.toJSON());
+  }
+
+  prune() {
+    const finished = [...this.runs.values()].filter((run) => run.finished);
+    for (const run of finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_RUNS))) {
+      this.runs.delete(run.id);
+    }
+  }
+}

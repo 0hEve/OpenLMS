@@ -1016,6 +1016,7 @@ CanvasRails::Application.routes.draw do
       get :settings
       get :content_shares
       get :observees
+      get :ai_providers
     end
   end
 
@@ -1061,6 +1062,16 @@ CanvasRails::Application.routes.draw do
   get "calendar" => "calendars#show"
   get "calendar2" => "calendars#show"
   get "faculty" => "faculty#show"
+  # Local AI faculty runtime (agent-runtime/): provider sign-in, models, selection.
+  scope "faculty/agents", controller: :agent_providers, defaults: { format: "json" } do
+    get "providers", action: :index, as: :agent_providers
+    post "providers/:provider/login/cancel", action: :login_cancel
+    post "providers/:provider/login", action: :login
+    get "providers/:provider/login/:flow_id", action: :login_status
+    post "providers/:provider/login/:flow_id/code", action: :login_code
+    post "providers/:provider/logout", action: :logout
+    patch "settings", action: :update_settings, as: :agent_settings
+  end
   get "course_sections/:course_section_id/calendar_events/:id" => "calendar_events#show", :as => :course_section_calendar_event
   get "files" => "files#index"
   get "files/folder#{full_path_glob}", controller: "files", action: "react_files", format: false, defaults: { format: "html" }

@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+
+import { RunRegistry } from "../src/runs.mjs";
+import { createAgentServer } from "../src/server.mjs";
+import { effectiveEnabledModels, resolveSelection, SettingsStore } from "../src/settings-store.mjs";
+
+const TOKEN = "t".repeat(64);
+const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-agents-")));
+const facultyRoot = path.join(root, "faculty");
+
+function fakeProvider(id, models, authStatus = "authenticated") {
+  return {
+    id,
+    label: id,
+    harness: id === "openai" ? "codex-app-server" : "claude-agent-sdk",
+    calls: [],
+    async status() {
+      return { installed: true, version: "1.0", auth: { status: authStatus } };
+    },
+    async listModels() {
+      return models;
+    },
+    async startLogin(opts) {
+      this.calls.push(["login", opts]);
+      return { flowId: "flow1", method: opts.method, phase: "waiting", authUrl: "https://claude.ai/oauth" };
+    },
+    getLogin(flowId) {
+      return flowId === "flow1" ? { flowId, phase: "succeeded" } : null;
+    },
+    submitLoginCode(flowId, code) {
+      this.calls.push(["code", flowId, code]);
+      return { flowId, phase: "waiting", codeSent: true };
+    },
+    async cancelLogin() {},
+    async logout() {
+      this.calls.push(["logout"]);
+    },
+    async runTurn(run, opts) {
+      this.calls.push(["run", opts]);
+      run.emit({ type: "session", sessionId: "s1" });
+      run.emit({ type: "text.delta", text: "Hel" });
+      run.emit({ type: "message", text: "Hello" });
+      return { status: "completed", sessionId: "s1" };
+    },
+    async interrupt() {
+      return true;
+    },
+  };
+}
+
+const model = (id, extra = {}) => ({ id, displayName: id, description: "", efforts: ["low", "high"], defaultEffort: "high", isDefault: false, ...extra });
+const providers = {
+  openai: fakeProvider("openai", [model("gpt-a", { isDefault: true }), model("gpt-b")], "unauthenticated"),
+  anthropic: fakeProvider("anthropic", [model("opus"), model("sonnet")]),
+};
+let server;
+let base;
+
+before(async () => {
+  const settings = new SettingsStore(path.join(root, "settings.json"));
+  const runs = new RunRegistry({ runsDir: path.join(root, "runs") });
+  const config = { host: "127.0.0.1", facultyRoot, nodeBinary: process.execPath, mcpEntrypoint: "/repo/mcp/bin/openlms-mcp", webUrl: "http://127.0.0.1:3939", openlmsHome: root };
+  server = createAgentServer({ config, token: TOKEN, providers, settings, runs });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => server.close());
+
+function api(pathname, { method = "GET", body, token = TOKEN, headers = {} } = {}) {
+  return fetch(`${base}${pathname}`, {
+    method,
+    headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { "content-type": "application/json" } : {}), ...headers },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
+test("health needs no token, everything else does", async () => {
+  assert.equal((await api("/health", { token: null })).status, 200);
+  assert.equal((await api("/providers", { token: null })).status, 401);
+  assert.equal((await api("/providers", { token: "wrong" })).status, 401);
+});
+
+test("browser requests are refused even with the token", async () => {
+  const res = await api("/providers", { headers: { origin: "http://evil.example" } });
+  assert.equal(res.status, 403);
+});
+
+test("lists providers with models and the default enabled model", async () => {
+  const body = await (await api("/providers")).json();
+  const openai = body.providers.find((p) => p.id === "openai");
+  const anthropic = body.providers.find((p) => p.id === "anthropic");
+  assert.equal(openai.auth.status, "unauthenticated");
+  assert.deepEqual(openai.enabledModels, ["gpt-a"], "the provider's default model starts enabled");
+  assert.deepEqual(anthropic.enabledModels, ["opus"], "otherwise the first model");
+  assert.equal(body.settings.selection.provider, "anthropic");
+});
+
+test("saves enabled models and the selection", async () => {
+  let res = await api("/settings", { method: "PATCH", body: { providers: { anthropic: { enabledModels: ["opus", "sonnet"] } } } });
+  assert.equal(res.status, 200);
+  res = await api("/settings", { method: "PATCH", body: { selection: { provider: "anthropic", model: "sonnet", effort: "low" } } });
+  assert.deepEqual((await res.json()).selection, { provider: "anthropic", model: "sonnet", effort: "low" });
+  const body = await (await api("/providers")).json();
+  assert.deepEqual(body.providers.find((p) => p.id === "anthropic").enabledModels, ["opus", "sonnet"]);
+
+  assert.equal((await api("/settings", { method: "PATCH", body: { selection: { effort: "turbo" } } })).status, 422);
+  assert.equal((await api("/settings", { method: "PATCH", body: { providers: { mistral: { enabledModels: [] } } } })).status, 422);
+});
+
+test("relays sign-in start, status, code and sign-out", async () => {
+  let res = await api("/providers/anthropic/login", { method: "POST", body: { method: "claudeai" } });
+  assert.equal((await res.json()).authUrl, "https://claude.ai/oauth");
+  res = await api("/providers/anthropic/login/flow1/code", { method: "POST", body: { code: "abcdefgh#state" } });
+  assert.equal((await res.json()).codeSent, true);
+  assert.equal((await (await api("/providers/anthropic/login/flow1")).json()).phase, "succeeded");
+  assert.equal((await api("/providers/anthropic/login/nope")).status, 404);
+  assert.equal((await api("/providers/anthropic/logout", { method: "POST" })).status, 200);
+  assert.deepEqual(providers.anthropic.calls.at(-1), ["logout"]);
+  assert.equal((await api("/providers/mistral/logout", { method: "POST" })).status, 404);
+});
+
+test("runs a turn in a sandboxed workspace using the saved selection", async () => {
+  const workspace = path.join(facultyRoot, "courses", "7");
+  let res = await api("/runs", { method: "POST", body: { prompt: "Design the syllabus", workspace, lane: "course-7" } });
+  assert.equal(res.status, 202);
+  const run = await res.json();
+  assert.equal(run.provider, "anthropic");
+  assert.equal(run.model, "sonnet");
+  assert.equal(run.effort, "low");
+
+  let detail;
+  for (let i = 0; i < 50; i++) {
+    detail = await (await api(`/runs/${run.id}?events=1`)).json();
+    if (detail.status === "completed") break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(detail.status, "completed");
+  assert.equal(detail.sessionId, "s1");
+  assert.equal(detail.result, "Hello");
+  assert.ok(!detail.events.some((e) => e.type === "text.delta"), "deltas are streamed, not stored");
+
+  const call = providers.anthropic.calls.find((c) => c[0] === "run")[1];
+  assert.equal(call.policy.workspace, workspace);
+  assert.match(call.systemPrompt, /openlms/);
+  assert.equal(call.mcpServer.args[0], "/repo/mcp/bin/openlms-mcp");
+
+  const transcript = fs.readFileSync(path.join(root, "runs", `${run.id}.jsonl`), "utf8");
+  assert.match(transcript, /"type":"message"/);
+});
+
+test("refuses runs outside the faculty root", async () => {
+  const res = await api("/runs", { method: "POST", body: { prompt: "x", workspace: os.homedir() } });
+  assert.equal(res.status, 422);
+  assert.equal((await api("/runs", { method: "POST", body: { workspace: path.join(facultyRoot, "x") } })).status, 422);
+});
+
+test("effectiveEnabledModels honours an explicit empty list", () => {
+  const settings = { providers: { openai: { enabledModels: [] } } };
+  assert.deepEqual(effectiveEnabledModels(settings, "openai", [model("a", { isDefault: true })]), []);
+});
+
+test("a run never uses a model that was switched off in Settings", () => {
+  const models = [model("opus", { efforts: ["low", "high", "max"] }), model("sonnet", { efforts: ["low", "medium"] })];
+  const settings = {
+    providers: { anthropic: { enabledModels: ["sonnet"] } },
+    selection: { provider: "anthropic", model: "opus", effort: "max" },
+  };
+  assert.deepEqual(resolveSelection(settings, {}, models), { provider: "anthropic", model: "sonnet", effort: "low" });
+  assert.equal(resolveSelection(settings, { model: "opus" }, models).model, "sonnet");
+  assert.throws(() => resolveSelection({ ...settings, providers: { anthropic: { enabledModels: [] } } }, {}, models), /No anthropic models are enabled/);
+  assert.equal(resolveSelection(settings, {}, null).model, "opus", "without a model list the selection stands");
+});
