@@ -1,0 +1,379 @@
+// Faculty Network coordinator owned by agent-runtime:
+// role-scoped sandboxes, per-run tokens, PR #12 course provisioning, and inter-bot coordination.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  enforceMemoryCap,
+  formatSkillsIndex,
+  listFacultySkills,
+  loadCourseWorkspace,
+  normalizeDepartment,
+  provisionCourseWorkspace,
+  provisionDepartment,
+  provisionFacultyRoot,
+  updateCourseMetadata,
+} from "../../../faculty/src/index.mjs";
+import { buildSandboxPolicy, canonicalPath, isInsideAny, SandboxError, validateMaterialDir } from "../sandbox.mjs";
+import { facultyInstructions, openlmsMcpServer } from "../mcp.mjs";
+import { AssignmentLedger, CoordinationError } from "./assignments.mjs";
+import { assignmentEnvelope, consultationEnvelope, consultationReplyEnvelope, escapeEnvelope } from "./envelope.mjs";
+import { buildFacultyRoster } from "./roster.mjs";
+
+const cleanLine = (s, max = 300) => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
+
+function readCapped(filePath, maxBytes = 2500) {
+  if (!filePath || !fs.existsSync(filePath)) return "";
+  try {
+    const text = fs.readFileSync(filePath, "utf8");
+    return Buffer.byteLength(text, "utf8") > maxBytes
+      ? `${Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8")}\n…`
+      : text;
+  } catch {
+    return "";
+  }
+}
+
+export class FacultyNetwork {
+  constructor({ config, runs, startRunCallback, getAgentsUrl, log = () => {} }) {
+    this.config = config;
+    this.runs = runs;
+    this.startRunCallback = startRunCallback;
+    this.getAgentsUrl = getAgentsUrl;
+    this.log = log;
+    this.ledger = new AssignmentLedger({ file: config.assignmentsFile, log });
+    this.runTokens = new Map();
+  }
+
+  mintRunToken(ctx) {
+    const token = `rt_${crypto.randomBytes(24).toString("hex")}`;
+    this.runTokens.set(token, { ...ctx });
+    return token;
+  }
+
+  resolveRunToken(header) {
+    const match = /^Bearer\s+(\S+)$/i.exec(header || "");
+    if (!match) return null;
+    const supplied = Buffer.from(match[1]);
+    for (const [stored, ctx] of this.runTokens.entries()) {
+      const expected = Buffer.from(stored);
+      if (supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected)) return ctx;
+    }
+    return null;
+  }
+
+  revokeRunToken(token) {
+    if (token) this.runTokens.delete(token);
+  }
+
+  sandboxRoots() {
+    const facultyRoot = canonicalPath(this.config.facultyRoot);
+    return {
+      home: canonicalPath(this.config.home || os.homedir()),
+      facultyRoot,
+      openlmsHome: canonicalPath(this.config.openlmsHome || path.dirname(facultyRoot)),
+    };
+  }
+
+  validateMaterials(folders = []) {
+    const roots = this.sandboxRoots();
+    return [...new Set((folders || []).map((raw) => validateMaterialDir(raw, roots)))];
+  }
+
+  safeExistingMaterials(folders = []) {
+    const roots = this.sandboxRoots();
+    const out = [];
+    for (const raw of folders || []) {
+      try {
+        out.push(validateMaterialDir(raw, roots));
+      } catch {
+        // Folder removed or disallowed since saved.
+      }
+    }
+    return [...new Set(out)];
+  }
+
+  safeSkillsRoot(workspace) {
+    const candidate = this.config.skillsRoot;
+    if (!candidate || !fs.existsSync(candidate)) return null;
+    try {
+      buildSandboxPolicy({ workspace, internalReadRoots: [candidate] }, this.config);
+      return candidate;
+    } catch (err) {
+      this.log(`[faculty] skipping skillsRoot ${candidate}: ${err.message}`);
+      return null;
+    }
+  }
+
+  prepareAgentRun(agentSpec, { materials = [], extraSystemPrompt = "", label = null, lane = null, sessionId = null, providerId = null } = {}) {
+    const root = provisionFacultyRoot({ facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome, initGit: true });
+    const isConsult = agentSpec.mode === "consult";
+
+    if (agentSpec.kind === "dean") {
+      const role = isConsult ? "consult" : "dean";
+      const skillsRoot = this.safeSkillsRoot(root.deanDir);
+      const policy = buildSandboxPolicy(
+        {
+          workspace: root.deanDir,
+          writeRoots: isConsult ? [] : [root.departmentsDir],
+          readRoots: materials,
+          internalReadRoots: skillsRoot ? [skillsRoot] : [],
+          mode: isConsult ? "consult" : "work",
+        },
+        this.config,
+      );
+      const skillsIndex = formatSkillsIndex(listFacultySkills({ skillsRoot, audience: "dean" }));
+      return {
+        role,
+        botId: "dean",
+        botLabel: "Dean of Faculty",
+        courseId: null,
+        policy,
+        lane: lane || (isConsult ? "dean:consult" : "office-hours"),
+        pool: isConsult ? "consult" : "work",
+        label: label || (isConsult ? "dean consultation" : "office hours"),
+        systemPrompt: facultyInstructions(policy, extraSystemPrompt, { role, skillsIndex, botLabel: "Dean of Faculty" }),
+        sessionId: isConsult ? null : sessionId,
+        scopedCourseId: null,
+        onFinish: () => {
+          if (!isConsult) {
+            try {
+              enforceMemoryCap(path.join(root.deanDir, "MEMORY.md"), root.deanPolicy);
+            } catch {}
+          }
+        },
+      };
+    }
+
+    if (agentSpec.kind === "course") {
+      const courseId = String(agentSpec.courseId || "").trim();
+      if (!courseId) throw new CoordinationError(422, "agent.courseId is required.");
+      const ws = loadCourseWorkspace({ courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+      if (!ws) throw new CoordinationError(404, `Course workspace not provisioned for course ${courseId}.`);
+
+      const dept = normalizeDepartment(ws.metadata.department || "General Studies");
+      const deptInfo = provisionDepartment(root.facultyRoot, dept);
+      const role = isConsult ? "consult" : "course";
+      const skillsRoot = this.safeSkillsRoot(ws.courseDir);
+      const policy = buildSandboxPolicy(
+        {
+          workspace: ws.courseDir,
+          readRoots: this.safeExistingMaterials([...(ws.metadata.sourceFolders || []), ...(materials || [])]),
+          internalReadRoots: [deptInfo.dir, ...(skillsRoot ? [skillsRoot] : [])],
+          mode: isConsult ? "consult" : "work",
+        },
+        this.config,
+      );
+
+      const botId = `course-${ws.courseId}`;
+      const botLabel = ws.courseCode ? `${ws.courseCode} Professor` : `${ws.title} Professor`;
+      const skillsIndex = formatSkillsIndex(listFacultySkills({ skillsRoot, audience: "course" }));
+      const learnerProfile = readCapped(path.join(root.deanDir, "students", "student-1.md"));
+      const extra = [
+        `Course: ${ws.courseCode ? `${ws.courseCode} — ` : ""}${ws.title} (Canvas course_id: ${ws.courseId}, Department of ${dept.name}).`,
+        `Department context (read-only): ${deptInfo.contextPath}`,
+        learnerProfile && `Learner cross-course profile (read-only):\n${escapeEnvelope(learnerProfile)}`,
+        extraSystemPrompt,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
+      return {
+        role,
+        botId,
+        botLabel,
+        courseId: ws.courseId,
+        policy,
+        lane: lane || (isConsult ? `${botId}:consult` : botId),
+        pool: isConsult ? "consult" : "work",
+        label: label || (isConsult ? `${botLabel} (consult)` : botLabel),
+        systemPrompt: facultyInstructions(policy, extra, { role, skillsIndex, botLabel }),
+        sessionId: isConsult ? null : (sessionId ?? (providerId ? ws.metadata.sessions?.[providerId] || null : null)),
+        scopedCourseId: ws.courseId,
+        onFinish: (run) => {
+          if (isConsult) return;
+          try {
+            enforceMemoryCap(ws.memoryPath, ws.policy);
+          } catch {}
+          if (run.sessionId && run.provider) {
+            try {
+              const latest = loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+              if (latest) updateCourseMetadata(latest, { sessions: { ...(latest.metadata.sessions || {}), [run.provider]: run.sessionId } });
+            } catch {}
+          }
+        },
+      };
+    }
+
+    throw new CoordinationError(422, `Unknown agent kind: ${agentSpec?.kind}`);
+  }
+
+  buildMcpForRun(policy, { role, scopedCourseId, runToken }) {
+    return openlmsMcpServer(this.config, policy, { role, scopedCourseId, runToken, agentsUrl: this.getAgentsUrl() });
+  }
+
+  roster({ callerCtx = null } = {}) {
+    return buildFacultyRoster({ facultyRoot: this.config.facultyRoot, runs: this.runs, ledger: this.ledger, callerBot: callerCtx?.botId || null, role: callerCtx?.role || null });
+  }
+
+  async openCourse(body, callerCtx) {
+    if (callerCtx && callerCtx.role !== "dean") throw new CoordinationError(403, "Only the Dean of Faculty may open and provision courses.");
+    const courseId = String(body.course_id ?? body.courseId ?? "").trim();
+    const title = cleanLine(body.title || "", 200);
+    const code = cleanLine(body.code || body.course_code || "", 40);
+    if (!/^[1-9]\d*$/.test(courseId)) throw new CoordinationError(422, "course_id must be a positive Canvas course ID.");
+    if (!title) throw new CoordinationError(422, "title is required.");
+
+    let materials;
+    if (body.materials !== undefined || body.sourceFolders !== undefined) {
+      materials = this.validateMaterials(body.materials ?? body.sourceFolders ?? []);
+      if (callerCtx) {
+        const allowed = callerCtx.allowedReadRoots || [];
+        for (const dir of materials) {
+          if (!isInsideAny(dir, allowed)) throw new SandboxError(`material folder is outside the learner folders shared with office hours: ${dir}`);
+        }
+      }
+    }
+
+    const rawUrls = body.source_urls ?? body.sourceUrls;
+    const sourceUrls = rawUrls !== undefined ? (Array.isArray(rawUrls) ? rawUrls.map((u) => String(u).trim()).filter(Boolean) : []) : undefined;
+    const syllabusHours =
+      body.syllabus_hours != null && Number.isFinite(Number(body.syllabus_hours)) && Number(body.syllabus_hours) > 0
+        ? Math.round(Number(body.syllabus_hours) * 10) / 10
+        : undefined;
+
+    const ws = provisionCourseWorkspace({
+      courseId,
+      title,
+      courseCode: code || undefined,
+      department: body.department !== undefined ? normalizeDepartment(cleanLine(body.department, 100)) : undefined,
+      goalId: body.goal_id !== undefined || body.goalId !== undefined ? (body.goal_id ?? body.goalId ?? null) : undefined,
+      syllabusHours,
+      goal: body.goal !== undefined ? cleanLine(body.goal, 400) : undefined,
+      weeklyAvailability: body.weekly_availability ?? body.weeklyAvailability ?? undefined,
+      weeklyHours: body.weekly_hours ?? body.weeklyHours ?? undefined,
+      sourceFolders: materials,
+      sourceUrls,
+      facultyRoot: this.config.facultyRoot,
+      openlmsHome: this.config.openlmsHome,
+      initGit: true,
+    });
+
+    const bot = `course-${ws.courseId}`;
+    let assignment = null;
+    if (typeof body.kickoff === "string" && body.kickoff.trim()) {
+      const uniqueRoot = `rails_${crypto.randomUUID()}`;
+      const coord = await this.coordinate(
+        { bot, mode: "work", message: body.kickoff.trim(), done_when: body.done_when || "Initial syllabus and rolling 4-week modules published." },
+        callerCtx || { role: "dean", botId: "dean", botLabel: "Dean of Faculty", runId: uniqueRoot, rootRunId: uniqueRoot, rootLane: "office-hours", depth: 0, ancestors: ["dean"] },
+      );
+      assignment = coord.assignment || null;
+    }
+
+    return { course_id: Number(ws.courseId), bot, code: ws.courseCode, title: ws.title, department: ws.metadata.department, workspace: ws.courseDir, assignment };
+  }
+
+  async coordinate(body, callerCtx) {
+    const bot = String(body.bot || "").trim();
+    const mode = body.mode === "work" ? "work" : "consult";
+    const message = String(body.message || "").trim();
+    const doneWhen = body.done_when || body.doneWhen || null;
+    const rawWait = Number(body.wait_seconds ?? body.waitSeconds ?? 90);
+    const waitSeconds = Number.isFinite(rawWait) ? Math.max(5, Math.min(150, rawWait)) : 90;
+
+    let agentSpec;
+    let botLabel;
+    if (bot === "dean") {
+      agentSpec = { kind: "dean", mode };
+      botLabel = "Dean of Faculty";
+    } else if (/^course-[1-9]\d*$/.test(bot)) {
+      const courseId = bot.slice(7);
+      const ws = loadCourseWorkspace({ courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+      if (!ws) throw new CoordinationError(404, `No course professor provisioned for ${bot}. Call faculty_roster to see available bots.`);
+      agentSpec = { kind: "course", courseId, mode };
+      botLabel = ws.courseCode ? `${ws.courseCode} Professor` : `${ws.title} Professor`;
+    } else {
+      throw new CoordinationError(422, `Unknown bot "${bot}". Use "dean" or "course-<id>" from faculty_roster.`);
+    }
+
+    const { assignment, deduped } = this.ledger.enqueue({ bot, botLabel, mode, message, doneWhen, caller: callerCtx });
+    if (!deduped) {
+      const prompt =
+        mode === "consult"
+          ? consultationEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message })
+          : assignmentEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message, doneWhen });
+
+      const childRun = await this.startRunCallback({
+        agent: agentSpec,
+        prompt,
+        label: mode === "consult" ? `Consult ${botLabel}` : `Work: ${botLabel}`,
+        _coordination: {
+          rootRunId: assignment.rootRunId,
+          rootLane: assignment.rootLane,
+          parentRunId: assignment.parentRunId,
+          depth: assignment.depth,
+          ancestors: assignment.ancestors,
+          assignmentId: assignment.id,
+        },
+      });
+      this.ledger.attachRun(assignment.id, childRun.id);
+
+      const finishAssignment = () => {
+        const text =
+          childRun.events.filter((e) => e.type === "message" && e.text).map((e) => String(e.text).trim()).filter(Boolean).join("\n\n") ||
+          childRun.result ||
+          "";
+        this.ledger.complete(assignment.id, { status: childRun.status, summary: text, error: childRun.error });
+      };
+      if (childRun.finished) finishAssignment();
+      else childRun.once("finished", finishAssignment);
+    }
+
+    if (mode === "work") {
+      return { assignment: assignment.id, bot, bot_label: botLabel, mode, status: assignment.status, deduped, note: "Queued. Their report will resume you automatically when done." };
+    }
+
+    const waited = await this.ledger.waitFor(assignment.id, waitSeconds * 1000);
+    if (!waited || waited.timedOut) {
+      return { assignment: assignment.id, bot, bot_label: botLabel, mode, status: "pending", note: "Still working; answer will arrive as a report when ready." };
+    }
+
+    const settled = waited.assignment;
+    this.ledger.markInlineDelivered(settled.id);
+    if (settled.status !== "completed") {
+      return { assignment: settled.id, bot, bot_label: botLabel, mode, status: settled.status, error: settled.error || `Consultation ended with status ${settled.status}.` };
+    }
+    return {
+      assignment: settled.id,
+      bot,
+      bot_label: botLabel,
+      mode,
+      status: "completed",
+      reply: consultationReplyEnvelope({ from: `${botLabel} (bot)`, assignmentId: settled.id, reply: settled.summary }),
+    };
+  }
+
+  updateCourseState(body, callerCtx) {
+    if (!callerCtx || callerCtx.role !== "course" || !callerCtx.courseId) {
+      throw new CoordinationError(403, "Only a course professor work run may update course state.");
+    }
+    const ws = loadCourseWorkspace({ courseId: callerCtx.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+    if (!ws) throw new CoordinationError(404, `Course workspace not found for ${callerCtx.courseId}.`);
+
+    const patch = {};
+    if (body.syllabus_hours !== undefined) {
+      const h = Number(body.syllabus_hours);
+      if (!Number.isFinite(h) || h <= 0 || h > 2000) throw new CoordinationError(422, "syllabus_hours must be between 0 and 2000.");
+      patch.syllabusHours = Math.round(h * 10) / 10;
+    }
+    if (body.authored_through !== undefined) patch.authoredThroughAt = body.authored_through ? cleanLine(body.authored_through, 64) : null;
+    if (body.projected_completion !== undefined) patch.projectedCompletionAt = body.projected_completion ? cleanLine(body.projected_completion, 64) : null;
+    if (body.status_note !== undefined) patch.statusNote = body.status_note ? cleanLine(body.status_note, 300) : null;
+    if (!Object.keys(patch).length) throw new CoordinationError(422, "Provide syllabus_hours, authored_through, projected_completion, or status_note.");
+
+    const u = updateCourseMetadata(ws, patch);
+    return { course_id: Number(u.courseId), syllabus_hours: u.syllabusHours ?? null, authored_through: u.authoredThroughAt ?? null, projected_completion: u.projectedCompletionAt ?? null, status_note: u.statusNote ?? null };
+  }
+}

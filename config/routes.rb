@@ -1060,6 +1060,18 @@ CanvasRails::Application.routes.draw do
   get "calendar" => "calendars#show"
   get "calendar2" => "calendars#show"
   get "faculty" => "faculty#show"
+  # Office hours with the Dean of Faculty (OpenLms::Dean). The learner's side…
+  scope "faculty/office_hours", controller: :office_hours, defaults: { format: "json" } do
+    get "/", action: :show, as: :office_hours
+    post "messages", action: :create
+    post "retry", action: :retry
+    post "cancel", action: :cancel
+  end
+  # …and the Dean's, through the openlms MCP server with the AI professor's token.
+  scope "api/v1/openlms/office_hours", controller: :office_hours_api, defaults: { format: "json" } do
+    post "widgets", action: :create_widget
+    put "plan", action: :update_plan
+  end
   # Local AI faculty runtime (agent-runtime/): provider sign-in, models, selection.
   scope "faculty/agents", controller: :agent_providers, defaults: { format: "json" } do
     get "providers", action: :index, as: :agent_providers

@@ -21,7 +21,9 @@ export function resolveConfig(env = process.env) {
     // Course agents work inside this tree (faculty/courses/<id>/...). Their
     // writable workspace must live under it.
     facultyRoot: env.OPENLMS_FACULTY_ROOT || path.join(openlmsHome, "faculty"),
+    skillsRoot: env.OPENLMS_SKILLS_ROOT || path.join(REPO_ROOT, "faculty", "skills"),
     settingsFile: path.join(agentsHome, "settings.json"),
+    assignmentsFile: path.join(agentsHome, "assignments.jsonl"),
     runsDir: path.join(agentsHome, "runs"),
     secretsDir: path.join(agentsHome, "secrets"),
     tokenFile: path.join(openlmsHome, "tokens", "agents.token"),

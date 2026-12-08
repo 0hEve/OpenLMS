@@ -1,0 +1,281 @@
+/*
+ * Copyright (C) 2026 - present Instructure, Inc.
+ *
+ * This file is part of Canvas.
+ *
+ * Canvas is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU Affero General Public License as published by the Free
+ * Software Foundation, version 3 of the License.
+ *
+ * Canvas is distributed in the hope that it will be useful, but WITHOUT ANY
+ * WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+ * A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+ * details.
+ *
+ * You should have received a copy of the GNU Affero General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {useScope as createI18nScope} from '@canvas/i18n'
+import {ScreenReaderContent} from '@instructure/ui-a11y-content'
+import {Button, CondensedButton} from '@instructure/ui-buttons'
+import {Flex} from '@instructure/ui-flex'
+import {Spinner} from '@instructure/ui-spinner'
+import {TextArea} from '@instructure/ui-text-area'
+import {PlanPanel} from './PlanPanel'
+import {RichText} from './RichText'
+import {isThinking, type OfficeHoursHook} from './useOfficeHours'
+import type {Activity, Message} from './types'
+import {WidgetView} from './Widgets'
+import './officeHours.css'
+
+const I18n = createI18nScope('faculty')
+
+const EXAMPLES = [
+  () => I18n.t('Teach me maths'),
+  () => I18n.t('How am I doing across my courses?'),
+  () => I18n.t('Get me through MIT 18.06 Linear Algebra'),
+  () => I18n.t('Adjust my weekly study schedule'),
+]
+
+/** What the Dean is doing right now: uses the latest event's server label when present. */
+export function activityLabel(activity: Activity[] = []) {
+  const last = [...activity]
+    .reverse()
+    .find(
+      a =>
+        a.type === 'status' ||
+        ((a.type === 'tool.started' || a.type === 'tool.completed') && a.tool !== 'ToolSearch'),
+    )
+  if (!last) return I18n.t('Thinking')
+  if (last.label) return last.label
+  const tool = last.tool || ''
+  const name = tool.replace(/^mcp:[^/]+\//, '')
+  if (name === 'office_hours_ask') return I18n.t('Writing a question for you')
+  if (name === 'office_hours_update_plan') return I18n.t('Updating your learning plan')
+  if (name === 'faculty_roster') return I18n.t('Checking in with the faculty…')
+  if (name === 'faculty_open_course') return I18n.t('Opening a new course…')
+  if (name === 'faculty_coordinate') return I18n.t('Consulting a course professor…')
+  if (tool.startsWith('mcp:openlms/')) return I18n.t('Checking OpenLMS')
+  if (/web_?search/i.test(tool)) return I18n.t('Searching the web')
+  if (/web_?fetch/i.test(tool)) return I18n.t('Reading a web page')
+  if (/^(Write|Edit|MultiEdit)$/.test(tool)) return I18n.t('Updating faculty notes')
+  if (/^(Read|Grep|Glob|LS|shell|Bash)$/.test(tool)) return I18n.t('Reading your material')
+  return I18n.t('Thinking')
+}
+
+function DeanAvatar() {
+  return (
+    <div className="oh-avatar" aria-hidden="true">
+      D
+    </div>
+  )
+}
+
+function MessageView({
+  message,
+  disabled,
+  onAnswer,
+}: {
+  message: Message
+  disabled: boolean
+  onAnswer: (widgetId: string, response: Record<string, unknown>) => void
+}) {
+  if (message.role === 'learner') {
+    return (
+      <div className="oh-msg is-learner">
+        <div className="oh-bubble">{message.text}</div>
+      </div>
+    )
+  }
+  if (message.role === 'system') {
+    if (message.kind === 'compaction') {
+      return (
+        <div className="oh-divider" data-testid="compaction-divider">
+          <span>{message.text}</span>
+        </div>
+      )
+    }
+    return (
+      <div
+        className={`oh-system${message.error ? ' is-error' : ''}`}
+        role={message.error ? 'alert' : undefined}
+      >
+        {message.text}
+      </div>
+    )
+  }
+  return (
+    <div className="oh-msg is-dean">
+      <DeanAvatar />
+      <div className="oh-msg-body">
+        <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
+        {message.text && (
+          <div className="oh-bubble">
+            <RichText text={message.text} />
+          </div>
+        )}
+        {message.widgets?.map(w => (
+          <WidgetView key={w.id} widget={w} disabled={disabled} onAnswer={r => onAnswer(w.id, r)} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
+  const {state, loading, sending, error, send, answer, retry, cancel} = hook
+  const [draft, setDraft] = useState('')
+  const log = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const thinking = isThinking(state)
+  const busy = thinking || sending
+  const messages = state?.messages ?? []
+  const live = state?.activity?.filter(a => a.type === 'message' && a.text).at(-1)?.text
+  const lastLearner = [...messages].reverse().find(m => m.role !== 'system')?.role === 'learner'
+  const failed = !busy && lastLearner && messages.at(-1)?.role === 'system'
+
+  useLayoutEffect(() => {
+    const el = log.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages.length, thinking, live])
+
+  useEffect(() => {
+    if (!busy) composerRef.current?.focus()
+  }, [busy])
+
+  const submit = async (text: string) => {
+    const value = text.trim()
+    if (!value || busy) return
+    setDraft('')
+    if (!(await send(value))) setDraft(value)
+  }
+
+  if (loading && !state) {
+    return (
+      <div className="oh-loading">
+        <Spinner renderTitle={I18n.t('Loading office hours')} size="small" />
+      </div>
+    )
+  }
+
+  return (
+    <div className="oh-grid" data-testid="office-hours">
+      <section className="oh-chat" aria-label={I18n.t('Office hours with the Dean')}>
+        <div className="oh-chat-head">
+          <h2>{I18n.t('Office hours')}</h2>
+        </div>
+        <div className="oh-log" ref={log} aria-live="polite">
+          {messages.length === 0 && (
+            <div className="oh-msg is-dean">
+              <DeanAvatar />
+              <div className="oh-msg-body">
+                <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
+                <div className="oh-bubble">
+                  {I18n.t(
+                    'Welcome to the Faculty. Tell me what you want to learn, check in on how your courses are going, or ask to adjust your schedule — I coordinate with your course professors so everything stays on track.',
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+          {messages.map(m => (
+            <MessageView key={m.id} message={m} disabled={busy} onAnswer={answer} />
+          ))}
+          {thinking && (
+            <div className="oh-msg is-dean" data-testid="dean-thinking">
+              <DeanAvatar />
+              <div className="oh-msg-body">
+                <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
+                {live && (
+                  <div className="oh-bubble">
+                    <RichText text={live} />
+                  </div>
+                )}
+                <div className="oh-thinking">
+                  <span className="oh-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span>{activityLabel(state?.activity)}</span>
+                  <CondensedButton size="small" onClick={cancel}>
+                    {I18n.t('Stop')}
+                  </CondensedButton>
+                </div>
+              </div>
+            </div>
+          )}
+          {failed && (
+            <div className="oh-retry">
+              <CondensedButton size="small" onClick={retry}>
+                {I18n.t('Try again')}
+              </CondensedButton>
+            </div>
+          )}
+        </div>
+        {error && !state?.messages.at(-1)?.error && (
+          <div className="oh-system is-error" role="alert">
+            {error.message}
+          </div>
+        )}
+        {messages.length === 0 && (
+          <Flex gap="x-small" wrap="wrap" className="oh-suggest">
+            {EXAMPLES.map(e => (
+              <Button
+                key={e()}
+                size="small"
+                interaction={busy ? 'disabled' : 'enabled'}
+                onClick={() => submit(e())}
+              >
+                {e()}
+              </Button>
+            ))}
+          </Flex>
+        )}
+        <form
+          className="oh-compose"
+          onSubmit={e => {
+            e.preventDefault()
+            submit(draft)
+          }}
+        >
+          <div className="oh-compose-input">
+            <TextArea
+              id="office-hours-input"
+              textareaRef={el => {
+                composerRef.current = el
+              }}
+              label={<ScreenReaderContent>{I18n.t('Message the Dean')}</ScreenReaderContent>}
+              value={draft}
+              disabled={busy}
+              resize="none"
+              height="2.75rem"
+              placeholder={
+                messages.length
+                  ? I18n.t('Ask the Dean anything, check on a course, or start a new goal')
+                  : I18n.t('I want to learn…')
+              }
+              onChange={e => setDraft(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  submit(draft)
+                }
+              }}
+            />
+          </div>
+          <Button
+            type="submit"
+            color="primary"
+            interaction={busy || !draft.trim() ? 'disabled' : 'enabled'}
+          >
+            {I18n.t('Send')}
+          </Button>
+        </form>
+      </section>
+      {state && <PlanPanel plan={state.plan} faculty={state.faculty} />}
+    </div>
+  )
+}

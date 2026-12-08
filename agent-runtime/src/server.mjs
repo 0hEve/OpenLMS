@@ -7,6 +7,9 @@ import http from "node:http";
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveSelection } from "./settings-store.mjs";
+import { FacultyNetwork } from "./faculty/network.mjs";
+import { CoordinationError } from "./faculty/assignments.mjs";
+import { reportEnvelope } from "./faculty/envelope.mjs";
 
 const MAX_BODY = 256 * 1024;
 const STATUS_TTL_MS = 30_000;
@@ -56,6 +59,19 @@ function tokenMatches(expected, header) {
 
 export function createAgentServer({ config, token, providers, settings, runs, log = () => {} }) {
   const statusCache = new Map();
+  let server;
+  const getAgentsUrl = () => {
+    const addr = server?.address?.();
+    const port = typeof addr === "object" && addr?.port ? addr.port : config.port;
+    return `http://${config.host}:${port}`;
+  };
+  const network = new FacultyNetwork({
+    config,
+    runs,
+    startRunCallback: (body) => startRun(body),
+    getAgentsUrl,
+    log,
+  });
 
   function provider(id) {
     const found = providers[id];
@@ -108,38 +124,133 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     // The model list lets the run honour Settings; without it (signed out) the selection stands.
     const models = await p.listModels().catch(() => null);
     const selection = resolveSelection(current, body, models);
+
     let policy;
-    try {
-      policy = buildSandboxPolicy(
-        { workspace: body.workspace, readRoots: body.materials || body.readRoots || [], writeRoots: body.writeRoots || [] },
-        config,
-      );
-    } catch (error) {
-      if (error instanceof SandboxError) throw new HttpError(422, error.message);
-      throw error;
+    let systemPrompt;
+    let mcpServer;
+    let lane;
+    let pool = "work";
+    let label;
+    let sessionId = typeof body.sessionId === "string" ? body.sessionId : null;
+    let runToken = null;
+    let tokenCtx = null;
+    let onFinish = null;
+
+    if (body.agent && typeof body.agent === "object") {
+      let prepared;
+      try {
+        prepared = network.prepareAgentRun(body.agent, {
+          materials: body.materials || body.readRoots || [],
+          extraSystemPrompt: typeof body.systemPrompt === "string" ? body.systemPrompt : "",
+          label: typeof body.label === "string" ? body.label.slice(0, 200) : null,
+          lane: typeof body.lane === "string" ? body.lane.slice(0, 120) : null,
+          sessionId,
+          providerId: p.id,
+        });
+      } catch (error) {
+        if (error instanceof SandboxError || error instanceof CoordinationError) {
+          throw new HttpError(error.status || 422, error.message);
+        }
+        throw error;
+      }
+      policy = prepared.policy;
+      systemPrompt = prepared.systemPrompt;
+      lane = prepared.lane;
+      pool = prepared.pool;
+      label = prepared.label;
+      sessionId = prepared.sessionId;
+      onFinish = prepared.onFinish;
+
+      const coord = body._coordination || null;
+      tokenCtx = {
+        runId: null,
+        role: prepared.role,
+        botId: prepared.botId,
+        botLabel: prepared.botLabel,
+        courseId: prepared.courseId,
+        allowedReadRoots: policy.readRoots,
+        rootRunId: coord?.rootRunId || null,
+        rootLane: coord?.rootLane || lane,
+        parentRunId: coord?.parentRunId || null,
+        depth: coord?.depth || 0,
+        ancestors: coord?.ancestors || [prepared.botId],
+      };
+      runToken = network.mintRunToken(tokenCtx);
+      mcpServer = network.buildMcpForRun(policy, {
+        role: prepared.role,
+        scopedCourseId: prepared.scopedCourseId,
+        runToken,
+      });
+    } else {
+      try {
+        policy = buildSandboxPolicy(
+          { workspace: body.workspace, readRoots: body.materials || body.readRoots || [], writeRoots: body.writeRoots || [] },
+          config,
+        );
+      } catch (error) {
+        if (error instanceof SandboxError) throw new HttpError(422, error.message);
+        throw error;
+      }
+      systemPrompt = facultyInstructions(policy, typeof body.systemPrompt === "string" ? body.systemPrompt : "");
+      // Legacy non-agent runs default to read-only MCP so they can never access
+      // account-level or unscoped Canvas write tools.
+      mcpServer = openlmsMcpServer(config, policy, { role: "consult" });
+      lane = typeof body.lane === "string" ? body.lane.slice(0, 120) : null;
+      label = typeof body.label === "string" ? body.label.slice(0, 200) : null;
     }
-    const systemPrompt = facultyInstructions(policy, typeof body.systemPrompt === "string" ? body.systemPrompt : "");
-    const mcpServer = openlmsMcpServer(config, policy);
-    return runs.start(
+
+    const run = runs.start(
       {
         provider: p.id,
         model: selection.model,
         effort: selection.effort,
-        lane: typeof body.lane === "string" ? body.lane.slice(0, 120) : null,
-        label: typeof body.label === "string" ? body.label.slice(0, 200) : null,
+        lane,
+        pool,
+        label,
         workspace: policy.workspace,
       },
-      (run) =>
-        p.runTurn(run, {
+      (r) =>
+        p.runTurn(r, {
           prompt: body.prompt,
           model: selection.model,
           effort: selection.effort,
           policy,
           mcpServer,
           systemPrompt,
-          sessionId: typeof body.sessionId === "string" ? body.sessionId : null,
+          sessionId,
         }),
     );
+
+    if (tokenCtx) {
+      tokenCtx.runId = run.id;
+      if (!tokenCtx.rootRunId) tokenCtx.rootRunId = run.id;
+    }
+    const cleanup = () => {
+      network.revokeRunToken(runToken);
+      if (onFinish) onFinish(run);
+    };
+    if (run.finished) cleanup();
+    else run.once("finished", cleanup);
+
+    return run;
+  }
+
+  async function cancelRunById(runId) {
+    const run = runs.get(runId);
+    if (!run) return null;
+    run.cancelRequested = true;
+    if (run.status === "running") await providers[run.provider].interrupt(run);
+    // Cancel in-flight consults spawned by this run; durable work keeps running.
+    for (const consult of network.ledger.activeConsultsForParent(run.id)) {
+      if (consult.runId) {
+        const child = runs.get(consult.runId);
+        if (child && !child.finished) {
+          child.cancelRequested = true;
+          if (child.status === "running") await providers[child.provider].interrupt(child);
+        }
+      }
+    }
+    return run;
   }
 
   function stream(req, res, run, after) {
@@ -177,12 +288,91 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
 
     if (method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, version: "0.1.0" });
 
-    // Loopback only, from a server, with the token. A browser page that
+    // Loopback only, from a server or MCP process. A browser page that
     // guessed the port still fails: it sends an Origin and has no token.
     const host = (req.headers.host || "").replace(/:\d+$/, "");
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "forbidden host");
     if (req.headers.origin) throw new HttpError(403, "browser requests are not accepted");
-    if (!tokenMatches(token, req.headers.authorization)) throw new HttpError(401, "missing or invalid token");
+
+    const isAdminToken = tokenMatches(token, req.headers.authorization);
+    const runCtx = isAdminToken ? null : network.resolveRunToken(req.headers.authorization);
+
+    // Faculty network endpoints accept per-run tokens (from MCP) or admin token (from Rails).
+    if (parts[0] === "faculty") {
+      if (!isAdminToken && !runCtx) throw new HttpError(401, "missing or invalid token");
+      try {
+        if (parts[1] === "roster" && method === "GET" && parts.length === 2) {
+          return send(res, 200, network.roster({ callerCtx: runCtx }));
+        }
+        if (parts[1] === "courses" && method === "POST" && parts.length === 2) {
+          const body = await readJson(req);
+          return send(res, 201, await network.openCourse(body, runCtx));
+        }
+        if (parts[1] === "coordinate" && method === "POST" && parts.length === 2) {
+          const body = await readJson(req);
+          const uniqueRoot = `admin_${crypto.randomUUID()}`;
+          const caller = runCtx || {
+            role: "dean",
+            botId: "dean",
+            botLabel: "Dean of Faculty",
+            runId: uniqueRoot,
+            rootRunId: uniqueRoot,
+            rootLane: "office-hours",
+            depth: 0,
+            ancestors: ["dean"],
+          };
+          return send(res, 200, await network.coordinate(body, caller));
+        }
+        if (parts[1] === "course" && (method === "PATCH" || method === "PUT") && parts.length === 2) {
+          if (!runCtx) throw new HttpError(403, "course updates require a course run token");
+          const body = await readJson(req);
+          return send(res, 200, network.updateCourseState(body, runCtx));
+        }
+        if (parts[1] === "assignments") {
+          if (method === "GET" && parts.length === 2) {
+            if (!isAdminToken) throw new HttpError(403, "admin token required");
+            const rootLane = url.searchParams.get("root") || null;
+            const requesterBot = url.searchParams.get("requester") || null;
+            const unreported = url.searchParams.get("unreported") === "1";
+            const activeOnly = url.searchParams.get("active") === "1";
+            const items = network.ledger.list({ rootLane, requesterBot, unreported, activeOnly }).map((r) => ({
+              ...network.ledger.publicView(r),
+              envelope: reportEnvelope({
+                from: `${r.botLabel} (bot)`,
+                assignmentId: r.id,
+                mode: r.mode,
+                status: r.status,
+                summary: r.summary,
+                error: r.error,
+              }),
+            }));
+            return send(res, 200, { assignments: items });
+          }
+          if (method === "POST" && parts.length === 4 && parts[3] === "reported") {
+            if (!isAdminToken) throw new HttpError(403, "admin token required");
+            const rec = network.ledger.markReported(parts[2]);
+            if (!rec) throw new HttpError(404, "assignment not found");
+            return send(res, 200, { assignment: network.ledger.publicView(rec) });
+          }
+          if (method === "POST" && parts.length === 4 && parts[3] === "cancel") {
+            if (!isAdminToken && runCtx?.role !== "dean") throw new HttpError(403, "only the Dean may cancel assignments");
+            const rec = network.ledger.get(parts[2]);
+            if (!rec) throw new HttpError(404, "assignment not found");
+            if (rec.runId) await cancelRunById(rec.runId);
+            const cancelled = network.ledger.complete(rec.id, { status: "cancelled", error: "Cancelled by Dean." });
+            return send(res, 200, { assignment: network.ledger.publicView(cancelled) });
+          }
+        }
+      } catch (error) {
+        if (error instanceof SandboxError || error instanceof CoordinationError) {
+          throw new HttpError(error.status || 422, error.message);
+        }
+        throw error;
+      }
+      throw new HttpError(404, "not found");
+    }
+
+    if (!isAdminToken) throw new HttpError(401, "missing or invalid token");
 
     const fresh = url.searchParams.get("fresh") === "1";
 
@@ -248,8 +438,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       }
       if (method === "GET" && parts[2] === "stream") return stream(req, res, run, Number(url.searchParams.get("after") || 0));
       if (method === "POST" && parts[2] === "cancel") {
-        run.cancelRequested = true;
-        if (run.status === "running") await providers[run.provider].interrupt(run);
+        await cancelRunById(run.id);
         return send(res, 202, run.toJSON());
       }
     }
@@ -257,7 +446,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     throw new HttpError(404, "not found");
   }
 
-  return http.createServer((req, res) => {
+  server = http.createServer((req, res) => {
     route(req, res).catch((error) => {
       const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500;
       if (status >= 500) log(`[http] ${req.method} ${req.url}: ${error.stack || error.message}`);
@@ -265,4 +454,5 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       else res.end();
     });
   });
+  return server;
 }

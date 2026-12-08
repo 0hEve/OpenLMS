@@ -1,0 +1,131 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+require "tmpdir"
+
+RSpec.describe OpenLms::Dean do
+  let(:store) { OpenLms::OfficeHours.new(dir: @dir, migrate_legacy: false) }
+
+  around do |example|
+    Dir.mktmpdir("openlms-dean-") do |dir|
+      @dir = dir
+      example.run
+    end
+  end
+
+  def build_runtime(runs: {}, assignments: [], roster: { "departments" => [], "courses" => [], "assignments" => [], "digest" => "" })
+    calls = []
+    reported = []
+    rt = Object.new
+    rt.define_singleton_method(:calls) { calls }
+    rt.define_singleton_method(:reported) { reported }
+    rt.define_singleton_method(:get) do |path, timeout: 10| # rubocop:disable Lint/UnusedBlockArgument
+      calls << [:get, path]
+      return { "selection" => { "provider" => "anthropic", "model" => "claude-opus-5-5" } } if path == "/settings"
+      return roster if path == "/faculty/roster"
+      return { "assignments" => assignments.reject { |a| reported.include?(a["id"]) } } if path.start_with?("/faculty/assignments")
+
+      run_id = path[%r{/runs/([^?]+)}, 1]
+      runs[run_id] || raise(OpenLms::AgentRuntime::Error.new("not found", 404))
+    end
+    rt.define_singleton_method(:post) do |path, body = {}, timeout: 30| # rubocop:disable Lint/UnusedBlockArgument
+      calls << [:post, path, body]
+      if path =~ %r{/faculty/assignments/([^/]+)/reported}
+        reported << Regexp.last_match(1)
+        return { "ok" => true }
+      end
+      if path == "/runs"
+        id = "run_#{calls.length}"
+        runs[id] ||= { "id" => id, "status" => "running", "provider" => "anthropic", "model" => "claude-opus-5-5", "events" => [] }
+        return runs[id]
+      end
+      { "ok" => true }
+    end
+    rt
+  end
+
+  it "sends agent:{kind:'dean'} instead of raw workspace and blocks concurrent submits" do
+    rt = build_runtime
+    dean = described_class.new(store:, runtime: rt)
+
+    state = dean.submit(text: "How am I doing in my classes?")
+    expect(state["run"]["status"]).to eq("running")
+    post_call = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }
+    expect(post_call[2][:agent]).to eq({ kind: "dean" })
+    expect(post_call[2]).not_to have_key(:workspace)
+
+    expect { dean.submit(text: "Second tab") }.to raise_error(OpenLms::Dean::Busy)
+  end
+
+  it "clears reserved starting state if runtime fails during POST /runs" do
+    rt = Object.new
+    rt.define_singleton_method(:get) do |path, timeout: 10| # rubocop:disable Lint/UnusedBlockArgument
+      return { "selection" => { "provider" => "anthropic" } } if path == "/settings"
+
+      raise OpenLms::AgentRuntime::Unavailable, "down"
+    end
+    rt.define_singleton_method(:post) { |_p, _b = {}, timeout: 30| raise OpenLms::AgentRuntime::Unavailable, "down" } # rubocop:disable Lint/UnusedBlockArgument
+
+    dean = described_class.new(store:, runtime: rt)
+    expect { dean.submit(text: "Hello") }.to raise_error(OpenLms::AgentRuntime::Unavailable)
+    expect(dean.active?(store.read)).to be(false)
+  end
+
+  it "starts a batched report-resume turn when course professors finish work" do
+    runs = {}
+    assignments = [
+      {
+        "id" => "as_1",
+        "bot" => "course-10",
+        "mode" => "work",
+        "status" => "completed",
+        "envelope" => "[From MATH 101 Professor (bot) · report on work as_1: done · information only]\nWeek 1 built."
+      }
+    ]
+    rt = build_runtime(runs:, assignments:)
+    dean = described_class.new(store:, runtime: rt)
+
+    state = dean.sync
+    expect(state["run"]["kind"]).to eq("report")
+    # Not marked reported until the Dean's report turn actually completes.
+    expect(rt.reported).to eq([])
+    post_call = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }
+    expect(post_call[2][:prompt]).to include("Week 1 built.")
+
+    runs[state["run"]["id"]] = {
+      "id" => state["run"]["id"],
+      "status" => "completed",
+      "provider" => "anthropic",
+      "events" => [{ "type" => "message", "text" => "MATH 101 is ready." }]
+    }
+    dean.sync
+    expect(rt.reported).to eq(["as_1"])
+  end
+
+  it "runs automatic compaction when conversation exceeds threshold and resets provider session" do
+    store.update do |s|
+      s["session"] = { "id" => "old_sess", "provider" => "anthropic" }
+      40.times { |i| s["messages"] << OpenLms::OfficeHours.message(i.even? ? "learner" : "dean", "Turn #{i}") }
+      s
+    end
+    runs = {}
+    rt = build_runtime(runs:)
+    dean = described_class.new(store:, runtime: rt)
+
+    state = dean.sync
+    expect(state["run"]["kind"]).to eq("compaction")
+    run_id = state["run"]["id"]
+    runs[run_id] = {
+      "id" => run_id,
+      "status" => "completed",
+      "provider" => "anthropic",
+      "events" => [{ "type" => "message", "text" => "## Goals and decisions\nStudying maths." }]
+    }
+
+    done = dean.sync
+    expect(done["compaction"]["count"]).to eq(1)
+    expect(done["messages"].last["kind"]).to eq("compaction")
+    expect(done["messages"].last["text"]).to eq("Earlier conversation summarized")
+    expect(store.read["session"]).to be_nil
+  end
+end

@@ -1,0 +1,154 @@
+import { omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
+
+const runtimeUrl = () =>
+  (process.env.OPENLMS_AGENTS_URL || `http://127.0.0.1:${process.env.OPENLMS_AGENTS_PORT || "3941"}`).replace(/\/+$/, "");
+
+async function callRuntime(method, path, body = undefined, timeoutMs = 170_000) {
+  const token = process.env.OPENLMS_RUN_TOKEN;
+  if (!token) throw new Error("Faculty network tools require OPENLMS_RUN_TOKEN from the OpenLMS agent runtime.");
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) };
+  const res = await fetch(`${runtimeUrl()}${path}`, {
+    method,
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  const text = await res.text();
+  let json = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    json = { error: text };
+  }
+  if (!res.ok) throw new Error(json.error || `Faculty runtime error (${res.status})`);
+  return json;
+}
+
+export function createFacultyNetworkTools(client) {
+  return [
+    {
+      name: "faculty_roster",
+      roles: ["dean", "course", "consult"],
+      annotations: { readOnlyHint: true },
+      description: "List academic departments, Course Professors (bot IDs, live state, syllabus_hours, authored_through, safe memory excerpts), and active assignments.",
+      inputSchema: { type: "object", properties: {} },
+      handler: () => callRuntime("GET", "/faculty/roster", undefined, 15_000),
+    },
+    {
+      name: "faculty_open_course",
+      roles: ["dean"],
+      description: "Create & publish a Canvas course (or retry with course_id), enroll the learner, provision its PR #12 Course Professor workspace & department, and optionally start a kickoff work assignment.",
+      inputSchema: {
+        type: "object",
+        required: ["code", "title", "department"],
+        properties: {
+          course_id: { type: "integer", description: "Existing Canvas course ID for idempotent retry." },
+          code: { type: "string" },
+          title: { type: "string" },
+          department: { type: "string" },
+          goal_id: { type: "string" },
+          syllabus_hours: { type: "number" },
+          materials: { type: "array", items: { type: "string" } },
+          source_urls: { type: "array", items: { type: "string" } },
+          weekly_availability: { type: "object" },
+          weekly_hours: { type: "number" },
+          kickoff: { type: "string", description: "Initial work brief for the new Course Professor." },
+          done_when: { type: "string" },
+        },
+      },
+      handler: async (args) => {
+        const code = requireParam(args, "code");
+        const title = requireParam(args, "title");
+        const department = requireParam(args, "department");
+
+        let courseId = args.course_id ? Number(args.course_id) : null;
+        let canvasCourse = null;
+        if (!courseId) {
+          const course = await client.post(`/accounts/${client.defaultAccountId}/courses`, {
+            offer: true,
+            course: omitUndefined({ name: `${code}: ${title}`, course_code: code, default_view: "modules" }),
+          });
+          courseId = course.id;
+          canvasCourse = summarizeCourse(course);
+        }
+
+        try {
+          const learner = await client.getLearner();
+          const enrolled =
+            !canvasCourse &&
+            (await client.paginate(`/courses/${courseId}/enrollments`, { user_id: learner.id, type: ["StudentEnrollment"], state: ["active", "invited"] })).length > 0;
+          if (!enrolled) {
+            await client.post(`/courses/${courseId}/enrollments`, {
+              enrollment: { user_id: learner.id, type: "StudentEnrollment", enrollment_state: "active", notify: false },
+            });
+          }
+          const provisioned = await callRuntime(
+            "POST",
+            "/faculty/courses",
+            omitUndefined({
+              course_id: courseId,
+              code,
+              title,
+              department,
+              goal_id: args.goal_id,
+              syllabus_hours: args.syllabus_hours,
+              materials: args.materials,
+              source_urls: args.source_urls,
+              weekly_availability: args.weekly_availability,
+              weekly_hours: args.weekly_hours,
+              kickoff: args.kickoff,
+              done_when: args.done_when,
+            }),
+          );
+          return { ...provisioned, ...(canvasCourse ? { canvas_course: canvasCourse } : {}) };
+        } catch (err) {
+          throw new Error(`Canvas course ${courseId} exists, but setup failed: ${err.message}. Retry faculty_open_course with course_id=${courseId}.`);
+        }
+      },
+    },
+    {
+      name: "faculty_coordinate",
+      roles: ["dean", "course"],
+      description: "Consult ('consult', read-only bounded wait) or delegate course work ('work', Dean only, async report-resume) to a faculty bot ('dean' or 'course-<id>').",
+      inputSchema: {
+        type: "object",
+        required: ["bot", "mode", "message"],
+        properties: {
+          bot: { type: "string" },
+          mode: { type: "string", enum: ["consult", "work"] },
+          message: { type: "string" },
+          done_when: { type: "string" },
+          wait_seconds: { type: "integer", minimum: 5, maximum: 150 },
+        },
+      },
+      handler: (args) =>
+        callRuntime(
+          "POST",
+          "/faculty/coordinate",
+          omitUndefined({ bot: requireParam(args, "bot"), mode: requireParam(args, "mode"), message: requireParam(args, "message"), done_when: args.done_when, wait_seconds: args.wait_seconds }),
+          Math.min(165_000, Math.max(20_000, (Number(args.wait_seconds || 90) + 15) * 1000)),
+        ),
+    },
+    {
+      name: "faculty_course_update",
+      roles: ["course"],
+      description: "Update your course's authoritative host state (syllabus_hours, authored_through ISO date, projected_completion, status_note).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          syllabus_hours: { type: "number" },
+          authored_through: { type: "string" },
+          projected_completion: { type: "string" },
+          status_note: { type: "string" },
+        },
+      },
+      handler: (args) =>
+        callRuntime(
+          "PATCH",
+          "/faculty/course",
+          omitUndefined({ syllabus_hours: args.syllabus_hours, authored_through: args.authored_through, projected_completion: args.projected_completion, status_note: args.status_note }),
+          15_000,
+        ),
+    },
+  ];
+}

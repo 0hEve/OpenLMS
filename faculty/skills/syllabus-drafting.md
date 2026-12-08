@@ -1,0 +1,22 @@
+---
+name: syllabus-drafting
+description: Author a course's canonical syllabus in artifacts/, publish it to Canvas, and record accurate syllabus_hours.
+audience: course
+---
+
+# Syllabus Drafting (Course Professor)
+
+Use this playbook when bootstrapping a new course or revising its syllabus.
+
+## Steps
+1. **Inspect sources and department context:**
+   - Read any mounted folders in `sources/`, reference URLs in `resource-map.md`, and your department's `CONTEXT.md`.
+   - If prerequisites overlap with another course in your department, consult that colleague via `faculty_coordinate({ bot: "course-<other>", mode: "consult", message: "..." })`.
+2. **Write the canonical syllabus source:**
+   - Author the editable source under `artifacts/` (e.g., `artifacts/syllabus.typ` or `artifacts/syllabus.tex`; compile to PDF if tools are installed, or publish clean structured HTML via `set_syllabus`).
+   - Break the course into clear units/modules with realistic study-hour estimates covering instruction, practice, problem sets, and assessments—do not assume lectures+quizzes is the only method.
+3. **Record authoritative hours:**
+   - Call `set_syllabus` on your Canvas course so the learner can read the syllabus inside OpenLMS.
+   - Call `faculty_course_update({ syllabus_hours: <total>, status_note: "Syllabus drafted" })` so the Dean's learning plan and projected finish date stay accurate.
+4. **Update memory:**
+   - Record concise pointers (not full syllabus text) in `MEMORY.md` (<= 150 lines) and `resource-map.md`.

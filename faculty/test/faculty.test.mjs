@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   ClaudeCodeProviderAdapter,
   CodexAppServerProviderAdapter,
+  DEFAULT_SKILLS_ROOT,
   FacultyOrchestrator,
   MAX_MEMORY_LINES,
   MockProviderAdapter,
@@ -21,9 +22,12 @@ import {
   evaluateDreamTrigger,
   evaluatePathAccess,
   listCourseWorkspaces,
+  listDepartments,
+  listFacultySkills,
   loadCourseWorkspace,
   normalizeWeeklyAvailability,
   provisionCourseWorkspace,
+  provisionDepartment,
   registerArtifactSource,
 } from "../src/index.mjs";
 
@@ -366,6 +370,52 @@ test("Claude and Codex share AGENTS.md, CLI preserves availability/mounts, and p
   assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin").pendingCount, 1);
 
   assert.throws(() => enforceMemoryCap(path.join(tmp, "outside.md"), ws.policy), SandboxViolationError);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("provisions departments, parses bundled faculty skills frontmatter, and skips non-course state files", () => {
+  const tmp = makeTempDir();
+  const facultyRoot = path.join(tmp, "faculty");
+
+  const ws = provisionCourseWorkspace({
+    courseId: "401",
+    courseCode: "CS 401",
+    title: "Distributed Systems",
+    department: "Department of Computer Science",
+    goalId: "systems",
+    syllabusHours: 55,
+    facultyRoot,
+    openlmsHome: tmp,
+    initGit: false,
+  });
+  assert.deepEqual(ws.metadata.department, { slug: "computer-science", name: "Computer Science" });
+  assert.equal(ws.metadata.syllabusHours, 55);
+
+  const depts = listDepartments({ facultyRoot });
+  assert.equal(depts.length, 1);
+  assert.equal(depts[0].slug, "computer-science");
+  assert.equal(depts[0].name, "Computer Science");
+  assert.ok(fs.existsSync(depts[0].contextPath));
+
+  // Extra non-course JSON in state/ does not break listCourseWorkspaces.
+  fs.writeFileSync(path.join(facultyRoot, "state", "other.json"), JSON.stringify({ note: "not a course" }));
+  const listed = listCourseWorkspaces({ facultyRoot });
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].courseId, "401");
+
+  // Bundled skills index parses frontmatter and filters by audience.
+  const deanSkills = listFacultySkills({ skillsRoot: DEFAULT_SKILLS_ROOT, audience: "dean" });
+  const courseSkills = listFacultySkills({ skillsRoot: DEFAULT_SKILLS_ROOT, audience: "course" });
+  assert.ok(deanSkills.some((s) => s.name === "check-in"));
+  assert.ok(deanSkills.some((s) => s.name === "course-kickoff"));
+  assert.equal(deanSkills.some((s) => s.name === "rolling-horizon"), false);
+  assert.ok(courseSkills.some((s) => s.name === "syllabus-drafting"));
+  assert.ok(courseSkills.some((s) => s.name === "rolling-horizon"));
+  assert.equal(courseSkills.some((s) => s.name === "intake-and-placement"), false);
+
+  provisionDepartment(facultyRoot, "Physics");
+  assert.equal(listDepartments({ facultyRoot }).length, 2);
 
   fs.rmSync(tmp, { recursive: true, force: true });
 });

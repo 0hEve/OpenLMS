@@ -116,6 +116,11 @@ To try the tools against your running OpenLMS and watch the learner's viewer upd
 mcp/bin/openlms-mcp-simulator   # http://127.0.0.1:3940
 ```
 
+### Office hours & Faculty Network
+- `office_hours_ask`: a structured question under the Dean's reply (`choice`, `quiz`, `availability`, `material`, `proposal`)
+- `office_hours_update_plan`: goals, knowledge, materials, and pace (finish date is computed automatically from availability and syllabus hours)
+- `faculty_roster` / `faculty_open_course` / `faculty_coordinate` / `faculty_course_update`: department roster, Canvas + PR #12 course provisioning, inter-bot consult/work delegation, and course metadata updates
+
 ## Testing
 
 ```bash
