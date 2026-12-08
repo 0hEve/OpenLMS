@@ -1866,8 +1866,8 @@ class CoursesController < ApplicationController
   #   Enable or disable individual learning paths for students based on assessment
   #
   # @argument credit_hours [Number]
-  #   OpenLMS: the course's US credit hours (0.5 to 12, rounded to the nearest half), which weight
-  #   it in the learner's GPA. Pass an empty value to clear it.
+  #   OpenLMS: the course's US credit hours (0 to 12, rounded to the nearest half), which weight
+  #   it in the learner's GPA. 0 keeps the course out of the GPA. Pass an empty value to clear it.
   #
   # @example_request
   #   curl https://<canvas>/api/v1/courses/<course_id>/settings \
@@ -1889,7 +1889,7 @@ class CoursesController < ApplicationController
     if params.key?(:credit_hours)
       credit_hours = Float(params[:credit_hours].presence || "nan", exception: false)
       if params[:credit_hours].present? && !Course::CREDIT_HOURS_RANGE.cover?(credit_hours)
-        return render json: { errors: { credit_hours: "must be between 0.5 and 12" } }, status: :bad_request
+        return render json: { errors: { credit_hours: "must be between 0 and 12" } }, status: :bad_request
       end
 
       # Whole or half credits, like a registrar lists them.

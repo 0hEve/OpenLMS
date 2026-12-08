@@ -5484,9 +5484,14 @@ describe CoursesController, type: :request do
             expect(@course.reload.credit_hours).to be_nil
           end
 
-          it "rejects credit hours outside 0.5 to 12" do
+          it "accepts 0 credit hours for a course that stays out of the GPA" do
+            expect(put_credit_hours(0)["credit_hours"]).to be 0.0
+            expect(@course.reload.credit_hours).to be 0.0
+          end
+
+          it "rejects credit hours outside 0 to 12" do
             put_credit_hours(4)
-            %w[0 13 abc].each { |value| put_credit_hours(value, expected_status: 400) }
+            %w[-1 13 abc].each { |value| put_credit_hours(value, expected_status: 400) }
             expect(@course.reload.credit_hours).to be 4.0
           end
         end

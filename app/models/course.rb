@@ -4106,9 +4106,9 @@ class Course < ApplicationRecord
   add_setting :search_embedding_version, arbitrary: true
 
   # OpenLMS: US credit hours the AI faculty assigns from the course's scope.
-  # The learner's GPA weights courses by them.
+  # The learner's GPA weights courses by them; 0 keeps a course out of it.
   add_setting :credit_hours, arbitrary: true
-  CREDIT_HOURS_RANGE = (0.5..12)
+  CREDIT_HOURS_RANGE = (0..12)
 
   add_setting :show_student_only_module_id
   add_setting :show_teacher_only_module_id

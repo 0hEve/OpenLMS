@@ -1202,11 +1202,11 @@
   function saveGradeSettings(part, data) {
     return api(GRADE_DATA + '/' + part, {method: 'PUT', body: {ns: 'edu.openlms', data: data}})
   }
-  // US credit hours the AI faculty set on the course; a standard 3 until it
-  // has.
+  // US credit hours the AI faculty set on the course (0 keeps it out of the
+  // GPA); a standard 3 until it has.
   function creditsFor(course) {
-    var value = Number(course && course.credits)
-    return value > 0 ? value : 3
+    var value = course && course.credits
+    return value == null || value === '' || !(Number(value) >= 0) ? 3 : Number(value)
   }
 
   function gpaCard() {
