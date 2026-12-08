@@ -24,6 +24,7 @@ class FacultyController < ApplicationController
     @show_left_side = false
     @page_title = t("Faculty")
     heading = helpers.tag.h1(@page_title, class: "screenreader-only")
+    js_bundle :faculty
     render html: heading + helpers.tag.div(id: "faculty"), layout: true
   end
 end

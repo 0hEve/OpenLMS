@@ -49,8 +49,9 @@ class UserProfile < ApplicationRecord
   TAB_OBSERVEES,
   TAB_QR_MOBILE_LOGIN,
   TAB_PAST_GLOBAL_ANNOUNCEMENTS,
-  TAB_CONTENT_SHARES =
-    *0..10
+  TAB_CONTENT_SHARES,
+  TAB_AI_PROVIDERS =
+    *0..11
 
   BASE_TABS = [
     {
@@ -72,6 +73,13 @@ class UserProfile < ApplicationRecord
       label: -> { I18n.t("#user_profile.tabs.settings", "Settings") },
       css_class: "profile_settings",
       href: :settings_profile_path,
+      no_args: true
+    }.freeze,
+    {
+      id: TAB_AI_PROVIDERS,
+      label: -> { I18n.t("AI Providers") },
+      css_class: "ai_providers",
+      href: :ai_providers_profile_path,
       no_args: true
     }.freeze
   ].freeze

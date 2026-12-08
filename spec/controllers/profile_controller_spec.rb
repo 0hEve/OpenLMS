@@ -587,6 +587,24 @@ describe ProfileController do
     end
   end
 
+  describe "GET ai_providers" do
+    before { user_session(@user) }
+
+    it "renders the AI Providers page for a local request" do
+      allow(OpenLms).to receive(:local_request?).and_return(true)
+      get "ai_providers"
+      expect(response).to be_successful
+      expect(assigns[:active_tab]).to eql("ai_providers")
+      expect(controller.js_bundles.map(&:first)).to include(:ai_providers_settings)
+    end
+
+    it "is refused for a non-local request" do
+      allow(OpenLms).to receive(:local_request?).and_return(false)
+      get "ai_providers"
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
   context "in OpenLMS single-user mode" do
     before do
       allow(OpenLms).to receive(:single_user?).and_return(true)

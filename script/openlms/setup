@@ -17,7 +17,7 @@ source script/openlms/env.sh
 step="${1:-all}"
 say() { printf '\n\033[1;34m[openlms]\033[0m %s\n' "$*"; }
 
-BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq poppler)
+BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq node poppler)
 
 setup_deps() {
   say "Homebrew packages"
@@ -39,6 +39,10 @@ setup_deps() {
     npm install --prefix vendor/openlms-tools pdfjs-dist@4.10.38 --no-audit --no-fund
   export PATH="$PWD/vendor/openlms-tools/node_modules/.bin:$PATH"
   yarn install --frozen-lockfile --network-timeout 600000
+
+  say "AI faculty runtime (agent-runtime/: Codex app-server + Claude Agent SDK)"
+  npm ci --prefix agent-runtime --no-audit --no-fund
+  command -v codex >/dev/null || echo "[openlms] optional: brew install --cask codex (OpenAI provider)"
 }
 
 write_config() {
