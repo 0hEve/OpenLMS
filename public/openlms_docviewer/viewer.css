@@ -142,6 +142,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .dv-empty { margin: 24px 8px; color: var(--dv-muted); text-align: center; }
 
 .dv-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 12px;
   border: 1px solid var(--dv-border);
   border-radius: var(--dv-radius);
@@ -170,7 +172,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .dv-cat-rubric { color: #6b3fa0; }
 :root[data-theme="dark"] .dv-pill { filter: brightness(1.6); }
 
-.dv-who { display: flex; align-items: center; gap: 8px; }
+.dv-who { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .dv-avatar {
   display: grid;
   place-items: center;
@@ -235,3 +237,9 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 @media (max-width: 560px) {
   .dv-name { display: none; }
 }
+
+/* layout=panel: the feedback list alone, inside Canvas's comment column. */
+.dv-panel { background: transparent; }
+.dv-panel .dv-side { position: static; width: auto; flex: 1; min-width: 0; min-height: 0; border: 0; box-shadow: none; background: transparent; }
+.dv-panel .dv-side-head { padding: 10px 10px 8px; }
+.dv-panel .dv-list { padding: 10px; }

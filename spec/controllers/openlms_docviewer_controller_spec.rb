@@ -49,6 +49,18 @@ describe OpenlmsDocviewerController do
       expect(response.body).to include("Lecture 1.pdf")
     end
 
+    it "renders only the feedback list for the comment column with layout=panel" do
+      user_session(@student)
+      get :show, params: { token: signed_token, layout: "panel" }
+      page = Nokogiri::HTML5(response.body)
+
+      aggregate_failures do
+        expect(page.at_css("body.dv-panel #dv-list")).not_to be_nil
+        expect(page.at_css(".dv-bar, #dv-doc")).to be_nil
+        expect(JSON.parse(page.at_css("#dv-config").text)["layout"]).to eq "panel"
+      end
+    end
+
     it "rejects invalid or tampered tokens" do
       user_session(@student)
       get :show, params: { token: "invalid.token" }

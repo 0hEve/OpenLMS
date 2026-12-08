@@ -26,7 +26,10 @@ class OpenlmsDocviewerController < ApplicationController
   end
 
   def show
+    # layout=panel renders only the feedback list, for Canvas's comment column.
+    @panel = @enable_annotations && params[:layout] == "panel"
     @viewer_config = {
+      layout: @panel ? "panel" : "document",
       name: @attachment.display_name,
       renderer: Openlms::Docviewer.renderer_for(@attachment.content_type),
       contentUrl: openlms_docviewer_content_path(token: params[:token]),

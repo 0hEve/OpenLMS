@@ -276,7 +276,7 @@ function renderList() {
   const all = topLevel()
   const categories = [...new Set(all.map(a => a.geometry?.category).filter(Boolean))]
   if (!categories.includes(state.filter)) state.filter = 'all'
-  els.count.textContent = String(all.length)
+  if (els.count) els.count.textContent = String(all.length)
   els.filters.replaceChildren(
     ...(categories.length > 1 ? ['all', ...categories] : []).map(cat =>
       h(
@@ -304,6 +304,7 @@ function renderList() {
         'No feedback on this document yet. Comments from your AI faculty will show up here.',
       ),
     )
+    fitPanel()
     return
   }
   els.list.replaceChildren(
@@ -367,20 +368,81 @@ function renderList() {
       )
     }),
   )
+  fitPanel()
 }
 
-function select_(id, {scrollPage = false, scrollList = false} = {}) {
+// Scroll only `box`, never the Canvas page around the iframe.
+function reveal(box, el, offset = 0) {
+  if (!box || !el) return
+  const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top
+  box.scrollTo({top: box.scrollTop + top - offset, behavior: 'smooth'})
+}
+
+function select_(id, {scrollPage = false, scrollList = false} = {}, fromPartner = false) {
   state.selected = id
   drawAllMarks()
   renderList()
   const ann = state.annotations.find(a => a.id === id)
-  if (ann && scrollPage) goTo(ann.page + 1)
+  if (ann && scrollPage && state.pages[ann.page]) {
+    const page = state.pages[ann.page].el
+    const mark = page.querySelector('.dv-marks .is-selected')
+    reveal(els.doc, mark || page, mark ? els.doc.clientHeight / 3 : 16)
+  }
   if (scrollList) {
     toggleSidebar(true)
-    els.list
-      ?.querySelector(`[data-id="${id}"]`)
-      ?.scrollIntoView({behavior: 'smooth', block: 'nearest'})
+    reveal(els.list, els.list?.querySelector(`[data-id="${id}"]`), 12)
   }
+  if (!fromPartner) for (const p of partners()) p.select(id, {scrollPage, scrollList})
+}
+
+/* -------- Split layout: document in the preview, feedback in Canvas's comment column -------- */
+
+// The other viewer frames on this page showing the same session (same token path).
+function partners() {
+  const found = []
+  const walk = win => {
+    for (let i = 0; i < win.frames.length; i++) {
+      try {
+        const dv = win.frames[i].openlmsDocviewer
+        if (win.frames[i] !== window && dv?.path === location.pathname) found.push(dv)
+        walk(win.frames[i])
+      } catch {
+        // cross-origin frame
+      }
+    }
+  }
+  try {
+    walk(window.top)
+  } catch {
+    // no reachable top window
+  }
+  return found
+}
+
+// An inline submission preview hands its feedback list to the comment column when Canvas offers one.
+function mountExternalPanel() {
+  try {
+    if (!config.annotationsUrl || window.frameElement?.dataset.openlmsFeedback !== 'comments') return
+    const slot = window.top.document.querySelector('[data-openlms-feedback-slot]')
+    if (!slot) return
+    const frame = slot.ownerDocument.createElement('iframe')
+    Object.assign(frame, {src: `${location.pathname}?layout=panel`, title: 'Document feedback'})
+    frame.setAttribute('style', 'display:block;width:100%;height:120px;border:0;background:transparent')
+    slot.replaceChildren(frame)
+    els.side?.remove()
+    els.side = els.list = els.filters = null
+    document.querySelector('[data-act="sidebar"]')?.remove()
+  } catch {
+    // cross-origin embed (e.g. the MCP simulator): keep the built-in sidebar
+  }
+}
+
+// The panel frame grows with its cards, up to most of the window, then scrolls.
+function fitPanel() {
+  if (config.layout !== 'panel' || !window.frameElement || !els.side) return
+  const head = els.side.querySelector('.dv-side-head').offsetHeight
+  const max = Math.max(320, window.top.innerHeight * 0.75)
+  window.frameElement.style.height = `${Math.min(max, head + els.list.scrollHeight + 2)}px`
 }
 
 async function loadAnnotations() {
@@ -587,7 +649,7 @@ function setCurrent(n) {
 
 function goTo(n) {
   const page = state.pages[Math.max(1, Math.min(state.pages.length, n)) - 1]
-  page?.el.scrollIntoView({behavior: 'smooth', block: 'start'})
+  reveal(els.doc, page?.el, 16)
 }
 
 function zoom(delta) {
@@ -602,7 +664,7 @@ function toggleSidebar(force) {
   els.side.hidden = !open
   document.querySelector('[data-act="sidebar"]')?.setAttribute('aria-pressed', String(open))
   document.querySelector('[data-act="sidebar"]')?.classList.toggle('on', open)
-  if (state.fit && !narrow()) render()
+  if (state.fit && !narrow() && els.doc) render()
 }
 
 const actions = {
@@ -621,12 +683,12 @@ const actions = {
 document
   .querySelectorAll('[data-act]')
   .forEach(btn => btn.addEventListener('click', () => actions[btn.dataset.act]()))
-els.page.addEventListener('change', () => goTo(parseInt(els.page.value, 10) || 1))
+els.page?.addEventListener('change', () => goTo(parseInt(els.page.value, 10) || 1))
 
 let resizeTimer
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer)
-  resizeTimer = setTimeout(() => state.fit && render(), 150)
+  resizeTimer = setTimeout(() => (els.doc ? state.fit && render() : fitPanel()), 150)
 })
 // Agents annotate out of band: pick up new feedback while the learner is reading.
 document.addEventListener(
@@ -639,21 +701,35 @@ window.addEventListener('message', e => {
     loadAnnotations()
 })
 
+window.openlmsDocviewer = {
+  path: location.pathname,
+  select: (id, opts) => select_(id, opts, true),
+}
 syncTheme()
 const narrow = () => window.innerWidth <= 900
-if (els.side && narrow()) toggleSidebar(false)
-try {
-  await openDocument()
-} catch (err) {
-  console.error('[docviewer]', err)
-  els.doc.replaceChildren(
-    h(
-      'div',
-      {class: 'dv-status'},
-      h('h2', {}, 'This document could not be displayed'),
-      h('p', {}, err.message),
-      h('a', {class: 'dv-btn dv-primary', href: config.downloadUrl}, 'Download'),
-    ),
-  )
+if (config.layout === 'panel') {
+  await loadAnnotations()
+  document.fonts?.ready.then(fitPanel)
+} else {
+  mountExternalPanel()
+  if (els.side && narrow()) toggleSidebar(false)
+  await openViewer()
+  await loadAnnotations()
 }
-await loadAnnotations()
+
+async function openViewer() {
+  try {
+    await openDocument()
+  } catch (err) {
+    console.error('[docviewer]', err)
+    els.doc.replaceChildren(
+      h(
+        'div',
+        {class: 'dv-status'},
+        h('h2', {}, 'This document could not be displayed'),
+        h('p', {}, err.message),
+        h('a', {class: 'dv-btn dv-primary', href: config.downloadUrl}, 'Download'),
+      ),
+    )
+  }
+}

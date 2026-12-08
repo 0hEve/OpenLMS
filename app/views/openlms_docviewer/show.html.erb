@@ -7,7 +7,8 @@
   <title><%= @attachment.display_name %></title>
   <link rel="stylesheet" href="/openlms_docviewer/viewer.css?v=<%= File.mtime(Rails.public_path.join("openlms_docviewer/viewer.css")).to_i %>" />
 </head>
-<body>
+<body class="<%= "dv-panel" if @panel %>">
+  <% unless @panel %>
   <header class="dv-bar" role="toolbar" aria-label="Document controls">
     <span class="dv-name" title="<%= @attachment.display_name %>"><%= @attachment.display_name %></span>
     <div class="dv-group">
@@ -29,9 +30,10 @@
       <button type="button" class="dv-icon" data-act="fullscreen" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </div>
   </header>
+  <% end %>
 
   <div class="dv-body">
-    <main id="dv-doc" class="dv-doc" aria-label="Document"></main>
+    <% unless @panel %><main id="dv-doc" class="dv-doc" aria-label="Document"></main><% end %>
     <% if @viewer_config[:annotationsUrl] %>
       <aside id="dv-side" class="dv-side" aria-label="Feedback">
         <div class="dv-side-head"><h2>Feedback</h2><div id="dv-filters" class="dv-filters"></div></div>

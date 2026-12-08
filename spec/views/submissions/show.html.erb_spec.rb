@@ -37,6 +37,16 @@ describe "submissions/show" do
     expect(response).not_to be_nil
   end
 
+  it "leaves a slot in the comment column for the inline document's feedback" do
+    view_context
+    a = @course.assignments.create!(title: "some assignment")
+    assign(:assignment, a)
+    assign(:submission, a.submit_homework(@user))
+    render "submissions/show"
+    slot = Nokogiri::HTML5.fragment(response.body).at_css(".submission-details-comments [data-openlms-feedback-slot]")
+    expect(slot).not_to be_nil
+  end
+
   context "when assignment is a group assignment" do
     before :once do
       @group_category = @course.group_categories.create!(name: "Test Group Set")
