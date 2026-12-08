@@ -99,7 +99,10 @@ export function claudeSandboxSettings(policy, toolchain) {
       allowWrite: [...policy.writeRoots, policy.tmpdir],
       // Material folders stay read only even for shell commands.
       denyWrite: [...policy.readRoots],
-      denyRead: [home],
+      // Claude's sandbox denies by list, not by default, so also deny the
+      // install wherever it lives (it may sit outside home) and other
+      // volumes. allowRead reopens this run's folders and home toolchains.
+      denyRead: [...new Set([home, policy.openlmsHome, "/Volumes"])],
       allowRead: [...policy.readable, ...toolchain.filter((root) => isInside(root, home))],
     },
     network: { allowLocalBinding: false },

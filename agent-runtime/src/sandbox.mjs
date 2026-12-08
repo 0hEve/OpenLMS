@@ -132,6 +132,8 @@ export function buildSandboxPolicy(input, config) {
 
   return Object.freeze({
     workspace,
+    // The install (tokens, secrets.env, every course); shells must not read it.
+    openlmsHome,
     readRoots: Object.freeze(readRoots),
     writeRoots: Object.freeze(writeRoots),
     // Everything an agent may read: its own folders plus the materials.

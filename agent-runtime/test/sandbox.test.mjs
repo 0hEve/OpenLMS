@@ -85,6 +85,21 @@ test("Claude sandbox settings keep materials read only and home unreadable", () 
   assert.ok(sandbox.filesystem.allowRead.includes(f.materials));
 });
 
+test("Claude shells cannot read an install that lives outside home", () => {
+  const f = fixture();
+  const install = path.join(f.root, "Volumes", "Study", "OpenLMS");
+  const facultyRoot = path.join(install, "faculty");
+  const policy = buildSandboxPolicy(
+    { workspace: path.join(facultyRoot, "courses", "1"), readRoots: [f.materials] },
+    { facultyRoot, home: f.home },
+  );
+  const { denyRead, allowRead } = claudeSandboxSettings(policy, []).filesystem;
+  assert.ok(denyRead.includes(install), "secrets.env, tokens and other courses are denied");
+  assert.ok(denyRead.includes("/Volumes"));
+  assert.ok(allowRead.includes(policy.workspace), "the run's own workspace is reopened");
+  assert.ok(!allowRead.includes(install));
+});
+
 test("Codex config maps the policy to a permission profile and the MCP server", () => {
   const f = fixture();
   const policy = buildSandboxPolicy({ workspace: f.workspace, readRoots: [f.materials] }, { facultyRoot: f.facultyRoot, home: f.home });
