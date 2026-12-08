@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+import {
+  FacultyOrchestrator,
+  evaluatePathAccess,
+  listCourseWorkspaces,
+  loadCourseWorkspace,
+  provisionCourseWorkspace,
+  provisionFacultyRoot,
+} from "../src/index.mjs";
+
+function parseArgs(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const tok = argv[i];
+    if (tok.startsWith("--")) {
+      const key = tok.slice(2);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        flags[key] = flags[key] !== undefined ? [].concat(flags[key], next) : next;
+        i += 1;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      pos.push(tok);
+    }
+  }
+  return { command: pos[0] || "help", flags };
+}
+
+const asArray = (val) => (val ? (Array.isArray(val) ? val : [val]) : []);
+
+function parseAvailabilityFlag(raw) {
+  if (!raw) return undefined;
+  if (typeof raw === "string" && raw.trim().startsWith("{")) return JSON.parse(raw);
+  const out = {};
+  for (const part of String(raw).split(",")) {
+    const [day, hrs] = part.split("=").map((s) => s.trim());
+    if (day && hrs !== undefined) out[day] = Number(hrs);
+  }
+  return out;
+}
+
+function courseConfigFromFlags(flags, facultyRoot) {
+  const students = asArray(flags.student);
+  const sources = asArray(flags.source);
+  const sourceUrls = asArray(flags["source-url"]);
+  return {
+    courseId: flags["course-id"],
+    title: flags.title,
+    courseCode: flags.code,
+    goal: flags.goal,
+    learningPath: flags["learning-path"],
+    weeklyAvailability: parseAvailabilityFlag(flags.availability),
+    weeklyHours: flags["weekly-hours"] !== undefined ? Number(flags["weekly-hours"]) : undefined,
+    projectedCompletionAt: flags["projected-completion"],
+    bufferDays: flags["buffer-days"] !== undefined ? Number(flags["buffer-days"]) : undefined,
+    sourceFolders: sources.length ? sources : undefined,
+    sourceUrls: sourceUrls.length ? sourceUrls : undefined,
+    libraryRoot: flags.library,
+    studentIds: students.length ? students : undefined,
+    provider: flags.provider,
+    facultyRoot,
+  };
+}
+
+function printUsage() {
+  console.log(`Usage: openlms-faculty <init|provision|list|check-sandbox|dispatch> [options]
+
+  init [--root <dir>]
+  provision --course-id <id> --title <name> [--code <code>] [--goal <text>]
+            [--availability mon=2,wed=2,sat=4 | --weekly-hours <n>] [--buffer-days <n>]
+            [--source <dir>]... [--source-url <url>]... [--library <dir>]
+            [--student <id>]... [--provider claude-code|codex-app-server] [--root <dir>]
+  list [--root <dir>]
+  check-sandbox --course-id <id> --path <target> [--mode read|write] [--root <dir>]
+  dispatch --course-id <id> [--title <name>] --event <type> [--student <id>]
+           [--provider claude-code|codex-app-server] [--root <dir>]`);
+}
+
+async function main() {
+  const { command, flags } = parseArgs(process.argv.slice(2));
+  const facultyRoot = flags.root || null;
+
+  if (command === "help" || command === "--help" || command === "-h") return printUsage();
+  if (command === "init") {
+    const info = provisionFacultyRoot({ facultyRoot });
+    return console.log(JSON.stringify({ ok: true, ...info, deanPolicy: undefined }, null, 2));
+  }
+  if (command === "list") {
+    return console.log(JSON.stringify(listCourseWorkspaces({ facultyRoot }), null, 2));
+  }
+  if (command === "provision") {
+    const ws = provisionCourseWorkspace(courseConfigFromFlags(flags, facultyRoot));
+    return console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          botId: ws.botId,
+          courseDir: ws.courseDir,
+          weeklyHours: ws.metadata.weeklyHours,
+          weeklyAvailability: ws.metadata.weeklyAvailability,
+          writableRoots: ws.policy.writableRoots,
+          readOnlyRoots: ws.policy.readOnlyRoots,
+          mountedSources: ws.mountedSources,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+  if (command === "check-sandbox") {
+    const ws = loadCourseWorkspace({ courseId: flags["course-id"], facultyRoot });
+    if (!ws) throw new Error("Provision this course before checking its sandbox");
+    const verdict = evaluatePathAccess(ws.policy, flags.path, flags.mode || "read");
+    console.log(JSON.stringify(verdict, null, 2));
+    if (!verdict.allowed) process.exitCode = 2;
+    return;
+  }
+  if (command === "dispatch") {
+    const students = asArray(flags.student);
+    const orchestrator = new FacultyOrchestrator({ facultyRoot });
+    orchestrator.registerCourse(courseConfigFromFlags(flags, facultyRoot));
+    const result = await orchestrator.dispatchEvent({
+      courseId: flags["course-id"],
+      studentId: students[0],
+      type: flags.event || "course.created",
+      title: flags.summary || flags.event || "CLI Event",
+      summary: flags.summary || "",
+    });
+    return console.log(
+      JSON.stringify(
+        {
+          ok: true,
+          botId: result.botId,
+          eventType: result.eventType,
+          provider: result.run?.provider,
+          placeholder: result.run?.placeholder,
+          output: result.run?.output,
+          bufferStatus: result.bufferStatus,
+        },
+        null,
+        2,
+      ),
+    );
+  }
+
+  console.error(`Unknown command: ${command}`);
+  printUsage();
+  process.exitCode = 64;
+}
+
+main().catch((err) => {
+  console.error(err.message);
+  process.exit(1);
+});

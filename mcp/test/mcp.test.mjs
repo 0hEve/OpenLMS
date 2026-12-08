@@ -521,3 +521,75 @@ test("document tools inspect, annotate in one batch, update and delete", async (
     await mock.close();
   }
 });
+
+test("course scope keeps document tools on the assigned course's files", async () => {
+  const mock = await startMockCanvas({
+    "GET /api/v1/courses/10/files/400": { id: 400 },
+    "GET /api/v1/files/400/annotations": { file: { id: 400 }, annotations: [] },
+  });
+
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "test-token-123" });
+    const server = new MCPServer({ name: "openlms-faculty", version: "0.1.0", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inspect_document", arguments: { course_id: 10, ...args } } });
+
+    assert.equal((await call({ file_id: 400 })).result.isError, false);
+    assert.equal((await call({ file_id: 999 })).result.isError, true, "file outside the course");
+    assert.equal((await call({ file_id: 400, submission_id: 5 })).result.isError, true, "raw submission scope");
+    assert.ok(!mock.requests.some(({ path }) => path === "/api/v1/files/999/annotations"));
+  } finally {
+    await mock.close();
+  }
+});
+
+test("course scope limits MCP discovery and calls before contacting Canvas", async () => {
+  const mock = await startMockCanvas({
+    "GET /api/v1/courses/10/modules": { data: [{ id: 1, name: "Week 1" }] },
+    "GET /api/v1/calendar_events": { data: [] },
+    "GET /api/v1/courses/10/assignments/24": { data: { id: 24 } },
+    "POST /api/v1/courses/10/rubrics": { data: { rubric: { id: 20 } } },
+  });
+
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "test-token-123" });
+    const server = new MCPServer({ name: "openlms-faculty", version: "0.1.0", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const request = (method, params) => server.handleMessage({ jsonrpc: "2.0", id: 1, method, params });
+    const call = (name, args = {}) => request("tools/call", { name, arguments: args });
+    const tools = (await request("tools/list")).result.tools;
+    assert.ok(tools.some((tool) => tool.name === "list_modules"));
+    assert.equal(tools.find((tool) => tool.name === "upload_file").inputSchema.properties.file_path, undefined);
+
+    assert.equal((await call("list_modules", { course_id: 10 })).result.isError, false);
+    assert.equal((await call("list_calendar_events")).result.isError, false);
+    assert.deepEqual(new URLSearchParams(mock.requests[1].search).getAll("context_codes[]"), ["course_10"]);
+
+    assert.equal((await call("list_modules", { course_id: 99 })).result.isError, true);
+    assert.equal((await call("list_calendar_events", { course_ids: [99] })).result.isError, true);
+    assert.equal((await call("get_quiz", { course_id: 10, quiz_id: "invalid/id" })).result.isError, true);
+    assert.equal((await call("upload_file", { course_id: 10, file_path: "/tmp/sample.pdf" })).result.isError, true);
+    for (const name of ["create_course", "get_lms_status", "delete_file", "list_courses", "delete_calendar_event", "enroll_user"]) {
+      assert.ok(!tools.some((tool) => tool.name === name));
+      assert.equal((await call(name, { course_id: 10 })).result.isError, true);
+    }
+
+    assert.deepEqual((await request("resources/list")).result.resources, []);
+    assert.deepEqual((await request("prompts/list")).result.prompts, []);
+    assert.ok((await request("resources/read", { uri: "openlms://overview" })).error);
+    assert.ok((await request("prompts/get", { name: "design_course" })).error);
+    assert.throws(() => new MCPServer({ scopedCourseId: "" }), /positive Canvas course ID/);
+    assert.equal(mock.requests.length, 2);
+
+    const rubric = { course_id: 10, title: "Homework rubric", criteria: [{ description: "Reasoning", points: 5 }] };
+    assert.equal((await call("create_rubric", { ...rubric, assignment_id: 99 })).result.isError, true);
+    assert.equal((await call("create_rubric", { ...rubric, assignment_id: 24 })).result.isError, false);
+    assert.deepEqual(mock.requests.slice(2).map(({ method, path }) => `${method} ${path}`), [
+      "GET /api/v1/courses/10/assignments/99",
+      "GET /api/v1/courses/10/assignments/24",
+      "POST /api/v1/courses/10/rubrics",
+    ]);
+  } finally {
+    await mock.close();
+  }
+});

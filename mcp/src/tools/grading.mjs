@@ -301,7 +301,7 @@ export function createGradingTools(client) {
           },
         },
       },
-      handler: async (args) => {
+      handler: async (args, { scopedCourseId } = {}) => {
         const courseId = requireParam(args, "course_id");
         const title = requireParam(args, "title");
         const criteriaList = requireParam(args, "criteria");
@@ -344,6 +344,8 @@ export function createGradingTools(client) {
         };
 
         if (args.assignment_id) {
+          // Canvas resolves rubric associations independently of the course URL.
+          if (scopedCourseId) await client.get(`/courses/${courseId}/assignments/${args.assignment_id}`);
           payload.rubric_association = {
             association_id: args.assignment_id,
             association_type: "Assignment",
