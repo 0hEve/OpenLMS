@@ -2609,6 +2609,14 @@ CanvasRails::Application.routes.draw do
     get "/canvadoc_session", controller: "canvadoc_sessions", action: "show", as: :canvadoc_session
     post "/canvadoc_session", controller: "canvadoc_sessions", action: "create"
 
+    # OpenLMS: agent-facing document annotations (Faculty MCP)
+    scope(controller: :document_annotations_api) do
+      get "files/:file_id/annotations", action: :index, as: :file_annotations_api
+      post "files/:file_id/annotations", action: :create
+      put "files/:file_id/annotations/:id", action: :update, as: :file_annotation_api
+      delete "files/:file_id/annotations/:id", action: :destroy
+    end
+
     scope(controller: :grading_period_sets) do
       get "accounts/:account_id/grading_period_sets", action: :index, as: :account_grading_period_sets
       post "accounts/:account_id/grading_period_sets", action: :create
@@ -3187,6 +3195,19 @@ CanvasRails::Application.routes.draw do
     end
     scope(controller: :disable_post_to_sis_api) do
       put "courses/:course_id/disable_post_to_sis", action: "disable_post_to_sis", as: :disable_post_to_sis_course_assignments
+    end
+  end
+
+  # OpenLMS: local document viewer (stands in for Instructure's DocViewer)
+  scope "/openlms_docviewer", controller: :openlms_docviewer, format: false do
+    get "/assets/:asset", action: :asset, constraints: { asset: %r{[^/]+} }, as: :openlms_docviewer_asset
+    scope constraints: { token: %r{[^/]+} } do
+      get "/sessions/:token", action: :show, as: :openlms_docviewer_session
+      get "/sessions/:token/content", action: :content, as: :openlms_docviewer_content
+      get "/sessions/:token/download", action: :download, as: :openlms_docviewer_download
+      get "/sessions/:token/annotations", action: :annotations_index, as: :openlms_docviewer_annotations
+      post "/sessions/:token/annotations", action: :annotations_create
+      delete "/sessions/:token/annotations/:id", action: :annotations_destroy
     end
   end
 end

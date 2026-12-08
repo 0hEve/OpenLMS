@@ -858,7 +858,6 @@ class AbstractAssignment < ApplicationRecord
               :ensure_manual_posting_if_moderated,
               :create_default_post_policy
 
-  after_save  :start_canvadocs_render, if: :saved_change_to_annotatable_attachment_id?
   after_save  :update_due_date_smart_alerts, if: :update_cached_due_dates?
   after_save  :mark_module_progressions_outdated, if: :update_cached_due_dates?
   after_save  :workflow_change_refresh_content_partication_counts, if: :saved_change_to_workflow_state?
@@ -1036,14 +1035,6 @@ class AbstractAssignment < ApplicationRecord
       submissions.graded.exists?
   end
   private :needs_to_update_submissions?
-
-  def start_canvadocs_render
-    return if annotatable_attachment.blank? || annotatable_attachment.canvadoc&.available?
-
-    canvadocs_opts = { preferred_plugins: [Canvadocs::RENDER_PDFJS], wants_annotation: true }
-    annotatable_attachment.submit_to_canvadocs(1, **canvadocs_opts)
-  end
-  private :start_canvadocs_render
 
   # if a teacher changes the settings for an assignment and students have
   # already been graded, then we need to update the "grade" column to

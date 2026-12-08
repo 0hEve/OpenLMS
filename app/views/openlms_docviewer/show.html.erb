@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="csrf-token" content="<%= form_authenticity_token %>" />
+  <title><%= @attachment.display_name %></title>
+  <link rel="stylesheet" href="/openlms_docviewer/viewer.css?v=<%= File.mtime(Rails.public_path.join("openlms_docviewer/viewer.css")).to_i %>" />
+</head>
+<body class="<%= "dv-panel" if @panel %>">
+  <% unless @panel %>
+  <header class="dv-bar" role="toolbar" aria-label="Document controls">
+    <span class="dv-name" title="<%= @attachment.display_name %>"><%= @attachment.display_name %></span>
+    <div class="dv-group">
+      <button type="button" class="dv-icon" data-act="prev" aria-label="Previous page"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <span class="dv-pages"><input id="dv-page" inputmode="numeric" aria-label="Page" value="1" /> <span id="dv-total">/ 1</span></span>
+      <button type="button" class="dv-icon" data-act="next" aria-label="Next page"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg></button>
+      <span class="dv-sep"></span>
+      <button type="button" class="dv-icon" data-act="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button type="button" class="dv-zoom" data-act="fit" id="dv-zoom" title="Fit to width">100%</button>
+      <button type="button" class="dv-icon" data-act="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div class="dv-group">
+      <% if @viewer_config[:annotationsUrl] %>
+        <button type="button" class="dv-icon dv-comments on" data-act="sidebar" aria-pressed="true" aria-label="Show feedback">
+          <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span id="dv-count">0</span>
+        </button>
+      <% end %>
+      <a class="dv-icon" href="<%= @viewer_config[:downloadUrl] %>" aria-label="Download" title="Download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5l5 5 5-5M4 19h16"/></svg></a>
+      <button type="button" class="dv-icon" data-act="fullscreen" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+  </header>
+  <% end %>
+
+  <div class="dv-body">
+    <% unless @panel %><main id="dv-doc" class="dv-doc" aria-label="Document"></main><% end %>
+    <% if @viewer_config[:annotationsUrl] %>
+      <aside id="dv-side" class="dv-side" aria-label="Feedback">
+        <div class="dv-side-head"><h2>Feedback</h2></div>
+        <div id="dv-list" class="dv-list"></div>
+      </aside>
+    <% end %>
+  </div>
+
+  <script id="dv-config" type="application/json"><%= raw json_escape(@viewer_config.to_json) %></script>
+  <script type="module" src="/openlms_docviewer/viewer.js?v=<%= File.mtime(Rails.public_path.join("openlms_docviewer/viewer.js")).to_i %>"></script>
+</body>
+</html>

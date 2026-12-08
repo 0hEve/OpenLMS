@@ -103,6 +103,19 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 ### Files
 - `list_files` / `upload_file` (handles Canvas's 3-step upload from local `file_path` or inline `content`) / `delete_file`
 
+### Document feedback (inline DocViewer)
+- `inspect_document`: numbered page text, the feedback already on the file (including learner replies), and the learner's `viewer_url`. Pass `file_id`, or `course_id` + `assignment_id` for the learner's submission file.
+- `annotate_document`: one comment or a whole grading pass in one call. Anchor each item with a `quote` from the document (or `page` + `line`); OpenLMS finds the position. All-or-nothing: an unmatched quote saves nothing and the error lists the closest lines. `replace_mine: true` makes re-grading idempotent. `reply_to` answers a learner reply.
+- `update_document_annotation` / `delete_document_annotation`
+
+Pages and lines are 1-based. Categories (`praise`, `issue`, `suggestion`, `question`, `rubric`) pick the badge and color.
+
+To try the tools against your running OpenLMS and watch the learner's viewer update:
+
+```bash
+mcp/bin/openlms-mcp-simulator   # http://127.0.0.1:3940
+```
+
 ## Testing
 
 ```bash

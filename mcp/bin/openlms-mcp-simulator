@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+import { startSimulator } from "../src/simulator.mjs";
+
+startSimulator();

@@ -78,7 +78,6 @@ locale = [wanted, wanted.tr("_", "-"), wanted.split(/[-_]/).first].find { |l| I1
 student.update!(locale:, browser_locale: locale) if student.locale != locale || student.browser_locale != locale
 root.update!(default_locale: locale) if root.default_locale.blank?
 
-<<<<<<< HEAD
 # The student is a learner: no account admin roles anywhere.
 student.account_users.active.find_each(&:destroy)
 

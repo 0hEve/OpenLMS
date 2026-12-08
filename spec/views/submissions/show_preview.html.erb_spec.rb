@@ -97,9 +97,39 @@ describe "submissions/show_preview" do
       expect(response.body.include?("%22enable_annotations%22:null")).to be false
     end
 
-    it "includes an indicator if unread annotations exist" do
+    it "embeds the first previewable upload inline instead of listing it" do
       assignment = @course.assignments.create!(title: "some assignment", submission_types: "online_upload")
       submission = assignment.submit_homework(@user, attachments: [@attachment])
+      assign(:assignment, assignment)
+      assign(:submission, submission)
+      render template: "submissions/show_preview", locals: { anonymize_students: assignment.anonymize_students? }
+      page = Nokogiri::HTML5.fragment(response.body)
+      element = page.at_css(".openlms-inline-submission-doc iframe")
+
+      aggregate_failures do
+        expect(element).not_to be_nil
+        expect(element["src"]).to match(%r{/api/v1/canvadoc_session\?})
+        expect(element["src"]).to include("%22submission_id%22:#{submission.id}")
+        expect(element["data-openlms-feedback"]).to eq "comments"
+        expect(page.at_css(".file-upload-submission-table")).to be_nil
+      end
+    end
+
+    it "still lists uploads beyond the inline one" do
+      assignment = @course.assignments.create!(title: "some assignment", submission_types: "online_upload")
+      another_attachment = Attachment.create!(context: @student, uploaded_data: stub_png_data, filename: "homework2.png")
+      submission = assignment.submit_homework(@user, attachments: [@attachment, another_attachment])
+      assign(:assignment, assignment)
+      assign(:submission, submission)
+      render template: "submissions/show_preview", locals: { anonymize_students: assignment.anonymize_students? }
+      listed = Nokogiri::HTML5.fragment(response.body).css("tr.file-upload-submission .modal_preview_link")
+      expect(listed.pluck("data-attachment_id")).to eq [another_attachment.id.to_s]
+    end
+
+    it "includes an indicator if unread annotations exist" do
+      assignment = @course.assignments.create!(title: "some assignment", submission_types: "online_upload")
+      another_attachment = Attachment.create!(context: @student, uploaded_data: stub_png_data, filename: "homework2.png")
+      submission = assignment.submit_homework(@user, attachments: [@attachment, another_attachment])
       assign(:assignment, assignment)
       assign(:submission, submission)
       @student.mark_submission_annotations_unread!(submission)
