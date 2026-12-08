@@ -43,13 +43,6 @@ export type ChoiceWidget = WidgetBase & {
   response: {selected: string[]; other?: string} | null
 }
 
-export type RatingsWidget = WidgetBase & {
-  kind: 'ratings'
-  topics: {id: string; label: string; hint?: string}[]
-  scale: string[]
-  response: {ratings: Record<string, number>} | null
-}
-
 export type QuizQuestion = {id: string; prompt: string; topic?: string; options?: string[]}
 
 export type QuizWidget = WidgetBase & {
@@ -79,7 +72,6 @@ export type ProposalWidget = WidgetBase & {
 
 export type Widget =
   | ChoiceWidget
-  | RatingsWidget
   | QuizWidget
   | AvailabilityWidget
   | MaterialWidget
@@ -114,10 +106,9 @@ export type Plan = {
 }
 
 export type Activity = {
-  type: 'tool.started' | 'tool.completed' | 'message' | 'sandbox.denied' | 'error'
+  type: 'tool.started' | 'tool.completed' | 'message'
   tool?: string
   text?: string
-  error?: boolean
 }
 
 export type RunInfo = {

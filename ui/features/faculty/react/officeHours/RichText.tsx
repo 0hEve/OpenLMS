@@ -56,7 +56,12 @@ export function RichText({text}: {text: string}) {
           return numbered ? <ol key={b}>{items}</ol> : <ul key={b}>{items}</ul>
         }
         const heading = /^#{1,4}\s+(.*)$/.exec(lines[0])
-        if (heading && lines.length === 1) return <p key={b}><strong>{inline(heading[1], `${b}`)}</strong></p>
+        if (heading && lines.length === 1)
+          return (
+            <p key={b}>
+              <strong>{inline(heading[1], `${b}`)}</strong>
+            </p>
+          )
         return (
           <p key={b}>
             {lines.map((l, i) => (

@@ -40,7 +40,9 @@ const EXAMPLES = [
 export function activityLabel(activity: Activity[] = []) {
   const last = [...activity]
     .reverse()
-    .find(a => (a.type === 'tool.started' || a.type === 'tool.completed') && a.tool !== 'ToolSearch')
+    .find(
+      a => (a.type === 'tool.started' || a.type === 'tool.completed') && a.tool !== 'ToolSearch',
+    )
   if (!last) return I18n.t('Thinking')
   const tool = last.tool || ''
   const name = tool.replace(/^mcp:[^/]+\//, '')
@@ -48,7 +50,8 @@ export function activityLabel(activity: Activity[] = []) {
   if (name === 'office_hours_update_plan') return I18n.t('Updating your learning plan')
   if (name === 'office_hours_get') return I18n.t('Re-reading our conversation')
   if (name === 'create_course') return I18n.t('Creating a course')
-  if (/^mcp:openlms\/(create|update|publish|upload)_/.test(tool)) return I18n.t('Building your course')
+  if (/^mcp:openlms\/(create|update|publish|upload)_/.test(tool))
+    return I18n.t('Building your course')
   if (tool.startsWith('mcp:openlms/')) return I18n.t('Working in OpenLMS')
   if (/web_?search/i.test(tool)) return I18n.t('Searching the web')
   if (/web_?fetch/i.test(tool)) return I18n.t('Reading a web page')
@@ -83,7 +86,10 @@ function MessageView({
   }
   if (message.role === 'system') {
     return (
-      <div className={`oh-system${message.error ? ' is-error' : ''}`} role={message.error ? 'alert' : undefined}>
+      <div
+        className={`oh-system${message.error ? ' is-error' : ''}`}
+        role={message.error ? 'alert' : undefined}
+      >
         {message.text}
       </div>
     )
@@ -148,7 +154,9 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
           <div>
             <h2>{I18n.t('Office hours')}</h2>
             <span className="oh-muted">
-              {I18n.t('Tell the Dean what you want to learn. It plans every course from where you are to your goal.')}
+              {I18n.t(
+                'Tell the Dean what you want to learn. It plans every course from where you are to your goal.',
+              )}
             </span>
           </div>
           {messages.length > 0 && (
@@ -158,7 +166,8 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
               interaction={sending ? 'disabled' : 'enabled'}
               onClick={() => {
                 // eslint-disable-next-line no-alert
-                if (window.confirm(I18n.t('Start over? This conversation and plan are archived.'))) reset()
+                if (window.confirm(I18n.t('Start over? This conversation and plan are archived.')))
+                  reset()
               }}
             >
               {I18n.t('Start over')}
@@ -222,7 +231,13 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
         {messages.length === 0 && (
           <div className="oh-suggest">
             {EXAMPLES.map(e => (
-              <button key={e()} type="button" className="oh-chip" disabled={busy} onClick={() => submit(e())}>
+              <button
+                key={e()}
+                type="button"
+                className="oh-chip"
+                disabled={busy}
+                onClick={() => submit(e())}
+              >
                 {e()}
               </button>
             ))}
@@ -243,7 +258,9 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             disabled={busy}
             aria-label={I18n.t('Message the Dean')}
             placeholder={
-              messages.length ? I18n.t('Ask the Dean anything, or tell it something about you') : I18n.t('I want to learn…')
+              messages.length
+                ? I18n.t('Ask the Dean anything, or tell it something about you')
+                : I18n.t('I want to learn…')
             }
             onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
@@ -253,7 +270,11 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
               }
             }}
           />
-          <Button type="submit" color="primary" interaction={busy || !draft.trim() ? 'disabled' : 'enabled'}>
+          <Button
+            type="submit"
+            color="primary"
+            interaction={busy || !draft.trim() ? 'disabled' : 'enabled'}
+          >
             {I18n.t('Send')}
           </Button>
         </form>

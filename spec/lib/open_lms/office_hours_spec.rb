@@ -20,9 +20,14 @@
 describe OpenLms::OfficeHours do
   subject(:store) { described_class.new(dir:) }
 
-  let(:dir) { Dir.mktmpdir("office-hours") }
+  attr_reader :dir
 
-  after { FileUtils.rm_rf(dir) }
+  around do |example|
+    Dir.mktmpdir("office-hours") do |tmp|
+      @dir = tmp
+      example.run
+    end
+  end
 
   it "starts blank and persists updates privately" do
     expect(store.read["messages"]).to eql([])
@@ -101,6 +106,16 @@ describe OpenLms::OfficeHours do
       plan["availability"] = { "weekly_hours" => 10 }
       described_class.merge_plan(plan, { projection: { finish_on: "2027-03-01", basis: "10 h a week" } })
       expect(plan["projection"]).to eql({ "finish_on" => "2027-03-01", "total_hours" => 60.0, "basis" => "10 h a week" })
+    end
+
+    it "keeps the finish date across path edits only while every course has syllabus hours" do
+      described_class.merge_plan(plan, { path: [{ code: "MATH 201", title: "Linear Algebra", syllabus_hours: 60 }] })
+      plan["availability"] = { "weekly_hours" => 10 }
+      described_class.merge_plan(plan, { projection: { finish_on: "2027-03-01" } })
+      described_class.merge_plan(plan, { path: [{ code: "MATH 201", title: "Linear Algebra", syllabus_hours: 60, course_id: 7 }] })
+      expect(plan["projection"]).to include("finish_on" => "2027-03-01", "total_hours" => 60.0)
+      described_class.merge_plan(plan, { path: [{ code: "MATH 221", title: "Analysis" }] })
+      expect(plan["projection"]).to be_nil
     end
   end
 end

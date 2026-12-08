@@ -34,7 +34,7 @@ module OpenLms
   class OfficeHours
     class Invalid < StandardError; end
 
-    WIDGET_KINDS = %w[choice ratings quiz availability material proposal].freeze
+    WIDGET_KINDS = %w[choice quiz availability material proposal].freeze
     DAYS = %w[mon tue wed thu fri sat sun].freeze
     COURSE_STATUSES = %w[placed review full].freeze
     MAX_MESSAGES = 400
@@ -128,8 +128,7 @@ module OpenLms
     # Validates a learner's answer to a widget and returns [response, summary],
     # where summary is the learner-visible chat line and the agent prompt.
     def self.normalize_response(widget, raw)
-      raw = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : (raw || {})
-      raw = raw.deep_stringify_keys
+      raw = stringify(raw)
       case widget["kind"]
       when "choice"
         ids = Array(raw["selected"]).map(&:to_s)
@@ -142,13 +141,6 @@ module OpenLms
         labels = ids.map { |id| options[id]["label"] }
         labels << other if other.present?
         [{ "selected" => ids, "other" => other.presence }.compact, labels.join(", ")]
-      when "ratings"
-        topics = widget["topics"].pluck("id")
-        scale = widget["scale"]
-        ratings = (raw["ratings"] || {}).to_h.select { |k, v| topics.include?(k) && v.to_s.match?(/\A\d+\z/) && v.to_i < scale.length }
-        ratings = ratings.transform_values(&:to_i)
-        summary = widget["topics"].filter_map { |t| "#{t["label"]}: #{scale[ratings[t["id"]]]}" if ratings.key?(t["id"]) }
-        [{ "ratings" => ratings }, summary.any? ? summary.join("; ") : "Not sure, quiz me"]
       when "quiz"
         answers = {}
         widget["questions"].each do |q|
@@ -219,8 +211,7 @@ module OpenLms
     # A structured question from the Dean. It is queued and attached to the
     # Dean's reply when the run that asked it finishes.
     def self.build_widget(raw)
-      raw = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
-      raw = raw.deep_stringify_keys
+      raw = stringify(raw)
       kind = raw["kind"].to_s
       raise Invalid, "kind must be one of #{WIDGET_KINDS.join(", ")}" unless WIDGET_KINDS.include?(kind)
 
@@ -230,10 +221,6 @@ module OpenLms
         widget["options"] = list(raw["options"], "options", min: 2, max: 12) { |o, i| { "id" => short(o["id"].presence || "o#{i + 1}", 60), "label" => short!(o["label"], 200, "option label"), "hint" => short(o["hint"], 300) }.compact }
         widget["multiple"] = raw["multiple"] == true
         widget["allow_other"] = raw["allow_other"] == true
-      when "ratings"
-        widget["topics"] = list(raw["topics"], "topics", min: 1, max: 20) { |t, i| { "id" => short(t["id"].presence || "t#{i + 1}", 60), "label" => short!(t["label"], 200, "topic label"), "hint" => short(t["hint"], 300) }.compact }
-        scale = Array(raw["scale"]).map { |s| short(s, 40) }.compact_blank
-        widget["scale"] = scale.length.between?(2, 6) ? scale : ["Never seen it", "Heard of it", "Can use it", "Could teach it"]
       when "quiz"
         widget["questions"] = list(raw["questions"], "questions", min: 1, max: 20) do |q, i|
           options = Array(q["options"]).map { |o| short(o, 500) }.compact_blank.first(8)
@@ -252,8 +239,7 @@ module OpenLms
     # once every course the learner still has to take carries hours from a
     # drafted syllabus: before that there is nothing to estimate from.
     def self.merge_plan(plan, raw)
-      raw = raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw
-      raw = raw.deep_stringify_keys
+      raw = stringify(raw)
       if raw.key?("goal")
         g = raw["goal"] || {}
         plan["goal"] = g.blank? ? nil : { "text" => short!(g["text"], 1000, "goal text"), "breadth" => enum(g["breadth"], %w[broad focused specific]), "summary" => short(g["summary"], 1000) }.compact
@@ -275,27 +261,44 @@ module OpenLms
         if projection.blank?
           plan["projection"] = nil
         else
-          open = plan["path"].reject { |c| c["status"] == "placed" }
-          missing = open.reject { |c| c["syllabus_hours"].to_f.positive? }
-          raise Invalid, "Set the path and draft its syllabi first: a finish date needs syllabus hours for every course still to take." if open.empty?
-          raise Invalid, "Draft the syllabus for #{missing.pluck("code").join(", ")} first: a finish date needs syllabus hours for every course still to take." if missing.any?
-          raise Invalid, "Ask for the learner's weekly availability before projecting a finish date." if plan.dig("availability", "weekly_hours").to_f <= 0
+          error = projection_error(plan)
+          raise Invalid, error if error
 
-          finish = Date.iso8601(projection["finish_on"].to_s)
           plan["projection"] = {
-            "finish_on" => finish.iso8601,
-            "total_hours" => open.sum { |c| c["syllabus_hours"].to_f }.round(1),
+            "finish_on" => Date.iso8601(projection["finish_on"].to_s).iso8601,
+            "total_hours" => syllabus_total(plan),
             "basis" => short(projection["basis"], 1000)
           }.compact
         end
+      elsif plan["projection"] && raw.key?("path")
+        # A changed path keeps its finish date only while every course still has syllabus hours.
+        plan["projection"] = projection_error(plan) ? nil : plan["projection"].merge("total_hours" => syllabus_total(plan))
       end
       plan
     rescue Date::Error
       raise Invalid, "projection.finish_on must be an ISO date (YYYY-MM-DD)."
     end
 
+    def self.open_courses(plan)
+      plan["path"].reject { |c| c["status"] == "placed" }
+    end
+
+    def self.syllabus_total(plan)
+      open_courses(plan).sum { |c| c["syllabus_hours"].to_f }.round(1)
+    end
+
+    # Why a finish date cannot be projected yet, or nil when it can.
+    def self.projection_error(plan)
+      open = open_courses(plan)
+      missing = open.reject { |c| c["syllabus_hours"].to_f.positive? }
+      return "Set the path and draft its syllabi first: a finish date needs syllabus hours for every course still to take." if open.empty?
+      return "Draft the syllabus for #{missing.pluck("code").join(", ")} first: a finish date needs syllabus hours for every course still to take." if missing.any?
+
+      "Ask for the learner's weekly availability before projecting a finish date." if plan.dig("availability", "weekly_hours").to_f <= 0
+    end
+
     def self.course(raw)
-      raw = raw.to_h.deep_stringify_keys
+      raw = stringify(raw)
       {
         "code" => short!(raw["code"], 40, "course code"),
         "title" => short!(raw["title"], 200, "course title"),
@@ -310,7 +313,12 @@ module OpenLms
       items = Array(value).first(max)
       raise Invalid, "#{name} needs at least #{min} item(s)" if items.length < min
 
-      items.each_with_index.map { |item, i| yield(item.to_h.deep_stringify_keys, i) }
+      items.each_with_index.map { |item, i| yield(stringify(item), i) }
+    end
+
+    # Params, hashes and nil alike, with string keys.
+    def self.stringify(raw)
+      (raw.respond_to?(:to_unsafe_h) ? raw.to_unsafe_h : raw.to_h).deep_stringify_keys
     end
 
     def self.strings(value)

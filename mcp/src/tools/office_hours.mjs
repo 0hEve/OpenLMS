@@ -28,21 +28,11 @@ const courseSchema = {
 export function createOfficeHoursTools(client) {
   return [
     {
-      name: "office_hours_get",
-      description:
-        "Read the office-hours conversation with the learner (messages and answered questions) and the current learning plan.",
-      annotations: { readOnlyHint: true },
-      inputSchema: { type: "object", properties: {} },
-      handler: async () => client.get(BASE),
-    },
-
-    {
       name: "office_hours_ask",
       description: [
         "Put a structured question under your next office-hours reply, for the learner to answer in the chat.",
         "Write the question itself in your reply text; the widget only collects the answer. One per turn.",
-        "Kinds: choice (options, multiple?, allow_other?), ratings (topics to self-rate on a scale),",
-        "quiz (placement questions; options or free text; never include the answer key),",
+        "Kinds: choice (options, multiple?, allow_other?), quiz (placement questions; options or free text; never include the answer key),",
         "availability (days of the week and hours per day; no deadline), material (one folder path or URL),",
         "proposal (the learning path to approve).",
       ].join(" "),
@@ -50,7 +40,7 @@ export function createOfficeHoursTools(client) {
         type: "object",
         required: ["kind"],
         properties: {
-          kind: { type: "string", enum: ["choice", "ratings", "quiz", "availability", "material", "proposal"] },
+          kind: { type: "string", enum: ["choice", "quiz", "availability", "material", "proposal"] },
           title: { type: "string", description: "Short label shown above the widget." },
           options: {
             type: "array",
@@ -63,20 +53,6 @@ export function createOfficeHoursTools(client) {
           },
           multiple: { type: "boolean", description: "choice: allow several options." },
           allow_other: { type: "boolean", description: "choice: allow a free-text answer." },
-          topics: {
-            type: "array",
-            description: "ratings: topics the learner rates themselves on.",
-            items: {
-              type: "object",
-              required: ["label"],
-              properties: { id: { type: "string" }, label: { type: "string" }, hint: { type: "string" } },
-            },
-          },
-          scale: {
-            type: "array",
-            items: { type: "string" },
-            description: "ratings: 2-6 labels from weakest to strongest. Default: Never seen it … Could teach it.",
-          },
           questions: {
             type: "array",
             description: "quiz: 1-20 questions. Each question may have options (multiple choice) or none (free text). The learner can always answer 'I don't know yet'.",

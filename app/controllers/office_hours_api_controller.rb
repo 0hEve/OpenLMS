@@ -24,10 +24,6 @@ class OfficeHoursApiController < ApplicationController
   before_action :require_user
   before_action :require_faculty
 
-  def show
-    render json: store.read
-  end
-
   def create_widget
     widget = OpenLms::OfficeHours.build_widget(params.require(:widget))
     store.update do |state|

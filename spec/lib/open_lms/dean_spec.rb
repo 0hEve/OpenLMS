@@ -20,11 +20,17 @@
 describe OpenLms::Dean do
   subject(:dean) { described_class.new(store:, runtime:) }
 
-  let(:dir) { Dir.mktmpdir("office-hours") }
   let(:store) { OpenLms::OfficeHours.new(dir:) }
   let(:runtime) { instance_double(OpenLms::AgentRuntime) }
 
-  after { FileUtils.rm_rf(dir) }
+  attr_reader :dir
+
+  around do |example|
+    Dir.mktmpdir("office-hours") do |tmp|
+      @dir = tmp
+      example.run
+    end
+  end
 
   before do
     allow(runtime).to receive(:get).with("/settings", timeout: 10).and_return({ "selection" => { "provider" => "anthropic" } })
@@ -69,6 +75,17 @@ describe OpenLms::Dean do
     expect(reply["widgets"].pluck("id")).to eql([widget["id"]])
     expect(state["session"]).to eql({ "id" => "sess_1", "provider" => "anthropic" })
     expect(state["pending_widgets"]).to eql([])
+  end
+
+  it "applies a finished run only once" do
+    allow(runtime).to receive(:post).and_return({ "id" => "run_1", "status" => "running" })
+    dean.submit(text: "hi")
+    allow(runtime).to receive(:get).with("/runs/run_1?events=1", timeout: 10)
+                                   .and_return("status" => "completed", "events" => [{ "type" => "message", "text" => "Hello" }])
+    stale = store.read
+    dean.sync
+    allow(store).to receive(:read).and_return(stale) # a second tab that read the state before the first sync wrote it
+    expect(dean.sync["messages"].count { |m| m["role"] == "dean" }).to be(1)
   end
 
   it "records an answered widget, puts availability in the plan and resumes the session" do

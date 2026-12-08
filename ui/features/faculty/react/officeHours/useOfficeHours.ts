@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useState} from 'react'
 import {
   answerWidget,
   cancelTurn,
@@ -52,7 +52,6 @@ export function useOfficeHours(): OfficeHoursHook {
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<OfficeHoursError | Error | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout>>()
 
   const run = useCallback(async (action: () => Promise<OfficeHoursState>) => {
     try {
@@ -72,12 +71,20 @@ export function useOfficeHours(): OfficeHoursHook {
 
   // While a turn runs, poll: Rails syncs the run from the agent runtime and
   // returns its live activity, then the Dean's reply once it finishes.
-  // Each answer schedules the next poll, so `state` is the trigger.
+  // Each answer schedules the next poll; a failed poll (web server restarting)
+  // bumps `misses` so polling backs off and keeps going instead of stalling.
+  const [misses, setMisses] = useState(0)
   useEffect(() => {
     if (!isThinking(state)) return
-    timer.current = setTimeout(() => run(fetchOfficeHours), POLL_MS)
-    return () => clearTimeout(timer.current)
-  }, [state, run])
+    const timer = setTimeout(
+      async () => {
+        const ok = await run(fetchOfficeHours)
+        setMisses(m => (ok ? 0 : m + 1))
+      },
+      POLL_MS * Math.min(2 ** misses, 8),
+    )
+    return () => clearTimeout(timer)
+  }, [state, misses, run])
 
   const act = useCallback(
     async (action: () => Promise<OfficeHoursState>) => {

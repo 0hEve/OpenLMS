@@ -598,13 +598,12 @@ test("office hours tools post widgets and plan updates to the Dean's API", async
   const mock = await startMockCanvas({
     "POST /api/v1/openlms/office_hours/widgets": ({ body }) => ({ widget: { id: "w_1", ...body.widget } }),
     "PUT /api/v1/openlms/office_hours/plan": ({ body }) => ({ plan: body.plan }),
-    "GET /api/v1/openlms/office_hours": { messages: [], plan: { path: [] } },
   });
 
   try {
     const server = createTestServer(mock.baseUrl);
     const names = server.listTools().map((t) => t.name);
-    for (const name of ["office_hours_get", "office_hours_ask", "office_hours_update_plan"]) {
+    for (const name of ["office_hours_ask", "office_hours_update_plan"]) {
       assert.ok(names.includes(name), `${name} is registered`);
     }
 

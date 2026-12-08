@@ -23,7 +23,17 @@ import {dayLabel, formatHours, StatusPill} from './Widgets'
 
 const I18n = createI18nScope('faculty')
 
-function Fact({label, value, detail, filled}: {label: string; value: ReactNode; detail?: ReactNode; filled: boolean}) {
+function Fact({
+  label,
+  value,
+  detail,
+  filled,
+}: {
+  label: string
+  value: ReactNode
+  detail?: ReactNode
+  filled: boolean
+}) {
   return (
     <div className={`oh-fact${filled ? ' is-filled' : ''}`}>
       <span className="oh-fact-label">{label}</span>
@@ -42,7 +52,11 @@ function breadthLabel(breadth?: string) {
 
 function formatDate(iso: string) {
   const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {day: 'numeric', month: 'long', year: 'numeric'})
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  })
 }
 
 /**
@@ -56,7 +70,9 @@ export function PlanPanel({plan}: {plan: Plan}) {
   const openCourses = path.filter(c => c.status !== 'placed')
   const drafted = openCourses.filter(c => (c.syllabus_hours ?? 0) > 0).length
   const days = availability
-    ? DAY_KEYS.filter(d => availability.days[d]).map(d => `${dayLabel(d)} ${formatHours(availability.days[d] || 0)}`)
+    ? DAY_KEYS.filter(d => availability.days[d]).map(
+        d => `${dayLabel(d)} ${formatHours(availability.days[d] || 0)}`,
+      )
     : []
   const material = materials.filter(m => m.status !== 'refused')
   const refused = materials.filter(m => m.status === 'refused')
@@ -81,8 +97,12 @@ export function PlanPanel({plan}: {plan: Plan}) {
           detail={
             knowledge &&
             [
-              knowledge.strengths?.length ? I18n.t('Strong: %{list}', {list: knowledge.strengths.join(', ')}) : null,
-              knowledge.gaps?.length ? I18n.t('To learn: %{list}', {list: knowledge.gaps.join(', ')}) : null,
+              knowledge.strengths?.length
+                ? I18n.t('Strong: %{list}', {list: knowledge.strengths.join(', ')})
+                : null,
+              knowledge.gaps?.length
+                ? I18n.t('To learn: %{list}', {list: knowledge.gaps.join(', ')})
+                : null,
               knowledge.evidence,
             ]
               .filter(Boolean)
@@ -92,7 +112,11 @@ export function PlanPanel({plan}: {plan: Plan}) {
         <Fact
           label={I18n.t('Time')}
           filled={!!availability}
-          value={availability ? I18n.t('%{hours} a week', {hours: formatHours(availability.weekly_hours)}) : '—'}
+          value={
+            availability
+              ? I18n.t('%{hours} a week', {hours: formatHours(availability.weekly_hours)})
+              : '—'
+          }
           detail={days.join(' · ')}
         />
         <Fact
@@ -101,7 +125,10 @@ export function PlanPanel({plan}: {plan: Plan}) {
           value={material.length ? material.map(m => m.label || m.ref).join(', ') : '—'}
           detail={
             refused.length
-              ? I18n.t('Could not open %{ref}: %{reason}', {ref: refused[0].ref, reason: refused[0].note || ''})
+              ? I18n.t('Could not open %{ref}: %{reason}', {
+                  ref: refused[0].ref,
+                  reason: refused[0].note || '',
+                })
               : material.find(m => m.note)?.note
           }
         />
@@ -111,7 +138,9 @@ export function PlanPanel({plan}: {plan: Plan}) {
         <div className="oh-path-head">
           <span>{I18n.t('Path')}</span>
           {path.length > 0 && (
-            <span>{I18n.t({one: '1 course', other: '%{count} courses'}, {count: path.length})}</span>
+            <span>
+              {I18n.t({one: '1 course', other: '%{count} courses'}, {count: path.length})}
+            </span>
           )}
         </div>
         {path.length ? (
@@ -125,14 +154,18 @@ export function PlanPanel({plan}: {plan: Plan}) {
                   </span>
                   <span className="oh-path-title">{c.title}</span>
                   {c.syllabus_hours ? (
-                    <span className="oh-path-hours">{I18n.t('%{hours} from the syllabus', {hours: formatHours(c.syllabus_hours)})}</span>
+                    <span className="oh-path-hours">
+                      {I18n.t('%{hours} from the syllabus', {hours: formatHours(c.syllabus_hours)})}
+                    </span>
                   ) : null}
                 </div>
               </li>
             ))}
           </ol>
         ) : (
-          <p className="oh-empty">{I18n.t('Your path appears here once the Dean knows your goal and where you are.')}</p>
+          <p className="oh-empty">
+            {I18n.t('Your path appears here once the Dean knows your goal and where you are.')}
+          </p>
         )}
       </div>
 
@@ -142,18 +175,25 @@ export function PlanPanel({plan}: {plan: Plan}) {
           <>
             <strong>{formatDate(projection.finish_on)}</strong>
             <em>
-              {I18n.t('%{hours} of study from the drafted syllabi', {hours: formatHours(projection.total_hours)})}
+              {I18n.t('%{hours} of study from the drafted syllabi', {
+                hours: formatHours(projection.total_hours),
+              })}
               {projection.basis ? ` · ${projection.basis}` : ''}
             </em>
           </>
         ) : (
           <em>
             {openCourses.length
-              ? I18n.t('Appears once the faculty has drafted every syllabus (%{done} of %{total} so far).', {
-                  done: drafted,
-                  total: openCourses.length,
-                })
-              : I18n.t('Appears once the faculty has drafted your syllabi. It cannot be estimated before.')}
+              ? I18n.t(
+                  'Appears once the faculty has drafted every syllabus (%{done} of %{total} so far).',
+                  {
+                    done: drafted,
+                    total: openCourses.length,
+                  },
+                )
+              : I18n.t(
+                  'Appears once the faculty has drafted your syllabi. It cannot be estimated before.',
+                )}
           </em>
         )}
       </div>

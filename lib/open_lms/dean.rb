@@ -26,7 +26,7 @@ module OpenLms
   class Dean
     LANE = "office-hours"
     TRANSCRIPT_TURNS = 30
-    ACTIVITY_EVENTS = %w[tool.started tool.completed message sandbox.denied error].freeze
+    ACTIVITY_EVENTS = %w[tool.started tool.completed message].freeze
 
     SYSTEM_PROMPT = <<~TEXT
       You are the Dean of Faculty at OpenLMS, holding office hours with the one learner who uses this
@@ -50,15 +50,14 @@ module OpenLms
         learner best (worked examples, Socratic tutoring, problem sets, spaced retrieval, labs...).
 
       Tools (MCP server `openlms`)
-      - office_hours_ask puts a structured question under your reply: choice, ratings, quiz,
-        availability, material or proposal. Use it whenever the answer is structured. At most one
+      - office_hours_ask puts a structured question under your reply: choice, quiz, availability,
+        material or proposal. Use it whenever the answer is structured. At most one
         per turn. Write the question itself in your reply text; the widget only collects the answer.
       - For a quiz, keep the answer key in your workspace (placement/answers.md), never in the
         widget. When answers come back, mark them yourself.
       - office_hours_update_plan keeps the learning plan beside the chat current. Update it every
         turn you learn something: goal, established knowledge, path (courses with status placed,
         review or full), materials, stage.
-      - office_hours_get returns the whole conversation and plan if you need to re-read it.
       - You cannot know when the learner will finish until each course has a drafted syllabus.
         Do not mention a finish date or total hours before that. Once you have drafted a syllabus
         for every course still to take (save them in your workspace under syllabi/), set
@@ -134,8 +133,9 @@ module OpenLms
       state = store.read
       return state unless active?(state)
 
+      id = state["run"]["id"]
       run = begin
-        @runtime.get("/runs/#{state["run"]["id"]}?events=1", timeout: 10)
+        @runtime.get("/runs/#{id}?events=1", timeout: 10)
       rescue AgentRuntime::Error => e
         raise unless e.status == 404
 
@@ -143,7 +143,10 @@ module OpenLms
       end
       return state.merge("activity" => activity(run)) unless %w[completed failed cancelled].include?(run["status"])
 
-      store.update { |s| finish(s, run) }
+      store.update do |s|
+        # Another request (Stop, a second tab) may have finished or replaced this run meanwhile.
+        (active?(s) && s["run"]["id"] == id) ? finish(s, run) : s
+      end
     end
 
     def cancel
@@ -256,7 +259,7 @@ module OpenLms
       parts = []
       if answer
         widget, normalized, summary = answer
-        parts << "The learner answered your #{widget["kind"]} question (widget #{widget["id"]}#{widget["title"] ? ", \"#{widget["title"]}\"" : ""})."
+        parts << "The learner answered your #{widget["kind"]} question (widget #{widget["id"]}#{", \"#{widget["title"]}\"" if widget["title"]})."
         parts << "Their answer: #{summary}"
         parts << "Structured answer: #{JSON.generate(normalized)}"
         parts << "Questions: #{JSON.generate(widget["questions"])}" if widget["kind"] == "quiz"
@@ -281,7 +284,7 @@ module OpenLms
 
     def activity(run)
       Array(run["events"]).select { |e| ACTIVITY_EVENTS.include?(e["type"]) }.last(8).map do |e|
-        { "type" => e["type"], "tool" => e["tool"], "text" => e["type"] == "message" ? e["text"].to_s[0, 4000] : nil, "error" => e["isError"] || nil }.compact
+        { "type" => e["type"], "tool" => e["tool"], "text" => (e["type"] == "message") ? e["text"].to_s[0, 4000] : nil }.compact
       end
     end
   end

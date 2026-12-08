@@ -28,7 +28,6 @@ import {
   type MaterialWidget,
   type ProposalWidget,
   type QuizWidget,
-  type RatingsWidget,
   type Widget,
   type WidgetResponse,
 } from './types'
@@ -115,52 +114,6 @@ function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
   )
 }
 
-function RatingsView({widget, disabled, onAnswer}: Props<RatingsWidget>) {
-  const [ratings, setRatings] = useState<Record<string, number>>({})
-  return (
-    <div className="oh-card">
-      <table className="oh-rate">
-        <tbody>
-          {widget.topics.map(t => (
-            <tr key={t.id}>
-              <th scope="row" title={t.hint}>
-                {t.label}
-              </th>
-              <td>
-                <div className="oh-seg" role="group" aria-label={t.label}>
-                  {widget.scale.map((label, i) => (
-                    <button
-                      key={label}
-                      type="button"
-                      disabled={disabled}
-                      aria-pressed={ratings[t.id] === i}
-                      className={ratings[t.id] === i ? 'is-selected' : ''}
-                      onClick={() => setRatings(r => ({...r, [t.id]: i}))}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="oh-foot">
-        <span className="oh-muted">{I18n.t('Rough is fine.')}</span>
-        <Button
-          size="small"
-          color="primary"
-          interaction={disabled ? 'disabled' : 'enabled'}
-          onClick={() => onAnswer({ratings})}
-        >
-          {Object.keys(ratings).length ? I18n.t('That’s me') : I18n.t('Not sure, quiz me')}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
   const [index, setIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
@@ -217,12 +170,22 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
             placeholder={I18n.t('Your answer')}
             onChange={e => setText(e.target.value)}
           />
-          <Button size="small" color="primary" type="submit" interaction={disabled ? 'disabled' : 'enabled'}>
+          <Button
+            size="small"
+            color="primary"
+            type="submit"
+            interaction={disabled ? 'disabled' : 'enabled'}
+          >
             {I18n.t('Next')}
           </Button>
         </form>
       )}
-      <button type="button" className="oh-opt oh-opt-unsure" disabled={disabled} onClick={() => record('unsure')}>
+      <button
+        type="button"
+        className="oh-opt oh-opt-unsure"
+        disabled={disabled}
+        onClick={() => record('unsure')}
+      >
         {I18n.t('I don’t know yet')}
       </button>
     </div>
@@ -232,7 +195,10 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
 const PRESETS: {label: () => string; days: Partial<Record<DayKey, number>>}[] = [
   {label: () => I18n.t('Evenings'), days: {mon: 1.5, tue: 1.5, wed: 1.5, thu: 1.5}},
   {label: () => I18n.t('Weekends'), days: {sat: 4, sun: 4}},
-  {label: () => I18n.t('Every day'), days: {mon: 2, tue: 2, wed: 2, thu: 2, fri: 2, sat: 2, sun: 2}},
+  {
+    label: () => I18n.t('Every day'),
+    days: {mon: 2, tue: 2, wed: 2, thu: 2, fri: 2, sat: 2, sun: 2},
+  },
   {label: () => I18n.t('Full time'), days: {mon: 7, tue: 7, wed: 7, thu: 7, fri: 7}},
 ]
 
@@ -245,7 +211,13 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
     <div className="oh-card">
       <div className="oh-chips">
         {PRESETS.map(p => (
-          <button key={p.label()} type="button" className="oh-chip" disabled={disabled} onClick={() => setDays(p.days)}>
+          <button
+            key={p.label()}
+            type="button"
+            className="oh-chip"
+            disabled={disabled}
+            onClick={() => setDays(p.days)}
+          >
             {p.label()}
           </button>
         ))}
@@ -296,7 +268,8 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
       {widget.note && <p className="oh-note">{widget.note}</p>}
       <div className="oh-foot">
         <span className="oh-muted">
-          <strong>{formatHours(weekly)}</strong> {I18n.t('a week. No deadline: pace follows how you learn.')}
+          <strong>{formatHours(weekly)}</strong>{' '}
+          {I18n.t('a week. No deadline: pace follows how you learn.')}
         </span>
         <Button
           size="small"
@@ -333,13 +306,23 @@ function MaterialView({widget, disabled, onAnswer}: Props<MaterialWidget>) {
       />
       <p className="oh-hint">
         {kind === 'folder'
-          ? I18n.t('Read in place, never copied or uploaded. The faculty can read it but not change it.')
+          ? I18n.t(
+              'Read in place, never copied or uploaded. The faculty can read it but not change it.',
+            )
           : kind === 'url'
             ? I18n.t('The Dean reads the course page and builds from it.')
-            : widget.note || I18n.t('For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.')}
+            : widget.note ||
+              I18n.t(
+                'For example lecture notes, a textbook folder, or an MIT OpenCourseWare course.',
+              )}
       </p>
       <div className="oh-foot">
-        <button type="button" className="oh-link" disabled={disabled} onClick={() => onAnswer({skip: true})}>
+        <button
+          type="button"
+          className="oh-link"
+          disabled={disabled}
+          onClick={() => onAnswer({skip: true})}
+        >
           {I18n.t('Nothing, use the library')}
         </button>
         <Button
@@ -389,7 +372,11 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
             placeholder={I18n.t('What should change? e.g. push me harder')}
             onChange={e => setNote(e.target.value)}
           />
-          <Button size="small" type="submit" interaction={disabled || !note.trim() ? 'disabled' : 'enabled'}>
+          <Button
+            size="small"
+            type="submit"
+            interaction={disabled || !note.trim() ? 'disabled' : 'enabled'}
+          >
             {I18n.t('Send')}
           </Button>
         </form>
@@ -397,7 +384,11 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
         <div className="oh-foot">
           <span className="oh-muted">{I18n.t('Each course gets its own faculty agent.')}</span>
           <span className="oh-actions">
-            <Button size="small" interaction={disabled ? 'disabled' : 'enabled'} onClick={() => setChanging(true)}>
+            <Button
+              size="small"
+              interaction={disabled ? 'disabled' : 'enabled'}
+              onClick={() => setChanging(true)}
+            >
               {I18n.t('Change something')}
             </Button>
             <Button
@@ -423,7 +414,6 @@ export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
     <div className="oh-widget" data-testid={`widget-${widget.kind}`}>
       {widget.title && <div className="oh-widget-title">{widget.title}</div>}
       {widget.kind === 'choice' && <ChoiceView widget={widget} {...props} />}
-      {widget.kind === 'ratings' && <RatingsView widget={widget} {...props} />}
       {widget.kind === 'quiz' && <QuizView widget={widget} {...props} />}
       {widget.kind === 'availability' && <AvailabilityView widget={widget} {...props} />}
       {widget.kind === 'material' && <MaterialView widget={widget} {...props} />}
