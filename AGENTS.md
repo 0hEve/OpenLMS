@@ -92,10 +92,9 @@ source script/openlms/env.sh
 
 ### Commits & PRs
 
-- Keep commit messages short, clear, and focused on *why* the change is being made.
-- Keep PRs scoped to a single cohesive change and include concrete verification steps (commands run and live local checks when touching UI/runtime behavior).
-- **Before & after screenshots are required for any PR that touches a UI surface** (web views, React components, CSS/theming, layout, navigation, or `desktop/` `OpenLMS.app` UI/chrome):
-  - Capture **Before** (base branch / prior state) and **After** (your change running locally in `OpenLMS.app` or `http://localhost:3939`) screenshots for every affected UI surface and embed them inline in the PR description (e.g., a `| Before | After |` Markdown table under `## Visual Proof`).
-  - Upload screenshots to GitHub (PR attachment or Gist raw URL) so they render directly in the PR. **Never** commit PR-only screenshots into the branch, and **never** use unrendered local file paths.
-  - For a brand-new UI surface with no prior state, note `N/A (new surface)` in the Before cell and include the After screenshot(s).
-  - Do not consider a UI PR complete or ready for review until the before/after screenshots are visible in the PR.
+Follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md). In short:
+
+- One cohesive change per PR. Keep commit messages short and focused on *why*.
+- The description has **TL;DR** (one short sentence), **Problem**, **Solution** and **Verification**, written for a reader who knows nothing about OpenLMS.
+- A PR that touches a UI surface (web views, React components, CSS, layout, navigation, or `desktop/`) adds **Screenshots**: the final PR state against the target branch, with the `Before:` and `After:` commit hashes. Update the `After` hash on every push, and retake the screenshots when the UI changed.
+- A PR is not ready for review until its description follows these rules.
