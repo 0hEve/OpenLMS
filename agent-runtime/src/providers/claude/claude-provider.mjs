@@ -18,6 +18,7 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 
 import { ensureDir, writePrivateFile } from "../../config.mjs";
+import { latestPerFamily, MODEL_FAMILIES } from "../../models.mjs";
 import { harnessEnv } from "../../harness-env.mjs";
 import { canRead, canWrite, canonicalPath, isInside } from "../../sandbox.mjs";
 import { toolchainReadRoots } from "../codex/codex-provider.mjs";
@@ -241,7 +242,8 @@ export class ClaudeProvider {
     if (refresh) this.probeCache = null;
     try {
       const { models } = await this.probe();
-      return models.length ? models : FALLBACK_CLAUDE_MODELS;
+      const latest = latestPerFamily(models, MODEL_FAMILIES.anthropic);
+      return latest.length ? latest : FALLBACK_CLAUDE_MODELS;
     } catch (error) {
       this.log(`[claude] model probe failed: ${error.message}`);
       return FALLBACK_CLAUDE_MODELS;

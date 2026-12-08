@@ -23,7 +23,6 @@ import {Button} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
 import {Heading} from '@instructure/ui-heading'
 import {Spinner} from '@instructure/ui-spinner'
-import {Text} from '@instructure/ui-text'
 import {View} from '@instructure/ui-view'
 import {IconRefreshLine} from '@instructure/ui-icons'
 import {useProvidersOverview} from '@canvas/ai-providers'
@@ -38,7 +37,7 @@ export function AiProvidersSettings() {
 
   return (
     <View as="div" maxWidth="52rem" data-testid="ai-providers-settings">
-      <Flex alignItems="center" margin="0 0 small" gap="small">
+      <Flex alignItems="center" margin="0 0 medium" gap="small">
         <Flex.Item shouldGrow shouldShrink>
           <Heading level="h1">{I18n.t('AI Providers')}</Heading>
         </Flex.Item>
@@ -51,11 +50,6 @@ export function AiProvidersSettings() {
           {I18n.t('Refresh')}
         </Button>
       </Flex>
-      <Text as="p">
-        {I18n.t(
-          'Link the accounts your AI faculty works with. Each course agent runs on this Mac through the provider’s own harness — the Codex app-server for OpenAI, the Claude Agent SDK for Anthropic — and can only read its course folder and the material folders you share with it.',
-        )}
-      </Text>
 
       {error && (
         <Alert variant="error" margin="small 0" hasShadow={false}>

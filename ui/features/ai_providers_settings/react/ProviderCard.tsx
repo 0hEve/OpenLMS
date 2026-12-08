@@ -30,7 +30,6 @@ import {View} from '@instructure/ui-view'
 import {showFlashError} from '@instructure/platform-alerts'
 import {
   accountLine,
-  effortLabel,
   harnessLabel,
   logout,
   ProviderLogo,
@@ -180,19 +179,7 @@ export function ProviderCard({provider, onChanged, onSettings}: ProviderCardProp
                 key={model.id}
                 value={model.id}
                 data-testid={`model-${provider.id}-${model.id}`}
-                label={
-                  <span>
-                    <Text weight="bold">{model.displayName}</Text>
-                    {model.description && <Text color="secondary"> — {model.description}</Text>}
-                    {model.efforts.length > 0 && (
-                      <Text as="div" size="x-small" color="secondary">
-                        {I18n.t('Effort: %{efforts}', {
-                          efforts: model.efforts.map(effortLabel).join(', '),
-                        })}
-                      </Text>
-                    )}
-                  </span>
-                }
+                label={<Text weight="bold">{model.displayName}</Text>}
               />
             ))}
           </CheckboxGroup>

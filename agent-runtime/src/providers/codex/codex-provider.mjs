@@ -14,6 +14,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { ensureDir } from "../../config.mjs";
+import { latestPerFamily, MODEL_FAMILIES } from "../../models.mjs";
 import { harnessEnv } from "../../harness-env.mjs";
 import { canonicalPath, isInside } from "../../sandbox.mjs";
 import { CodexAppServerClient } from "./rpc-client.mjs";
@@ -225,8 +226,9 @@ export class CodexProvider {
       }
       cursor = page.nextCursor || null;
     } while (cursor);
-    this.modelCache = { at: Date.now(), models };
-    return models;
+    const latest = latestPerFamily(models, MODEL_FAMILIES.openai);
+    this.modelCache = { at: Date.now(), models: latest };
+    return latest;
   }
 
   // ---- sign in -----------------------------------------------------------
