@@ -945,6 +945,9 @@
     AssessmentRequest: 'Peer review',
   }
 
+  // The bell's count is the unread total of the learner's activity stream.
+  // Clearing an item hides it from the stream (Canvas's own "hide stream
+  // item" API), so it leaves the list and stops counting as unread.
   function notificationsButton() {
     var count = h('span', {class: 'olc-count', text: '0'})
     var popover = h('div', {
@@ -965,7 +968,7 @@
           var open = popover.hidden
           popover.hidden = !open
           button.setAttribute('aria-expanded', String(open))
-          if (open && !popover.childElementCount) loadActivity(popover)
+          if (open && !popover.childElementCount) loadActivity(popover, refreshCount)
         },
       },
       [
@@ -980,54 +983,111 @@
         button.setAttribute('aria-expanded', 'false')
       }
     })
-    api('/api/v1/users/self/activity_stream/summary')
-      .then(function (summary) {
-        var unread = summary.reduce(function (sum, row) {
-          return sum + (row.unread_count || 0)
-        }, 0)
-        count.textContent = unread > 99 ? '99+' : String(unread)
-        button.classList.toggle('has-unread', unread > 0)
-      })
-      .catch(function () {})
+    function refreshCount() {
+      api('/api/v1/users/self/activity_stream/summary')
+        .then(function (summary) {
+          var unread = summary.reduce(function (sum, row) {
+            return sum + (row.unread_count || 0)
+          }, 0)
+          count.textContent = unread > 99 ? '99+' : String(unread)
+          button.classList.toggle('has-unread', unread > 0)
+        })
+        .catch(function () {})
+    }
+    refreshCount()
     return h('div', {class: 'olc-bell-wrap'}, [button, popover])
   }
 
-  function loadActivity(popover) {
-    popover.appendChild(h('div', {class: 'olc-popover-head', text: 'Notifications'}))
+  function loadActivity(popover, onCleared) {
+    popover.textContent = ''
     var list = h('ul', {class: 'olc-activity'}, [h('li', {class: 'olc-empty', text: 'Loading…'})])
+    var clearAll = h('button', {
+      type: 'button',
+      class: 'olc-clear-all',
+      text: 'Clear all',
+      hidden: true,
+      onclick: function () {
+        clearAll.disabled = true
+        api('/api/v1/users/self/activity_stream', {method: 'DELETE'})
+          .then(function () {
+            loadActivity(popover, onCleared)
+            onCleared()
+          })
+          .catch(function () {
+            clearAll.disabled = false
+          })
+      },
+    })
+    popover.appendChild(
+      h('div', {class: 'olc-popover-head'}, [h('span', {text: 'Notifications'}), clearAll]),
+    )
     popover.appendChild(list)
-    api('/api/v1/users/self/activity_stream?per_page=8')
+
+    function clearItem(item, row, control) {
+      control.disabled = true
+      api('/api/v1/users/self/activity_stream/' + encodeURIComponent(item.id), {method: 'DELETE'})
+        .then(function () {
+          row.remove()
+          onCleared()
+          // Older notifications move up once the shown ones are cleared.
+          if (!list.childElementCount) loadActivity(popover, onCleared)
+        })
+        .catch(function () {
+          control.disabled = false
+        })
+    }
+
+    api('/api/v1/users/self/activity_stream?per_page=50')
       .then(function (items) {
+        // Unread first: they are what the bell counts.
+        items = items
+          .filter(function (item) {
+            return item.read_state === false
+          })
+          .concat(
+            items.filter(function (item) {
+              return item.read_state !== false
+            }),
+          )
         list.textContent = ''
+        clearAll.hidden = !items.length
         if (!items.length) {
           list.appendChild(h('li', {class: 'olc-empty', text: "You're all caught up"}))
           return
         }
         items.forEach(function (item) {
           var when = item.updated_at || item.created_at
-          list.appendChild(
-            h('li', {class: item.read_state === false ? 'is-unread' : null}, [
-              h('a', {href: item.html_url || '#'}, [
-                h('span', {
-                  class: 'olc-activity-type',
-                  text: ACTIVITY_LABELS[item.type] || item.type,
-                }),
-                h('span', {
-                  class: 'olc-activity-title',
-                  text: item.title || item.message || 'Update',
-                }),
-                when
-                  ? h('span', {
-                      class: 'olc-activity-when',
-                      text: new Date(when).toLocaleDateString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                      }),
-                    })
-                  : null,
-              ]),
+          var title = item.title || item.message || 'Update'
+          var row = h('li', {class: item.read_state === false ? 'is-unread' : null})
+          var clear = h('button', {
+            type: 'button',
+            class: 'olc-clear',
+            title: 'Clear',
+            'aria-label': 'Clear notification: ' + title,
+            onclick: function () {
+              clearItem(item, row, clear)
+            },
+          })
+          row.appendChild(
+            h('a', {href: item.html_url || '#'}, [
+              h('span', {
+                class: 'olc-activity-type',
+                text: ACTIVITY_LABELS[item.type] || item.type,
+              }),
+              h('span', {class: 'olc-activity-title', text: title}),
+              when
+                ? h('span', {
+                    class: 'olc-activity-when',
+                    text: new Date(when).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                    }),
+                  })
+                : null,
             ]),
           )
+          row.appendChild(clear)
+          list.appendChild(row)
         })
       })
       .catch(function () {
