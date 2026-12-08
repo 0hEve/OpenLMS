@@ -1,17 +1,16 @@
 /*
  * OpenLMS campus shell: the student-facing chrome around Canvas.
  *
- *   - The global navigation: Customize, Search, the pages and a course list
- *     with each course's color and its pages one click away. A fixed sidebar
- *     on desktop widths, a drawer behind the mobile header's menu button.
+ *   - The global navigation: Search, the pages, a course list with each
+ *     course's color and its pages one click away, and Settings. A fixed
+ *     sidebar on desktop widths, a drawer behind the mobile header's menu button.
  *   - Search (Cmd/Ctrl+K) over pages, courses and upcoming or recent work.
- *   - Dashboard right rail: streak, notifications and GPA above the Tasks for
- *     Canvas to-do ring.
+ *   - Dashboard right rail: streak, notifications and GPA.
+ *   - Settings: dark mode, GPA credits and grade scale.
  *
- * Everything reads the learner's own data from the Canvas REST API. Settings
- * for Better Canvas and Tasks for Canvas open in the Customize drawer
- * (runtime.js). Loaded synchronously in <head> so the layout is reserved before
- * first paint; the DOM work waits for DOMContentLoaded.
+ * Everything reads the learner's own data from the Canvas REST API. Loaded
+ * synchronously in <head> so the layout and theme are set before first paint;
+ * the DOM work waits for DOMContentLoaded.
  */
 ;(function () {
   'use strict'
@@ -38,6 +37,11 @@
 
   root.classList.add('openlms-campus')
   if (load(COLLAPSED_KEY)) root.classList.add('openlms-campus-collapsed')
+  // Dark mode is the learner's dashboard theme preference (the <script> tag's
+  // data-dark, from the server). Better Canvas follows it (runtime.js).
+  var script = document.currentScript
+  var dark = !!(script && script.getAttribute('data-dark') === 'true')
+  root.classList.toggle('openlms-campus-dark', dark)
 
   var env = window.ENV || {}
   var isWidgetDashboard = !!(env.PREFERENCES && 'widget_dashboard_config' in env.PREFERENCES)
@@ -70,8 +74,10 @@
       '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="m6 4 4 4-4 4"/></svg>',
     search:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m13.2 13.2 3.8 3.8"/></svg>',
-    customize:
+    settings:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M3 5.5h7m4 0h3M3 14.5h3m4 0h7M3 10h11m3 0h0"/><circle cx="12" cy="5.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="14.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15.5" cy="10" r="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    close:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="m5 5 10 10M15 5 5 15"/></svg>',
     dashboard:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M3.5 3.5h5v6h-5Zm8 0h5v3.5h-5Zm0 6.5h5v6.5h-5Zm-8 2.5h5v4h-5Z"/></svg>',
     courses:
@@ -149,15 +155,6 @@
     } catch (_e) {
       return false
     }
-  }
-
-  function bettercanvas() {
-    var runtime = window.OpenLMSExtensions
-    return runtime && runtime.chrome ? runtime.chrome('bettercanvas') : null
-  }
-
-  function hasCustomize() {
-    return !!(window.OpenLMSExtensions && window.OpenLMSExtensions.openSettings)
   }
 
   // ---- courses ------------------------------------------------------------
@@ -419,23 +416,6 @@
             : h('span', {text: initials(user.display_name)}),
         ),
       ]),
-      hasCustomize()
-        ? h(
-            'button',
-            {
-              type: 'button',
-              class: 'olc-primary',
-              title: 'Customize Better Canvas and Tasks for Canvas',
-              onclick: function () {
-                window.OpenLMSExtensions.openSettings()
-              },
-            },
-            [
-              h('span', {class: 'olc-icon', html: ICON.customize}),
-              h('span', {class: 'olc-label', text: 'Customize'}),
-            ],
-          )
-        : null,
       h(
         'button',
         {
@@ -454,6 +434,14 @@
       ),
       h('div', {class: 'olc-scroll'}, [pagesSection, coursesSection]),
       h('div', {class: 'olc-foot'}, [
+        h(
+          'button',
+          {type: 'button', class: 'olc-settings', title: 'Settings', onclick: openSettings},
+          [
+            h('span', {class: 'olc-icon', html: ICON.settings}),
+            h('span', {class: 'olc-label', text: 'Settings'}),
+          ],
+        ),
         h(
           'button',
           {
@@ -500,9 +488,9 @@
     backdrop.addEventListener('click', function () {
       setOpen(false, true)
     })
-    // Search and Customize open over the page; close the drawer behind them.
+    // Search and Settings open over the page; close the drawer behind them.
     sidebar.addEventListener('click', function (event) {
-      if (event.target.closest('.olc-primary, .olc-search')) setOpen(false)
+      if (event.target.closest('.olc-settings, .olc-search')) setOpen(false)
     })
     document.addEventListener('keydown', function (event) {
       if (event.key === 'Escape' && root.classList.contains('openlms-campus-open')) {
@@ -684,7 +672,7 @@
         h('div', {class: 'olc-palette-hint'}, [h('span', {text: '↑↓ to move · ↵ to open'})]),
       ],
     )
-    palette = h('div', {class: 'olc-palette-backdrop' + (darkMode ? ' is-dark' : '')}, [dialog])
+    palette = h('div', {class: 'olc-palette-backdrop'}, [dialog])
     palette.addEventListener('mousedown', function (event) {
       if (event.target === palette) closePalette()
     })
@@ -854,8 +842,7 @@
       (event.key === 'k' || event.key === 'K')
     ) {
       if (!root.classList.contains('openlms-campus')) return
-      var runtime = window.OpenLMSExtensions
-      if (runtime && runtime.isSettingsOpen && runtime.isSettingsOpen()) return
+      if (settingsPanel) return
       event.preventDefault()
       if (palette) closePalette()
       else openPalette()
@@ -892,8 +879,6 @@
 
   // ---- dashboard right rail -----------------------------------------------
 
-  var darkMode = false
-
   function streakFrom(items) {
     var now = Date.now()
     var lastMiss = null
@@ -924,10 +909,7 @@
       text: '–',
       title: 'Days since you last missed a due date',
     })
-    var caption = h('span', {
-      class: 'olc-streak-caption',
-      text: 'without missing a task',
-    })
+    var caption = h('span', {class: 'olc-streak-caption'})
     var icon = h('span', {class: 'olc-streak-icon', html: ICON.flameOff})
     var card = h('div', {class: 'olc-card olc-streak'}, [
       icon,
@@ -1058,7 +1040,9 @@
       })
   }
 
-  var DEFAULT_BOUNDS = {
+  // Letter -> lowest percentage and grade points. The learner can change it
+  // in Settings; a letter without a cutoff is left out.
+  var DEFAULT_SCALE = {
     'A+': {cutoff: 97, gpa: 4.3},
     A: {cutoff: 93, gpa: 4},
     'A-': {cutoff: 90, gpa: 3.7},
@@ -1073,11 +1057,9 @@
     'D-': {cutoff: 60, gpa: 0.7},
     F: {cutoff: 0, gpa: 0},
   }
-  var WEIGHT_BONUS = {honors: 0.5, ap: 1}
 
-  // Better Canvas's letter bounds (its GPA settings), or its defaults.
-  function gpaScale(options) {
-    var bounds = (options && options.gpa_calc_bounds) || DEFAULT_BOUNDS
+  function gpaScale(bounds) {
+    if (!bounds || !Object.keys(bounds).length) bounds = DEFAULT_SCALE
     var letters = Object.keys(bounds).sort(function (a, b) {
       return bounds[b].cutoff - bounds[a].cutoff
     })
@@ -1104,10 +1086,25 @@
     }
   }
 
-  // Goals and credits saved on the Grades page (grades.js).
-  var GRADE_SETTINGS_URL = '/api/v1/users/self/custom_data/grades?ns=edu.openlms'
+  // Credit-weighted GPA of rows {score, credits}, skipping ungraded rows and
+  // 0 credits; null without any.
+  function weightedGpa(rows, scale) {
+    var points = 0
+    var credits = 0
+    rows.forEach(function (row) {
+      if (typeof row.score !== 'number' || !(row.credits > 0)) return
+      points += scale.pointsFor(row.score) * row.credits
+      credits += row.credits
+    })
+    return credits ? {gpa: points / credits, credits: credits} : null
+  }
+
+  // Grade settings in Canvas user custom data: {goals, credits, scale}. Each
+  // part is saved under its own scope so the Grades page and Settings never
+  // overwrite each other.
+  var GRADE_DATA = '/api/v1/users/self/custom_data/grades'
   function gradeSettings() {
-    return api(GRADE_SETTINGS_URL)
+    return api(GRADE_DATA + '?ns=edu.openlms')
       .then(function (response) {
         return (response && response.data) || {}
       })
@@ -1115,58 +1112,17 @@
         return {}
       })
   }
-
-  // Better Canvas's GPA settings: bounds, per-course credits and weights.
-  function gpaOptions() {
-    var chrome = bettercanvas()
-    return new Promise(function (resolve) {
-      if (!chrome) return resolve({})
-      chrome.storage.sync.get(['gpa_calc_bounds', 'custom_cards', 'gpa_calc_weighted'], resolve)
-    })
+  function saveGradeSettings(part, data) {
+    return api(GRADE_DATA + '/' + part, {method: 'PUT', body: {ns: 'edu.openlms', data: data}})
   }
-
-  // Same math and skip rules as Better Canvas's GPA calculator, with its saved
-  // bounds, credits, weights and custom grades.
-  // `ownCredits` are the credits set on the Grades page (Canvas custom data),
-  // which win over Better Canvas's.
-  function computeGpa(courses, options, ownCredits) {
-    var scale = gpaScale(options)
-    var custom = options.custom_cards || {}
-    var own = ownCredits || {}
-    // Before Better Canvas has built its course list, count every course.
-    var seeded = Object.keys(custom).length > 0
-    var weighted = options.gpa_calc_weighted !== false
-    var points = 0
-    var credits = 0
-    var rows = []
-    courses.forEach(function (course) {
-      var mine = own[course.id] != null && own[course.id] !== ''
-      if (seeded && !custom[course.id] && !mine) return
-      var saved = custom[course.id] || {credits: 1}
-      // Credits set on the Grades page count a course Better Canvas hides.
-      if (!mine && (saved.hidden || saved.weight === 'dnc')) return
-      var grade = saved.gr != null && saved.gr !== '' ? parseFloat(saved.gr) : course.score
-      // Skip ungraded courses (Canvas sends null) and 0 credits; a real 0% counts,
-      // as it does on the Grades page.
-      if (typeof grade !== 'number' || isNaN(grade)) return
-      var weight = parseFloat(mine ? own[course.id] : saved.credits)
-      if (!weight) return
-      var letter = scale.letterFor(grade)
-      var gpa = scale.bounds[letter].gpa + (weighted ? WEIGHT_BONUS[saved.weight] || 0 : 0)
-      points += gpa * weight
-      credits += weight
-      rows.push({course: course, grade: grade, letter: letter})
-    })
-    return {
-      gpa: credits ? points / credits : null,
-      rows: rows,
-      weighted: weighted,
-    }
+  function creditsFor(settings, id) {
+    var value = (settings.credits || {})[id]
+    return value == null || value === '' ? 1 : Number(value)
   }
 
   function gpaCard() {
     var value = h('span', {class: 'olc-gpa-value', text: '–'})
-    var meta = h('span', {class: 'olc-gpa-meta', text: 'Current term'})
+    var meta = h('span', {class: 'olc-gpa-meta'})
     var list = h('ul', {class: 'olc-gpa-list'})
     var card = h('div', {class: 'olc-card olc-gpa'}, [
       h('div', {class: 'olc-gpa-head'}, [
@@ -1177,48 +1133,45 @@
       h('div', {class: 'olc-gpa-main'}, [value, meta]),
       list,
     ])
-    Promise.all([fetchCourses(), gpaOptions(), gradeSettings()])
-      .then(function (results) {
-        var result = computeGpa(
-          results[0].filter(function (c) {
-            return c.student
-          }),
-          results[1] || {},
-          results[2].credits,
-        )
-        if (result.gpa === null) {
-          value.textContent = '–'
-          meta.textContent = 'No graded courses yet'
-          return
-        }
-        value.textContent = result.gpa.toFixed(2)
-        meta.textContent =
-          (result.weighted ? 'Weighted' : 'Unweighted') +
-          ' · ' +
-          result.rows.length +
-          (result.rows.length === 1 ? ' course' : ' courses')
-        result.rows.forEach(function (row) {
-          list.appendChild(
-            h('li', null, [
-              h('a', {href: '/courses/' + row.course.id + '/grades'}, [
-                h('span', {
-                  class: 'olc-dot',
-                  style: 'background:' + row.course.color,
-                }),
-                h('span', {class: 'olc-gpa-code', text: row.course.code}),
-                h('span', {class: 'olc-gpa-letter', text: row.letter}),
-                h('span', {
-                  class: 'olc-gpa-pct',
-                  text: Math.round(row.grade * 10) / 10 + '%',
-                }),
-              ]),
-            ]),
+    function fill() {
+      Promise.all([fetchCourses(), gradeSettings()])
+        .then(function (results) {
+          var settings = results[1]
+          var scale = gpaScale(settings.scale)
+          var courses = results[0].filter(function (c) {
+            return c.student && typeof c.score === 'number' && creditsFor(settings, c.id) > 0
+          })
+          var result = weightedGpa(
+            courses.map(function (c) {
+              return {score: c.score, credits: creditsFor(settings, c.id)}
+            }),
+            scale,
           )
+          value.textContent = result ? result.gpa.toFixed(2) : '–'
+          meta.textContent = result ? '' : 'No graded courses yet'
+          list.textContent = ''
+          courses.forEach(function (course) {
+            list.appendChild(
+              h('li', null, [
+                h('a', {href: '/courses/' + course.id + '/grades'}, [
+                  h('span', {class: 'olc-dot', style: 'background:' + course.color}),
+                  h('span', {class: 'olc-gpa-code', text: course.code}),
+                  h('span', {class: 'olc-gpa-letter', text: scale.letterFor(course.score)}),
+                  h('span', {
+                    class: 'olc-gpa-pct',
+                    text: Math.round(course.score * 10) / 10 + '%',
+                  }),
+                ]),
+              ]),
+            )
+          })
         })
-      })
-      .catch(function () {
-        meta.textContent = 'Grades unavailable'
-      })
+        .catch(function () {
+          meta.textContent = 'Grades unavailable'
+        })
+    }
+    fill()
+    document.addEventListener('openlms-settings-changed', fill)
     return card
   }
 
@@ -1227,32 +1180,224 @@
     if (!wrapper || document.getElementById('openlms-rail')) return
     var isDashboard = location.pathname === '/' || location.pathname === ''
     if (!isDashboard) return
-    var rail = h(
-      'section',
-      {
-        id: 'openlms-rail',
-        class: darkMode ? 'is-dark' : null,
-        'aria-label': 'Your progress',
-      },
-      [streakCard(notificationsButton()), gpaCard()],
-    )
+    var rail = h('section', {id: 'openlms-rail', 'aria-label': 'Your progress'}, [
+      streakCard(notificationsButton()),
+      gpaCard(),
+    ])
     wrapper.insertBefore(rail, wrapper.firstChild)
-    // Tasks for Canvas mounts its sidebar at the top of this column later;
-    // keep the rail above it.
-    new MutationObserver(function () {
-      if (wrapper.firstChild !== rail) wrapper.insertBefore(rail, wrapper.firstChild)
-    }).observe(wrapper, {childList: true})
+    // The widget dashboard has no right column of its own; show Canvas's.
+    document.body.classList.add('with-right-side')
   }
 
-  function detectDarkMode() {
-    if (isWidgetDashboard) return Promise.resolve(!!env.WIDGET_DASHBOARD_DARK_MODE)
-    var chrome = bettercanvas()
-    if (!chrome) return Promise.resolve(false)
-    return new Promise(function (resolve) {
-      chrome.storage.sync.get(['dark_mode'], function (result) {
-        resolve(!!(result && result.dark_mode))
-      })
+  // ---- settings -----------------------------------------------------------
+
+  // The one place for OpenLMS settings: dark mode (the dashboard theme
+  // preference, used on every page), and per-course credits and the grade
+  // scale for GPA (the dashboard rail and the Grades page). Changes save as
+  // they are made.
+  var settingsPanel = null
+
+  function closeSettings() {
+    if (!settingsPanel) return
+    settingsPanel.remove()
+    settingsPanel = null
+    document.removeEventListener('keydown', onSettingsKey, true)
+    var opener = sidebar && sidebar.querySelector('.olc-settings')
+    if (opener && opener.offsetParent) opener.focus()
+  }
+
+  function onSettingsKey(event) {
+    if (event.key === 'Escape' && !palette) closeSettings()
+  }
+
+  function settingsRow(label, control) {
+    return h('label', {class: 'olc-set-row'}, [
+      h('span', {class: 'olc-set-label', text: label}),
+      control,
+    ])
+  }
+
+  function numberInput(value, label, step, max) {
+    return h('input', {
+      type: 'number',
+      class: 'olc-set-input',
+      value: value == null ? '' : String(value),
+      'aria-label': label,
+      min: '0',
+      max: max,
+      step: step,
     })
+  }
+
+  function openSettings() {
+    if (settingsPanel) return
+    var status = h('span', {class: 'olc-set-status', role: 'status'})
+    function persist(promise) {
+      status.textContent = 'Saving…'
+      return promise
+        .then(function () {
+          status.textContent = 'Saved'
+          document.dispatchEvent(new CustomEvent('openlms-settings-changed'))
+        })
+        .catch(function () {
+          status.textContent = 'Could not save. Try again.'
+        })
+    }
+
+    var darkToggle = h('button', {
+      type: 'button',
+      role: 'switch',
+      class: 'olc-switch',
+      'aria-checked': String(dark),
+      onclick: function () {
+        darkToggle.disabled = true
+        status.textContent = 'Saving…'
+        api('/api/v1/users/self/settings', {
+          method: 'PUT',
+          body: {widget_dashboard_dark_mode: !dark},
+        })
+          .then(function () {
+            window.location.reload()
+          })
+          .catch(function () {
+            darkToggle.disabled = false
+            status.textContent = 'Could not save. Try again.'
+          })
+      },
+    })
+
+    var credits = h('div', {class: 'olc-set-list'}, [
+      h('p', {class: 'olc-set-muted', text: 'Loading…'}),
+    ])
+    var scale = h('div', {class: 'olc-set-list'})
+
+    var panel = h(
+      'div',
+      {
+        class: 'olc-set-panel',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': 'olc-set-title',
+      },
+      [
+        h('div', {class: 'olc-set-head'}, [
+          h('h2', {id: 'olc-set-title', text: 'Settings'}),
+          status,
+          h('button', {
+            type: 'button',
+            class: 'olc-set-close',
+            'aria-label': 'Close settings',
+            html: ICON.close,
+            onclick: closeSettings,
+          }),
+        ]),
+        h('div', {class: 'olc-set-body'}, [
+          h('section', {class: 'olc-set-section'}, [
+            h('h3', {text: 'Appearance'}),
+            settingsRow('Dark mode', darkToggle),
+          ]),
+          h('section', {class: 'olc-set-section'}, [h('h3', {text: 'Credits'}), credits]),
+          h('section', {class: 'olc-set-section'}, [h('h3', {text: 'Grade scale'}), scale]),
+        ]),
+      ],
+    )
+    settingsPanel = h('div', {class: 'olc-set-backdrop'}, [panel])
+    settingsPanel.addEventListener('mousedown', function (event) {
+      if (event.target === settingsPanel) closeSettings()
+    })
+    document.addEventListener('keydown', onSettingsKey, true)
+    document.body.appendChild(settingsPanel)
+    darkToggle.focus()
+
+    Promise.all([
+      api(
+        '/api/v1/courses?enrollment_type=student&state[]=available&state[]=completed&include[]=term&per_page=100',
+      ),
+      gradeSettings(),
+    ])
+      .then(function (results) {
+        var settings = results[1]
+        // Newest term first.
+        var courses = results[0].sort(function (a, b) {
+          var ta = Date.parse((a.term && a.term.start_at) || a.start_at || '') || 0
+          var tb = Date.parse((b.term && b.term.start_at) || b.start_at || '') || 0
+          return tb - ta || String(a.course_code).localeCompare(String(b.course_code))
+        })
+        var creditInputs = {}
+        credits.textContent = ''
+        courses.forEach(function (course) {
+          var id = String(course.id)
+          var code = course.course_code || course.name
+          var input = numberInput(creditsFor(settings, id), 'Credits for ' + code, '0.5')
+          creditInputs[id] = input
+          var row = settingsRow(code, input)
+          var term = course.term && !/default term/i.test(course.term.name) ? course.term.name : ''
+          if (term) row.insertBefore(h('span', {class: 'olc-set-muted', text: term}), input)
+          credits.appendChild(row)
+        })
+        if (!courses.length) {
+          credits.appendChild(h('p', {class: 'olc-set-muted', text: 'No courses yet.'}))
+        }
+        credits.addEventListener('change', function () {
+          var data = {}
+          Object.keys(creditInputs).forEach(function (id) {
+            var value = creditInputs[id].value
+            if (value !== '' && Number(value) >= 0) data[id] = Number(value)
+          })
+          persist(saveGradeSettings('credits', data))
+        })
+
+        var bounds = gpaScale(settings.scale).bounds
+        var scaleInputs = {}
+        scale.appendChild(
+          h('div', {class: 'olc-set-row olc-set-cols olc-set-muted', 'aria-hidden': 'true'}, [
+            h('span', {class: 'olc-set-label', text: 'Letter'}),
+            h('span', {text: 'Min %'}),
+            h('span', {text: 'Points'}),
+          ]),
+        )
+        Object.keys(DEFAULT_SCALE).forEach(function (letter) {
+          var bound = bounds[letter]
+          var cutoff = numberInput(
+            bound && bound.cutoff,
+            letter + ' lowest percentage',
+            '0.1',
+            '100',
+          )
+          var points = numberInput(
+            bound ? bound.gpa : DEFAULT_SCALE[letter].gpa,
+            letter + ' grade points',
+            '0.1',
+          )
+          scaleInputs[letter] = [cutoff, points]
+          scale.appendChild(
+            h('div', {class: 'olc-set-row olc-set-cols'}, [
+              h('span', {class: 'olc-set-label', text: letter}),
+              cutoff,
+              points,
+            ]),
+          )
+        })
+        // A letter with no lowest percentage is left out of the scale.
+        scale.addEventListener('change', function () {
+          var data = {}
+          Object.keys(scaleInputs).forEach(function (letter) {
+            var cutoff = scaleInputs[letter][0].value
+            var points = scaleInputs[letter][1].value
+            if (cutoff === '' || points === '') return
+            data[letter] = {cutoff: Number(cutoff), gpa: Number(points)}
+          })
+          if (!Object.keys(data).length) {
+            status.textContent = 'Keep at least one letter.'
+            return
+          }
+          persist(saveGradeSettings('scale', data))
+        })
+      })
+      .catch(function () {
+        credits.textContent = ''
+        credits.appendChild(h('p', {class: 'olc-set-muted', text: 'Could not load your courses.'}))
+      })
   }
 
   // ---- boot ---------------------------------------------------------------
@@ -1260,12 +1405,8 @@
   function boot() {
     buildSidebar()
     if (!root.classList.contains('openlms-campus')) return
-    detectDarkMode().then(function (dark) {
-      darkMode = dark
-      root.classList.toggle('openlms-campus-dark', dark)
-      root.classList.toggle('openlms-widget-dashboard', isWidgetDashboard)
-      buildRail()
-    })
+    root.classList.toggle('openlms-widget-dashboard', isWidgetDashboard)
+    buildRail()
     // The widget dashboard renders its tabs with React after load.
     if (!addDashboardSearch() && (location.pathname === '/' || location.pathname === '')) {
       var observer = new MutationObserver(function () {
@@ -1279,18 +1420,15 @@
   }
 
   window.OpenLMSCampus = {
-    openSearch: openPalette,
-    computeGpa: computeGpa,
     streakFrom: streakFrom,
     // Shared with the Grades page (grades.js).
     h: h,
     api: api,
     gpaScale: gpaScale,
-    gpaOptions: gpaOptions,
-    bettercanvas: bettercanvas,
-    weightBonus: WEIGHT_BONUS,
+    weightedGpa: weightedGpa,
     gradeSettings: gradeSettings,
-    gradeSettingsUrl: GRADE_SETTINGS_URL,
+    saveGradeSettings: saveGradeSettings,
+    creditsFor: creditsFor,
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)

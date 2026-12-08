@@ -36,7 +36,6 @@ import {useResponsiveContext} from './hooks/useResponsiveContext'
 import {useWidgetDashboardEdit} from './hooks/useWidgetDashboardEdit'
 import {useWidgetLayout} from './hooks/useWidgetLayout'
 import {toggleDashboardView} from '@canvas/dashboard-toggle/utils/dashboardToggle'
-import DarkModeToggle from './components/DarkModeToggle'
 import {useWidgetTheme} from './theme/WidgetThemeContext'
 
 const I18n = createI18nScope('widget_dashboard')
@@ -129,11 +128,6 @@ const WidgetDashboardContainer: React.FC = () => {
                 >
                   {I18n.t('Switch to old dashboard view')}
                 </Button>
-              </Flex.Item>
-            )}
-            {ENV.DASHBOARD_FEATURES?.widget_dashboard_dark_mode && (
-              <Flex.Item>
-                <DarkModeToggle />
               </Flex.Item>
             )}
             {isEditMode ? (

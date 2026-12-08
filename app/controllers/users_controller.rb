@@ -1839,6 +1839,10 @@ class UsersController < ApplicationController
       respond_to do |format|
         format.json do
           if user.save
+            # OpenLMS: the session caches the pseudonym and its user for a few
+            # seconds; drop it so the next page already uses the new settings
+            # (Settings reloads the page right after changing dark mode).
+            Rails.cache.delete(["pseudonym_session", @current_pseudonym.id].cache_key) if user == @current_user && @current_pseudonym
             render json: BOOLEAN_PREFS.index_with { |pref| !!user.preferences[pref] }
           else
             render(json: user.errors, status: :bad_request)

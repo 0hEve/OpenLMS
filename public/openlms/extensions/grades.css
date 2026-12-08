@@ -75,9 +75,6 @@ body.openlms-grades-page #content {
   font-weight: 700;
   letter-spacing: -0.01em;
 }
-.olg-section-note {
-  font-size: 13px;
-}
 .olg-glance {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2.4fr);
@@ -109,11 +106,6 @@ body.openlms-grades-page #content {
 .olg-card-title {
   font-size: 17px;
   font-weight: 700;
-}
-.olg-card-sub {
-  margin: 4px 0 0;
-  color: var(--olg-muted);
-  font-size: 13px;
 }
 .olg-muted {
   color: var(--olg-muted);
@@ -194,8 +186,7 @@ body.openlms-grades-page #content {
   color: var(--olg-text);
   text-decoration: none;
 }
-#openlms-grades .olg-input,
-.olg-dialog .olg-input {
+#openlms-grades .olg-input {
   width: 100%;
   height: 38px;
   margin: 0;
@@ -206,12 +197,6 @@ body.openlms-grades-page #content {
   color: var(--olg-text);
   font: inherit;
   box-shadow: none;
-}
-#openlms-grades .olg-input-sm,
-.olg-dialog .olg-input-sm {
-  width: 90px;
-  height: 32px;
-  padding: 0 8px;
 }
 
 /* ---- term goal ---------------------------------------------------------- */
@@ -398,11 +383,6 @@ body.openlms-grades-page #content {
   justify-content: space-between;
   gap: 14px;
 }
-.olg-stat-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 .olg-stat-title {
   color: var(--olg-muted);
   font-size: 13px !important;
@@ -414,11 +394,6 @@ body.openlms-grades-page #content {
   line-height: 1.05;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-}
-.olg-stat-sub {
-  margin: 0;
-  color: var(--olg-muted);
-  font-size: 12.5px;
 }
 .olg-delta {
   align-self: flex-start;
@@ -623,20 +598,11 @@ html.openlms-campus-dark .olg-delta.is-down strong {
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
-.olg-class-pct-label {
-  color: var(--olg-muted);
-  font-size: 12px;
-}
 .olg-class-letter {
   font-size: 44px;
   font-weight: 800;
   line-height: 0.9;
   letter-spacing: -0.03em;
-}
-.olg-spark-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .olg-spark {
   display: block;
@@ -674,12 +640,6 @@ html.openlms-campus-dark .olg-delta.is-down strong {
   fill: var(--olg-muted);
   font-size: 10px;
   font-weight: 700;
-}
-.olg-spark-axis {
-  display: flex;
-  justify-content: space-between;
-  color: var(--olg-muted);
-  font-size: 11px;
 }
 .olg-spark-empty {
   display: flex;
@@ -809,70 +769,6 @@ html.openlms-campus-dark .olg-delta.is-down strong {
 .olg-history-gpa .olg-muted {
   font-size: 12px;
 }
-
-/* ---- settings dialog ---------------------------------------------------- */
-
-.olg-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100vh - 64px);
-  padding: 0;
-  border: 1px solid var(--olc-card-border, #e3e8ef);
-  border-radius: 16px;
-  background: var(--olc-card, #fff);
-  color: var(--olc-card-text, #1f2a37);
-  box-shadow: 0 24px 60px rgba(16, 24, 40, 0.25);
-}
-.olg-dialog::backdrop {
-  background: rgba(15, 23, 42, 0.45);
-}
-.olg-dialog-body {
-  font-size: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin: 0;
-  padding: 22px;
-}
-.olg-dialog .olg-card-title {
-  margin: 0;
-}
-.olg-table-wrap {
-  max-height: 46vh;
-  overflow: auto;
-  border: 1px solid var(--olg-line);
-  border-radius: 12px;
-}
-.olg-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.olg-table th,
-.olg-table td {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--olg-line);
-  text-align: left;
-}
-.olg-table tr:last-child td {
-  border-bottom: 0;
-}
-.olg-table th {
-  position: sticky;
-  top: 0;
-  background: var(--olg-soft);
-  color: var(--olg-muted);
-  font-size: 12px;
-  font-weight: 650;
-}
-.olg-dialog-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.olg-spacer {
-  flex: 1;
-}
-
 /* ---- toast -------------------------------------------------------------- */
 
 .olg-toast {
@@ -929,4 +825,7 @@ html.openlms-campus-dark .olg-delta.is-down strong {
   .olg-toast {
     transition: none;
   }
+}
+.olg-class-score.is-whatif .olg-class-pct {
+  color: var(--olg-accent);
 }

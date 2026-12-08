@@ -5,15 +5,16 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import vm from 'node:vm'
+import {loadCampus} from './load_campus.mjs'
 
 const source = readFileSync(
   new URL('../../public/openlms/extensions/grades.js', import.meta.url),
   'utf8',
 )
 
+// grades.js uses the GPA math in campus.js.
 function loadGrades() {
-  const win = {Date, JSON, Math, Promise, console}
-  win.window = win
+  const {win} = loadCampus()
   vm.runInNewContext(source, win, {filename: 'grades.js'})
   return win.OpenLMSGrades
 }
@@ -83,21 +84,6 @@ test('what-if fills ungraded work with the chosen percent', () => {
   assert.deepEqual(plain(projectScore(groups, false, 0)), {score: 40, remaining: 50})
 })
 
-test('GPA is credit weighted, adds honors/AP bonus and skips 0-credit or ungraded rows', () => {
-  const {weightedGpa} = loadGrades()
-  const result = weightedGpa(
-    [
-      {score: 95, credits: 3, bonus: 0},
-      {score: 85, credits: 1, bonus: 1},
-      {score: 50, credits: 0},
-      {score: null, credits: 4},
-    ],
-    scale,
-  )
-  assert.deepEqual(plain(result), {gpa: (4 * 3 + 4 * 1) / 4, credits: 4})
-  assert.equal(weightedGpa([{score: null, credits: 3}], scale), null)
-})
-
 test('GPA series carries each course forward to every day any score changed', () => {
   const {gpaSeries} = loadGrades()
   const series = gpaSeries(
@@ -108,9 +94,8 @@ test('GPA series carries each course forward to every day any score changed', ()
           {t: 3, score: 85},
         ],
         credits: 1,
-        bonus: 0,
       },
-      {history: [{t: 2, score: 75}], credits: 1, bonus: 0},
+      {history: [{t: 2, score: 75}], credits: 1},
     ],
     scale,
   )

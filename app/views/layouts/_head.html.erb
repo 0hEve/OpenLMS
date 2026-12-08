@@ -85,21 +85,17 @@
   <% if @include_recaptcha %><script src="https://www.google.com/recaptcha/api.js?render=explicit&hl=<%= I18n.locale %>" async></script><% end %>
   <% deferred_js_bundle :usage_metrics if (load_usage_metrics? || load_consented_usage_metrics?) %>
   <% if @current_user %>
-    <%# OpenLMS: campus sidebar, search and dashboard rail %>
+    <%# OpenLMS: campus sidebar, search, dashboard rail and Settings. Dark mode
+        is the learner's dashboard theme preference, used on every page. %>
     <% ext_v = OpenLms.extensions_version %>
     <link rel="stylesheet" href="/openlms/extensions/campus.css?v=<%= ext_v %>" media="all">
-    <script src="/openlms/extensions/campus.js?v=<%= ext_v %>"></script>
-  <% end %>
-  <% if @current_user && OpenLms.extensions_built? %>
-    <%# OpenLMS: built-in Better Canvas and Tasks for Canvas (script/openlms/setup extensions) %>
-    <link rel="stylesheet" href="/openlms/extensions/runtime.css?v=<%= ext_v %>" media="all">
-    <link rel="stylesheet" href="/openlms/extensions/bettercanvas/css/content.css?v=<%= ext_v %>" media="all">
-    <link rel="stylesheet" href="/openlms/extensions/tasks-for-canvas/content.styles.css?v=<%= ext_v %>" media="all">
-    <script src="/openlms/extensions/runtime.js?v=<%= ext_v %>"></script>
-    <script src="/openlms/extensions/bettercanvas/js/openlms-background.js?v=<%= ext_v %>"></script>
-    <script src="/openlms/extensions/tasks-for-canvas/openlms-background.js?v=<%= ext_v %>"></script>
-    <script src="/openlms/extensions/bettercanvas/js/openlms-content.js?v=<%= ext_v %>"></script>
-    <script src="/openlms/extensions/canvas-glue.js?v=<%= ext_v %>" defer></script>
-    <script src="/openlms/extensions/tasks-for-canvas/openlms-content.js?v=<%= ext_v %>" defer></script>
+    <script src="/openlms/extensions/campus.js?v=<%= ext_v %>" data-dark="<%= !!@current_user.preferences[:widget_dashboard_dark_mode] %>"></script>
+    <% if OpenLms.extensions_built? %>
+      <%# built-in Better Canvas (script/openlms/setup extensions) %>
+      <link rel="stylesheet" href="/openlms/extensions/bettercanvas/css/content.css?v=<%= ext_v %>" media="all">
+      <script src="/openlms/extensions/runtime.js?v=<%= ext_v %>"></script>
+      <script src="/openlms/extensions/bettercanvas/js/openlms-background.js?v=<%= ext_v %>"></script>
+      <script src="/openlms/extensions/bettercanvas/js/openlms-content.js?v=<%= ext_v %>"></script>
+    <% end %>
   <% end %>
 </head>

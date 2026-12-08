@@ -3,15 +3,15 @@
  * goals, and each course's score over the term with a what-if projection.
  *
  * Course and term names come from the page (users#grades); grades come from
- * the Canvas REST API, so only posted grades show. The GPA scale, credits and
- * honors/AP weights are Better Canvas's GPA settings, shared with the
- * dashboard rail (campus.js). Goals and credit overrides are saved in Canvas
- * user custom data.
+ * the Canvas REST API, so only posted grades show. Credits and the grade
+ * scale are set in Settings and shared with the dashboard rail (campus.js);
+ * goals are saved next to them in Canvas user custom data.
  */
 ;(function () {
   'use strict'
 
   var DAY = 864e5
+  var campus = window.OpenLMSCampus
 
   // ---- math (pure; test/openlms/grades_test.mjs) --------------------------
 
@@ -101,18 +101,6 @@
     return {score: scoreFromTotals(totals, groups, weighted), remaining: remaining}
   }
 
-  // Credit-weighted GPA of rows {score, credits, bonus}; null without any.
-  function weightedGpa(rows, scale) {
-    var points = 0
-    var credits = 0
-    rows.forEach(function (row) {
-      if (typeof row.score !== 'number' || !(row.credits > 0)) return
-      points += (scale.pointsFor(row.score) + (row.bonus || 0)) * row.credits
-      credits += row.credits
-    })
-    return credits ? {gpa: points / credits, credits: credits} : null
-  }
-
   // GPA on every day any course's score changed, from each course's history.
   function gpaSeries(series, scale) {
     var days = {}
@@ -132,9 +120,9 @@
           s.history.forEach(function (p) {
             if (p.t <= day) score = p.score
           })
-          return {score: score, credits: s.credits, bonus: s.bonus}
+          return {score: score, credits: s.credits}
         })
-        var result = weightedGpa(rows, scale)
+        var result = campus.weightedGpa(rows, scale)
         return result && {t: day, gpa: result.gpa}
       })
       .filter(Boolean)
@@ -143,11 +131,9 @@
   window.OpenLMSGrades = {
     scoreHistory: scoreHistory,
     projectScore: projectScore,
-    weightedGpa: weightedGpa,
     gpaSeries: gpaSeries,
   }
 
-  var campus = window.OpenLMSCampus
   var page = typeof document !== 'undefined' && document.getElementById('openlms-grades')
   if (!page || !campus) return
 
@@ -155,17 +141,17 @@
 
   var h = campus.h
   var api = campus.api
+  var weightedGpa = campus.weightedGpa
   var meta = (window.ENV && window.ENV.OPENLMS_GRADES) || {courses: [], terms: []}
-  var GOALS_URL = campus.gradeSettingsUrl
   var MODE_KEY = 'openlms.grades.mode'
   var COLORS = ['#e8443b', '#2fa36b', '#2f6fde', '#9b51e0', '#e5892a', '#0e9aa7', '#d6447f']
 
   var state = {
     mode: readMode(),
     whatIf: {},
-    goals: {termGoal: null, classGoals: {}, credits: {}},
-    options: {},
-    scale: campus.gpaScale({}),
+    goals: {termGoal: null, classGoals: {}},
+    settings: {},
+    scale: campus.gpaScale(),
     courses: [],
     terms: {},
   }
@@ -179,36 +165,26 @@
   }
 
   function saveGoals() {
-    return api(GOALS_URL, {method: 'PUT', body: {ns: 'edu.openlms', data: state.goals}}).catch(
-      function () {
-        toast('Could not save. Try again.')
-      },
-    )
+    return campus.saveGradeSettings('goals', state.goals).catch(function () {
+      toast('Could not save. Try again.')
+    })
   }
 
-  function loadGoals() {
+  // Credits, scale and goals (Settings and this page).
+  function loadSettings() {
     return campus.gradeSettings().then(function (data) {
-      return {
-        termGoal: data.termGoal != null && data.termGoal !== '' ? Number(data.termGoal) : null,
-        classGoals: data.classGoals || {},
-        credits: data.credits || {},
+      var goals = data.goals || {}
+      state.settings = data
+      state.scale = campus.gpaScale(data.scale)
+      state.goals = {
+        termGoal: typeof goals.termGoal === 'number' ? goals.termGoal : null,
+        classGoals: goals.classGoals || {},
       }
     })
   }
 
   function creditsFor(course) {
-    var own = state.goals.credits[course.id]
-    if (own != null && own !== '') return Number(own)
-    var card = (state.options.custom_cards || {})[course.id]
-    if (card && (card.hidden || card.weight === 'dnc')) return 0
-    var credits = card ? parseFloat(card.credits) : NaN
-    return isNaN(credits) ? 1 : credits
-  }
-
-  function bonusFor(course) {
-    if (state.options.gpa_calc_weighted === false) return 0
-    var card = (state.options.custom_cards || {})[course.id]
-    return (card && campus.weightBonus[card.weight]) || 0
+    return campus.creditsFor(state.settings, course.id)
   }
 
   function termFor(course) {
@@ -229,64 +205,56 @@
     })
     var enrollmentsUrl =
       '/api/v1/users/self/enrollments?type[]=StudentEnrollment&state[]=active&state[]=completed&per_page=100'
-    return Promise.all([campus.gpaOptions(), api(enrollmentsUrl), loadGoals()]).then(
-      function (results) {
-        state.options = results[0] || {}
-        state.scale = campus.gpaScale(state.options)
-        state.goals = results[2]
-        var grades = {}
-        results[1].forEach(function (e) {
-          grades[String(e.course_id)] = e
+    return Promise.all([loadSettings(), api(enrollmentsUrl)]).then(function (results) {
+      var grades = {}
+      results[1].forEach(function (e) {
+        grades[String(e.course_id)] = e
+      })
+      state.courses = meta.courses
+        .filter(function (c) {
+          return grades[c.id]
         })
-        state.courses = meta.courses
-          .filter(function (c) {
-            return grades[c.id]
-          })
-          .map(function (c, i) {
-            var e = grades[c.id]
-            var past = c.concluded || e.enrollment_state === 'completed'
-            var g = e.grades || {}
-            var score = past ? g.final_score : g.current_score
-            // A grade typed into Better Canvas's GPA calculator wins, as on the dashboard.
-            var card = (state.options.custom_cards || {})[c.id]
-            if (!past && card && card.gr != null && card.gr !== '') score = parseFloat(card.gr)
-            return {
-              id: c.id,
-              code: c.code || c.name,
-              name: c.name,
-              term_id: c.term_id,
-              start_at: c.start_at,
-              end_at: c.end_at,
-              weighted: !!c.weighted,
-              color: c.color || COLORS[i % COLORS.length],
-              past: past,
-              score: typeof score === 'number' && !isNaN(score) ? score : null,
-              groups: null,
-              history: [],
-            }
-          })
-        var current = state.courses.filter(function (c) {
-          return !c.past
+        .map(function (c, i) {
+          var e = grades[c.id]
+          var past = c.concluded || e.enrollment_state === 'completed'
+          var g = e.grades || {}
+          var score = past ? g.final_score : g.current_score
+          return {
+            id: c.id,
+            code: c.code || c.name,
+            name: c.name,
+            term_id: c.term_id,
+            start_at: c.start_at,
+            end_at: c.end_at,
+            weighted: !!c.weighted,
+            color: c.color || COLORS[i % COLORS.length],
+            past: past,
+            score: typeof score === 'number' && !isNaN(score) ? score : null,
+            groups: null,
+            history: [],
+          }
         })
-        return Promise.all(
-          current.map(function (course) {
-            return api(
-              '/api/v1/courses/' +
-                course.id +
-                '/assignment_groups?include[]=assignments&include[]=submission' +
-                '&exclude_response_fields[]=description&exclude_response_fields[]=rubric&per_page=100',
-            )
-              .then(function (groups) {
-                course.groups = groups
-                course.history = scoreHistory(groups, course.weighted)
-              })
-              .catch(function () {
-                course.groups = []
-              })
-          }),
-        )
-      },
-    )
+      var current = state.courses.filter(function (c) {
+        return !c.past
+      })
+      return Promise.all(
+        current.map(function (course) {
+          return api(
+            '/api/v1/courses/' +
+              course.id +
+              '/assignment_groups?include[]=assignments&include[]=submission' +
+              '&exclude_response_fields[]=description&exclude_response_fields[]=rubric&per_page=100',
+          )
+            .then(function (groups) {
+              course.groups = groups
+              course.history = scoreHistory(groups, course.weighted)
+            })
+            .catch(function () {
+              course.groups = []
+            })
+        }),
+      )
+    })
   }
 
   // ---- derived ------------------------------------------------------------
@@ -311,7 +279,7 @@
   }
 
   function rowFor(course, score) {
-    return {score: score, credits: creditsFor(course), bonus: bonusFor(course)}
+    return {score: score, credits: creditsFor(course)}
   }
 
   function termGpa() {
@@ -385,7 +353,7 @@
       current.map(function (c) {
         var history = c.history.slice()
         if (typeof c.score === 'number') history.push({t: startOfDay(Date.now()), score: c.score})
-        return {history: history, credits: creditsFor(c), bonus: bonusFor(c)}
+        return {history: history, credits: creditsFor(c)}
       }),
       state.scale,
     )
@@ -422,9 +390,6 @@
   }
   function fmtDate(t) {
     return new Date(t).toLocaleDateString(undefined, {month: 'short', day: 'numeric'})
-  }
-  function fmtMonthYear(t) {
-    return new Date(t).toLocaleDateString(undefined, {month: 'short', year: 'numeric'})
   }
 
   var SVG_NS = 'http://www.w3.org/2000/svg'
@@ -556,13 +521,7 @@
       },
       children,
     )
-    return h('div', {class: 'olg-spark-wrap'}, [
-      chart,
-      h('div', {class: 'olg-spark-axis'}, [
-        h('span', {text: fmtDate(history[0].t)}),
-        h('span', {text: term.end && term.end > today ? 'Today · Projected' : 'Today'}),
-      ]),
-    ])
+    return chart
   }
 
   // Term GPA and cumulative GPA over time, with the goal and a hover readout.
@@ -570,9 +529,7 @@
     var data = trendSeries()
     var all = data.term.concat(data.cumulative)
     if (all.length < 2) {
-      return h('div', {class: 'olg-trend-empty'}, [
-        h('p', {text: 'Your trend builds as grades come in.'}),
-      ])
+      return h('div', {class: 'olg-trend-empty'}, [h('p', {text: 'No trend yet'})])
     }
     var W = 640
     var H = 210
@@ -763,8 +720,6 @@
     gear: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M8.6 2.5h2.8l.4 2.1 1.5.9 2-.8 1.4 2.4-1.6 1.4v1.8l1.6 1.4-1.4 2.4-2-.8-1.5.9-.4 2.1H8.6l-.4-2.1-1.5-.9-2 .8-1.4-2.4 1.6-1.4V9.1L3.3 7.7l1.4-2.4 2 .8 1.5-.9Z"/></svg>',
     arrow:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6.5 13.5 13.5 6.5M7.5 6.5h6v6"/></svg>',
-    sliders:
-      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M3 5.5h7m4 0h3M3 14.5h3m4 0h7M3 10h11m3 0h0"/><circle cx="12" cy="5.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="14.5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15.5" cy="10" r="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
   }
 
   function iconButton(icon, label, onclick, extra) {
@@ -794,19 +749,7 @@
       var gpa = result && result.gpa
       var goal = state.goals.termGoal
       var head = h('div', {class: 'olg-card-head'}, [
-        h('div', null, [
-          h('h2', {id: 'olg-term-goal-title', class: 'olg-card-title', text: 'Term goal'}),
-          h('p', {
-            class: 'olg-card-sub',
-            text: !goal
-              ? 'Set the GPA you are aiming for this term.'
-              : gpa == null
-                ? 'No graded courses yet.'
-                : gpa >= goal
-                  ? "Great! You've achieved your goal."
-                  : (goal - gpa).toFixed(2) + ' below your goal.',
-          }),
-        ]),
+        h('h2', {id: 'olg-term-goal-title', class: 'olg-card-title', text: 'Term goal'}),
         editing
           ? null
           : iconButton('gear', 'Set term goal', function () {
@@ -869,7 +812,7 @@
             ? h('div', {class: 'olg-progress-wrap'}, [
                 h('div', {class: 'olg-progress-labels'}, [
                   h('span', {class: 'olg-strong', text: Math.round(progress * 100) + '%'}),
-                  h('span', {text: 'to target GPA ' + goal.toFixed(2)}),
+                  h('span', {text: 'Goal ' + goal.toFixed(2)}),
                 ]),
                 h(
                   'div',
@@ -958,26 +901,17 @@
       {class: 'olg-card olg-class-goals-card', 'aria-labelledby': 'olg-class-goals-title'},
       [
         h('div', {class: 'olg-card-head'}, [
-          h('div', null, [
-            h('h2', {id: 'olg-class-goals-title', class: 'olg-card-title', text: 'Class goals'}),
-            h('p', {
-              class: 'olg-card-sub',
-              text: 'Pick a target letter; the ring fills as you get there.',
-            }),
-          ]),
+          h('h2', {id: 'olg-class-goals-title', class: 'olg-card-title', text: 'Class goals'}),
         ]),
         list,
       ],
     )
   }
 
-  function statCard(title, value, sub, change) {
+  function statCard(title, value, change) {
     return h('section', {class: 'olg-card olg-stat'}, [
       h('h3', {class: 'olg-stat-title', text: title}),
-      h('div', {class: 'olg-stat-main'}, [
-        h('div', {class: 'olg-stat-value', text: value}),
-        h('p', {class: 'olg-stat-sub', text: sub}),
-      ]),
+      h('div', {class: 'olg-stat-value', text: value}),
       change,
     ])
   }
@@ -999,9 +933,6 @@
     var term = termGpa()
     var cum = cumulativeGpa()
     var whatIf = state.mode === 'whatif'
-    var termCount = currentCourses().filter(function (c) {
-      return typeof shownScore(c) === 'number' && creditsFor(c) > 0
-    }).length
     var past = pastTerms()
     var lastTerm = past.filter(function (entry) {
       return entry.gpa != null
@@ -1020,19 +951,11 @@
       statCard(
         whatIf ? 'What-if term GPA' : 'Current term GPA',
         fmtGpa(term && term.gpa),
-        term
-          ? termCount + (termCount === 1 ? ' course · ' : ' courses · ') + term.credits + ' credits'
-          : 'No graded courses yet',
         lastTerm && term ? delta(term.gpa, lastTerm.gpa, 'vs ' + lastTerm.term.name) : null,
       ),
       statCard(
         whatIf ? 'What-if cumulative GPA' : 'Cumulative GPA',
         fmtGpa(cum && cum.gpa),
-        cum
-          ? (past.length ? past.length + 1 + ' terms · ' : 'This term · ') +
-              cum.credits +
-              ' credits'
-          : '–',
         before && cum ? delta(cum.gpa, before.gpa, 'this term') : null,
       ),
       h('section', {class: 'olg-card olg-trend', 'aria-labelledby': 'olg-trend-title'}, [
@@ -1056,14 +979,8 @@
       var whatIf = state.mode === 'whatif' && score !== course.score
       body.textContent = ''
       body.appendChild(
-        h('div', {class: 'olg-class-score'}, [
-          h('div', null, [
-            h('div', {class: 'olg-class-pct', text: fmtPct(score)}),
-            h('div', {
-              class: 'olg-class-pct-label',
-              text: whatIf ? 'Projected score' : 'Percentage score',
-            }),
-          ]),
+        h('div', {class: 'olg-class-score' + (whatIf ? ' is-whatif' : '')}, [
+          h('div', {class: 'olg-class-pct', text: fmtPct(score)}),
           h('div', {
             class: 'olg-class-letter',
             text: typeof score === 'number' ? state.scale.letterFor(score) : '–',
@@ -1137,9 +1054,8 @@
         card.appendChild(
           h('div', {class: 'olg-whatif'}, [
             h('div', {class: 'olg-whatif-label'}, [
-              h('span', {text: 'If you average'}),
+              h('span', {text: 'Remaining ' + Math.round(projection.remaining) + ' pts'}),
               out,
-              h('span', {text: 'on ' + Math.round(projection.remaining) + ' pts left'}),
             ]),
             slider,
           ]),
@@ -1185,8 +1101,6 @@
       var t = termFor(current[0])
       items.push({
         name: t.name,
-        start: t.start,
-        end: t.end,
         gpa: term && term.gpa,
         credits: term ? term.credits : 0,
         courses: current,
@@ -1196,8 +1110,6 @@
     rows.forEach(function (row) {
       items.push({
         name: row.term.name,
-        start: row.term.start,
-        end: row.term.end,
         gpa: row.gpa,
         credits: row.credits,
         courses: row.courses,
@@ -1213,13 +1125,6 @@
             h('div', {class: 'olg-history-term'}, [
               h('strong', {text: item.name}),
               item.live ? h('span', {class: 'olg-pill', text: 'In progress'}) : null,
-              h('span', {
-                class: 'olg-muted',
-                text:
-                  item.start && item.end
-                    ? fmtMonthYear(item.start) + ' – ' + fmtMonthYear(item.end)
-                    : '',
-              }),
             ]),
             h(
               'div',
@@ -1250,118 +1155,6 @@
     ])
   }
 
-  function settingsDialog() {
-    var dialog = h('dialog', {class: 'olg-dialog', 'aria-labelledby': 'olg-settings-title'})
-    var inputs = {}
-    var rows = state.courses
-      .slice()
-      .sort(function (a, b) {
-        return (a.past ? 1 : 0) - (b.past ? 1 : 0)
-      })
-      .map(function (course) {
-        var input = h('input', {
-          type: 'number',
-          min: '0',
-          step: '0.5',
-          class: 'olg-input olg-input-sm',
-          value: String(creditsFor(course)),
-          'aria-label': 'Credits for ' + course.code,
-        })
-        inputs[course.id] = input
-        return h('tr', null, [
-          h('td', null, [
-            h('span', {class: 'olg-dot', style: 'background:' + course.color}),
-            ' ',
-            course.code,
-          ]),
-          h('td', {class: 'olg-muted', text: course.past ? termFor(course).name : 'Current'}),
-          h('td', null, [input]),
-        ])
-      })
-    var openCustomize =
-      window.OpenLMSExtensions && window.OpenLMSExtensions.openSettings
-        ? h('button', {
-            type: 'button',
-            class: 'olg-btn',
-            text: 'Edit GPA scale',
-            onclick: function () {
-              dialog.close()
-              window.OpenLMSExtensions.openSettings('bettercanvas')
-            },
-          })
-        : null
-    dialog.appendChild(
-      h(
-        'form',
-        {
-          method: 'dialog',
-          class: 'olg-dialog-body',
-          onsubmit: function (event) {
-            Object.keys(inputs).forEach(function (id) {
-              var value = inputs[id].value
-              if (value === '') delete state.goals.credits[id]
-              else state.goals.credits[id] = Number(value)
-            })
-            saveGoals()
-            syncBetterCanvasCredits()
-            renderAll()
-          },
-        },
-        [
-          h('h2', {id: 'olg-settings-title', class: 'olg-card-title', text: 'Grade settings'}),
-          h('p', {
-            class: 'olg-card-sub',
-            text: 'Credits weight each course in your GPA; 0 leaves it out. Letter bounds and honors/AP weights come from the GPA settings in Customize.',
-          }),
-          h('div', {class: 'olg-table-wrap'}, [
-            h('table', {class: 'olg-table'}, [
-              h('thead', null, [
-                h('tr', null, [
-                  h('th', {text: 'Course'}),
-                  h('th', {text: 'Term'}),
-                  h('th', {text: 'Credits'}),
-                ]),
-              ]),
-              h('tbody', null, rows),
-            ]),
-          ]),
-          h('div', {class: 'olg-dialog-actions'}, [
-            openCustomize,
-            h('span', {class: 'olg-spacer'}),
-            h('button', {
-              type: 'button',
-              class: 'olg-btn',
-              text: 'Cancel',
-              onclick: function () {
-                dialog.close()
-              },
-            }),
-            h('button', {value: 'save', class: 'olg-btn olg-btn-primary', text: 'Save'}),
-          ]),
-        ],
-      ),
-    )
-    dialog.addEventListener('close', function () {
-      dialog.remove()
-    })
-    return dialog
-  }
-
-  // Keep the dashboard rail's GPA (Better Canvas credits) in step.
-  function syncBetterCanvasCredits() {
-    var chrome = campus.bettercanvas()
-    var cards = state.options.custom_cards
-    if (!chrome || !cards) return
-    var changed = false
-    Object.keys(state.goals.credits).forEach(function (id) {
-      if (cards[id] && String(cards[id].credits) !== String(state.goals.credits[id])) {
-        cards[id].credits = state.goals.credits[id]
-        changed = true
-      }
-    })
-    if (changed) chrome.storage.sync.set({custom_cards: cards})
-  }
-
   function refreshSummary() {
     if (refs.termGoal) refs.termGoal(false)
     if (refs.glance) {
@@ -1375,32 +1168,11 @@
     var focusLabel = document.activeElement && document.activeElement.getAttribute('aria-label')
     page.textContent = ''
     var current = currentCourses()
-    page.appendChild(
-      h('div', {class: 'olg-head'}, [
-        h('h1', {class: 'olg-title', text: 'Grades'}),
-        h(
-          'button',
-          {
-            type: 'button',
-            class: 'olg-btn olg-settings',
-            onclick: function () {
-              var dialog = settingsDialog()
-              document.body.appendChild(dialog)
-              dialog.showModal()
-            },
-          },
-          ['Settings', h('span', {class: 'olg-icon', html: ICON.sliders})],
-        ),
-      ]),
-    )
+    page.appendChild(h('div', {class: 'olg-head'}, [h('h1', {class: 'olg-title', text: 'Grades'})]))
     if (!state.courses.length) {
       page.appendChild(
         h('div', {class: 'olg-card olg-empty'}, [
           h('h2', {class: 'olg-card-title', text: 'No grades yet'}),
-          h('p', {
-            class: 'olg-card-sub',
-            text: 'Once your AI faculty grades your work, your GPA, goals and trends show up here.',
-          }),
         ]),
       )
       return
@@ -1418,12 +1190,6 @@
         h('div', {class: 'olg-section-head'}, [
           h('h2', {class: 'olg-section-title', text: 'Class at a glance'}),
           modeToggle(),
-          state.mode === 'whatif'
-            ? h('span', {
-                class: 'olg-muted olg-section-note',
-                text: 'Drag a slider to see where a course and your GPA would land.',
-              })
-            : null,
         ]),
       )
       page.appendChild(h('div', {class: 'olg-classes'}, current.map(classCard)))
@@ -1443,6 +1209,11 @@
     }
   }
 
+  // Credits or the grade scale changed in Settings.
+  document.addEventListener('openlms-settings-changed', function () {
+    loadSettings().then(renderAll)
+  })
+
   page.appendChild(h('div', {class: 'olg-loading', role: 'status', text: 'Loading grades…'}))
   load()
     .then(renderAll)
@@ -1451,7 +1222,6 @@
       page.appendChild(
         h('div', {class: 'olg-card olg-empty'}, [
           h('h2', {class: 'olg-card-title', text: 'Could not load grades'}),
-          h('p', {class: 'olg-card-sub', text: 'Reload the page to try again.'}),
         ]),
       )
     })

@@ -45,48 +45,32 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
 - **Live Ruby development.** Class caching is enabled by default for fast responses; set
   `OPENLMS_RELOAD=1` (and optionally `OPENLMS_LOG_LEVEL=debug`) while editing Ruby files.
 
-## Campus shell, Better Canvas and Tasks for Canvas
+## Campus shell and Better Canvas
 
-OpenLMS wraps Canvas in a student "campus" shell and ships two open-source student extensions
-as part of every page, built from their real repos rather than reimplemented:
-
-| Extension | Upstream | License | What you get |
-|---|---|---|---|
-| Better Canvas 5.12.6 | [ksucpea/bettercanvas](https://github.com/ksucpea/bettercanvas) @ `f8741f3` | MIT | dark mode and themes, card colors/images, per-card due lists, grade pills, GPA calculator, dashboard notes, better to-do list, custom fonts, reminders |
-| Tasks for Canvas 1.4.0 | [jtcheng26/canvas-task-extension](https://github.com/jtcheng26/canvas-task-extension) @ `774a0fc` | MIT | the task-ring sidebar with day/week/month periods, check-off, custom tasks |
-
-Better Canvas is pinned to its 5.12.6 release commit, which is MIT licensed; later upstream
-commits only relicense it (AGPL plus extra terms) without code changes. Its closed-source
-successor (BetterCampus) is not used; the campus shell below is OpenLMS's own code.
+OpenLMS wraps Canvas in a student "campus" shell (OpenLMS's own code) and runs
+[Better Canvas](https://github.com/ksucpea/bettercanvas) 5.12.6 (MIT, pinned at `f8741f3`)
+on every page, built from its repo rather than reimplemented. Later upstream commits only
+relicense it; its closed-source successor (BetterCampus) is not used.
 
 - **Sidebar** (`public/openlms/extensions/campus.js` / `campus.css`): the only global
-  navigation (Canvas's icon rail, its trays and its mobile menu are removed). Customize, Search,
-  Dashboard, Courses, Grades, Calendar, Inbox, Faculty and a course list with each course's color
-  and its pages one click away. Collapse it to icons from the bottom button; on narrow windows the
-  mobile header's menu button opens it as a drawer.
-- **Search** (⌘K / Ctrl+K, or the Search pill on the dashboard): pages, courses, common course
-  pages and recent or upcoming work from the planner.
-- **Dashboard rail**: streak (days since a due date was last missed), notifications (Canvas
-  activity stream) and GPA (Better Canvas's bounds, credits and weights) above the Tasks for
-  Canvas ring.
-- **Grades** (`/grades`, `public/openlms/extensions/grades.js` / `grades.css`; replaces Canvas's
-  all-courses grades page): term goal, a target letter per class, current term and cumulative
-  GPA with a trend chart over every term, a card per class with its score over the term and a
-  What if mode that projects the score and GPA from a slider, and a term-by-term history.
-  Grades come from the REST API (posted grades only); `users#grades` only passes course and term
-  names. Goals and per-course credits are saved in Canvas user custom data
-  (`edu.openlms/grades`) and the dashboard rail uses the same credits.
-- **Customize** opens one drawer with the Better Canvas and Tasks for Canvas settings. Settings
-  live in the app's local storage.
-- The dashboard defaults to Canvas's widget dashboard. **Switch to old dashboard view** brings
-  back the card dashboard, where Better Canvas's card features apply. Better Canvas dark mode
-  also switches the widget dashboard and Tasks for Canvas to dark.
-- `public/openlms/extensions/runtime.js` gives each extension the small part of the
-  `chrome.*` API it uses (storage, messages, i18n), so the upstream code runs unmodified.
-- Setup builds the extensions (`script/openlms/setup extensions`, also part of `setup assets`);
-  the build output in `public/openlms/extensions/` is not committed. Existing installs: run
-  `script/openlms/setup extensions` once and relaunch. To update, bump the pinned commits in
-  `script/openlms/build-extensions` (needs `git`, `node`, `npm`). Tests: `node --test test/openlms/`.
+  navigation. Search, Dashboard, Courses, Grades, Calendar, Inbox, Faculty, a course list with
+  each course's pages, and Settings and Collapse at the bottom. On narrow windows the mobile
+  header's menu button opens it as a drawer.
+- **Search** (⌘K / Ctrl+K): pages, courses, common course pages and planner items.
+- **Dashboard rail**: streak (days since a due date was last missed), notifications and GPA.
+- **Grades** (`/grades`, `grades.js` / `grades.css`; replaces Canvas's grades page): term goal,
+  class goals, term and cumulative GPA with a trend over every term, a card per class with a
+  What if slider, and term history. Grades come from the REST API (posted grades only).
+- **Settings** (sidebar): dark mode, credits per course and the grade scale. Dark mode is the
+  `widget_dashboard_dark_mode` user preference; `_head` passes it to `campus.js`, which themes
+  every page, and Better Canvas follows it. Credits and the scale are Canvas user custom data
+  (`edu.openlms`, `grades/credits` and `grades/scale`; goals are `grades/goals`), used by the
+  Grades page and the rail.
+- `runtime.js` gives Better Canvas the part of the `chrome.*` API it uses (storage, messages),
+  so the upstream code runs unmodified.
+- Setup builds it (`script/openlms/setup extensions`, also part of `setup assets`); the output
+  in `public/openlms/extensions/bettercanvas/` is not committed. To update, bump the pinned
+  commit in `script/openlms/build-extensions` (needs `git` and `node`). Tests: `node --test test/openlms/`.
 
 ## What was trimmed from upstream Canvas
 

@@ -115,5 +115,4 @@ coverage-karma
 
 # OpenLMS: built-in extensions, built by script/openlms/setup extensions
 /public/openlms/extensions/bettercanvas/
-/public/openlms/extensions/tasks-for-canvas/
 /public/openlms/extensions/VERSIONS

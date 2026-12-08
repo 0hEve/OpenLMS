@@ -7,7 +7,7 @@
 #   script/openlms/setup db         # database + AI professor + student only
 #   script/openlms/setup identities # student + AI professor logins and tokens only
 #   script/openlms/setup assets     # compile optimized js/css (and the extensions)
-#   script/openlms/setup extensions # build Better Canvas + Tasks for Canvas only
+#   script/openlms/setup extensions # build the built-in Better Canvas only
 #
 # Safe to re-run: every step checks whether it is already done.
 set -euo pipefail
@@ -130,7 +130,7 @@ setup_assets() {
 }
 
 setup_extensions() {
-  say "Better Canvas and Tasks for Canvas (built from their upstream repos)"
+  say "Better Canvas (built from its upstream repo)"
   script/openlms/build-extensions
 }
 
