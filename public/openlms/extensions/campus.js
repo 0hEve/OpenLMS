@@ -894,11 +894,10 @@
         if (lastMiss === null || due > lastMiss) lastMiss = due
       }
     })
-    if (first === null) return {days: 0, tracked: false}
+    if (first === null) return {days: 0}
     var since = lastMiss === null ? first : lastMiss
     return {
       days: Math.max(0, Math.floor((now - since) / 864e5)),
-      tracked: true,
       missed: lastMiss !== null,
     }
   }
@@ -909,14 +908,12 @@
       text: '–',
       title: 'Days since you last missed a due date',
     })
-    var caption = h('span', {class: 'olc-streak-caption'})
     var icon = h('span', {class: 'olc-streak-icon', html: ICON.flameOff})
     var card = h('div', {class: 'olc-card olc-streak'}, [
       icon,
       h('div', {class: 'olc-streak-text'}, [
         h('span', {class: 'olc-card-label', text: 'Streak'}),
         value,
-        caption,
       ]),
       extra,
     ])
@@ -929,7 +926,6 @@
       .then(function (items) {
         var streak = streakFrom(items)
         value.textContent = streak.days === 1 ? '1 day' : streak.days + ' days'
-        if (!streak.tracked) caption.textContent = 'Starts with your first due date'
         if (streak.days > 0) icon.innerHTML = ICON.flame
         card.classList.toggle('is-lit', streak.days > 0)
       })
