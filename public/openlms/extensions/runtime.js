@@ -10,7 +10,7 @@
  *   i18n.getMessage                                     -> bundled _locales/en
  *   tabs.query / tabs.sendMessage                       -> settings page <-> Canvas page
  *
- * Settings pages open in an overlay from the Canvas global navigation.
+ * Settings pages open in the Customize drawer (OpenLMS sidebar, campus.js).
  * Built files live next to this one; see script/openlms/build-extensions.
  */
 ;(function () {
@@ -21,16 +21,29 @@
   var extensions = {}
 
   var SETTINGS = {
-    bettercanvas: {label: 'Better Canvas', page: 'html/popup.html', width: 505},
-    'tasks-for-canvas': {label: 'Tasks for Canvas', page: 'options.html', width: 520},
+    bettercanvas: {label: 'Better Canvas', page: 'html/popup.html'},
+    'tasks-for-canvas': {label: 'Tasks for Canvas', page: 'options.html'},
   }
 
   // OpenLMS first-run settings, saved before the extension's own install
   // defaults (which only fill in missing keys). Light theme like stock Canvas,
-  // and this server as the Canvas domain so Better Canvas doesn't ask for it.
+  // this server as the Canvas domain so Better Canvas doesn't ask for it, and
+  // the grade and GPA features on. Tasks for Canvas plans by month, in the
+  // OpenLMS accent color.
   var INSTALL_DEFAULTS = {
     bettercanvas: function () {
-      return {sync: {dark_mode: false, custom_domain: [location.origin]}}
+      return {
+        sync: {
+          dark_mode: false,
+          custom_domain: [location.origin],
+          new_install: false, // no settings popup on first launch; see Customize
+          dashboard_grades: true,
+          gpa_calc: true,
+        },
+      }
+    },
+    'tasks-for-canvas': function () {
+      return {sync: {period: 'Month', theme_color: '#2f6fde'}}
     },
   }
 
@@ -97,11 +110,13 @@
 
   function emitChanged(ns, changes, area) {
     if (!Object.keys(changes).length) return
-    ext(ns).changed.slice().forEach(function (listener) {
-      later(function () {
-        listener(clone(changes), area)
+    ext(ns)
+      .changed.slice()
+      .forEach(function (listener) {
+        later(function () {
+          listener(clone(changes), area)
+        })
       })
-    })
   }
 
   function storageArea(ns, area) {
@@ -239,9 +254,10 @@
           console.error(e)
         }
       })
-      if (!waiting) later(function () {
-        respond(undefined)
-      })
+      if (!waiting)
+        later(function () {
+          respond(undefined)
+        })
     })
   }
 
@@ -295,7 +311,10 @@
           return info.base + String(path || '').replace(/^\//, '')
         },
         getManifest: function () {
-          return {name: (SETTINGS[ns] || {}).label || ns, version: info.version}
+          return {
+            name: (SETTINGS[ns] || {}).label || ns,
+            version: info.version,
+          }
         },
         onMessage: listenerList(info.message),
         onInstalled: {
@@ -345,9 +364,7 @@
         sendMessage: function (_tabId, message, callback) {
           var win = canvasWindow()
           var p =
-            win === window
-              ? Promise.resolve(undefined)
-              : win.OpenLMSExtensions.deliver(ns, message)
+            win === window ? Promise.resolve(undefined) : win.OpenLMSExtensions.deliver(ns, message)
           if (typeof callback === 'function') p.then(callback)
           return p
         },
@@ -362,7 +379,9 @@
 
   var chromes = {}
 
-  // ---- settings overlay ---------------------------------------------------
+  // ---- settings drawer ----------------------------------------------------
+  // One drawer with a tab per extension, opened from the OpenLMS sidebar's
+  // Customize button (or an extension's own link to its settings page).
 
   var overlay = null
 
@@ -378,45 +397,95 @@
     if (event.key === 'Escape') closeSettings()
   }
 
-  function openSettings(ns) {
+  function available() {
+    return Object.keys(SETTINGS).filter(function (ns) {
+      return !!extensions[ns]
+    })
+  }
+
+  function showTab(ns) {
+    if (!overlay) return
     var settings = SETTINGS[ns]
-    if (!settings) return
+    overlay.querySelectorAll('.openlms-ext-tab').forEach(function (tab) {
+      var on = tab.getAttribute('data-openlms-extension') === ns
+      tab.setAttribute('aria-selected', on ? 'true' : 'false')
+      tab.tabIndex = on ? 0 : -1
+    })
+    var frame = overlay.querySelector('.openlms-ext-frame')
+    frame.title = settings.label + ' settings'
+    frame.className = 'openlms-ext-frame openlms-ext-frame--' + ns
+    frame.src = ext(ns).base + settings.page
+  }
+
+  function openSettings(ns) {
+    var tabs = available()
+    if (!ns || !SETTINGS[ns]) ns = tabs[0]
+    if (!ns) return
     if (!document.body) {
       document.addEventListener('DOMContentLoaded', function () {
         openSettings(ns)
       })
       return
     }
-    closeSettings()
+    if (overlay) {
+      showTab(ns)
+      return
+    }
     overlay = document.createElement('div')
     overlay.className = 'openlms-ext-overlay'
     overlay.setAttribute('role', 'dialog')
     overlay.setAttribute('aria-modal', 'true')
-    overlay.setAttribute('aria-label', settings.label + ' settings')
+    overlay.setAttribute('aria-label', 'Customize')
 
     var panel = document.createElement('div')
     panel.className = 'openlms-ext-panel'
-    panel.style.width = settings.width + 'px'
 
     var bar = document.createElement('div')
     bar.className = 'openlms-ext-bar'
-    var title = document.createElement('span')
-    title.textContent = settings.label
+    var title = document.createElement('div')
+    title.className = 'openlms-ext-title'
+    title.textContent = 'Customize'
     var close = document.createElement('button')
     close.type = 'button'
     close.className = 'openlms-ext-close'
     close.setAttribute('aria-label', 'Close')
-    close.textContent = '×'
+    close.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 6l12 12M18 6 6 18"/></svg>'
     close.addEventListener('click', closeSettings)
     bar.appendChild(title)
     bar.appendChild(close)
 
+    var tablist = document.createElement('div')
+    tablist.className = 'openlms-ext-tabs'
+    tablist.setAttribute('role', 'tablist')
+    tabs.forEach(function (id) {
+      var tab = document.createElement('button')
+      tab.type = 'button'
+      tab.className = 'openlms-ext-tab'
+      tab.setAttribute('role', 'tab')
+      tab.setAttribute('data-openlms-extension', id)
+      tab.textContent = SETTINGS[id].label
+      tab.addEventListener('click', function () {
+        showTab(id)
+      })
+      tablist.appendChild(tab)
+    })
+    tablist.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      var buttons = [].slice.call(tablist.children)
+      var i = buttons.indexOf(document.activeElement)
+      if (i < 0) return
+      var next =
+        buttons[(i + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length]
+      next.focus()
+      next.click()
+    })
+
     var frame = document.createElement('iframe')
     frame.className = 'openlms-ext-frame'
-    frame.title = settings.label + ' settings'
-    frame.src = ext(ns).base + settings.page
 
     panel.appendChild(bar)
+    panel.appendChild(tablist)
     panel.appendChild(frame)
     overlay.appendChild(panel)
     overlay.addEventListener('click', function (event) {
@@ -424,38 +493,29 @@
     })
     document.addEventListener('keydown', onKeydown, true)
     document.body.appendChild(overlay)
+    showTab(ns)
     close.focus()
   }
 
-  var ICONS = {
-    bettercanvas:
-      '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 2.5 2.5 0 0 0 1.8-4.2 1 1 0 0 1 .7-1.7H17a5 5 0 0 0 5-5C22 6.1 17.5 2 12 2Zm-5.5 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg>',
-    'tasks-for-canvas':
-      '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-dasharray="42 15" stroke-linecap="round"/><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="m8.5 12 2.5 2.5 4.5-5"/></svg>',
-  }
-
-  function addNavigationButtons() {
+  // Fallback entry point in Canvas's own navigation. The OpenLMS sidebar
+  // (campus.js) replaces that navigation on wide screens and has its own
+  // Customize button, so this one only shows on narrow windows.
+  function addNavigationButton() {
     var menu = document.getElementById('menu')
-    if (!menu || menu.querySelector('.openlms-ext-nav')) return
-    Object.keys(SETTINGS).forEach(function (ns) {
-      if (!extensions[ns]) return
-      var item = document.createElement('li')
-      item.className = 'ic-app-header__menu-list-item openlms-ext-nav'
-      var button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'ic-app-header__menu-list-link'
-      button.setAttribute('data-openlms-extension', ns)
-      button.innerHTML =
-        '<div class="menu-item-icon-container" aria-hidden="true">' +
-        ICONS[ns] +
-        '</div><div class="menu-item__text"></div>'
-      button.querySelector('.menu-item__text').textContent = SETTINGS[ns].label
-      button.addEventListener('click', function () {
-        openSettings(ns)
-      })
-      item.appendChild(button)
-      menu.appendChild(item)
+    if (!menu || menu.querySelector('.openlms-ext-nav') || !available().length) return
+    var item = document.createElement('li')
+    item.className = 'ic-app-header__menu-list-item openlms-ext-nav'
+    var button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'ic-app-header__menu-list-link'
+    button.setAttribute('data-openlms-customize', '')
+    button.innerHTML =
+      '<div class="menu-item-icon-container" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 2.5 2.5 0 0 0 1.8-4.2 1 1 0 0 1 .7-1.7H17a5 5 0 0 0 5-5C22 6.1 17.5 2 12 2Zm-5.5 10a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z"/></svg></div><div class="menu-item__text">Customize</div>'
+    button.addEventListener('click', function () {
+      openSettings()
     })
+    item.appendChild(button)
+    menu.appendChild(item)
   }
 
   var OpenLMSExtensions = {
@@ -498,9 +558,9 @@
       true,
     )
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', addNavigationButtons)
+      document.addEventListener('DOMContentLoaded', addNavigationButton)
     } else {
-      addNavigationButtons()
+      addNavigationButton()
     }
   }
 })()

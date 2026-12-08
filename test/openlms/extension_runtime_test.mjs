@@ -123,7 +123,8 @@ test('install hooks run once per version, after OpenLMS defaults, before content
   const sync = await chrome.storage.sync.get(null)
   assert.equal(sync.dark_mode, false, 'OpenLMS default wins over the extension default')
   same(sync.custom_domain, ['http://127.0.0.1:3939'])
-  assert.equal(sync.gpa_calc, false)
+  assert.equal(sync.gpa_calc, true, 'OpenLMS turns the GPA calculator on')
+  assert.equal(sync.new_install, false, 'no settings popup on first launch')
   assert.equal(chrome.i18n.getMessage('due'), 'Due')
   // registering again (next page load) with the same version does not re-run
   chrome.runtime.onInstalled.addListener(d => reasons.push(d.reason))
@@ -153,7 +154,8 @@ test('settings page messages reach the Canvas page listeners', async () => {
 })
 
 test('generated wrappers give each extension its own chrome object', t => {
-  if (!existsSync(new URL('VERSIONS', root))) return t.skip('run script/openlms/build-extensions first')
+  if (!existsSync(new URL('VERSIONS', root)))
+    return t.skip('run script/openlms/build-extensions first')
   for (const file of [
     'bettercanvas/js/openlms-content.js',
     'tasks-for-canvas/openlms-content.js',

@@ -4,6 +4,7 @@
  *
  * - Tasks for Canvas mounts next to Canvas's classic To Do sidebar. The widget
  *   dashboard has none, so give it the same anchor in the right column.
+ * - Tasks for Canvas follows whichever dark theme the page has.
  * - Better Canvas dark mode restyles classic Canvas pages; the widget dashboard
  *   has its own dark theme. Whenever Better Canvas dark mode changes (on any
  *   page), switch that theme to match. The dashboard's own theme toggle still
@@ -13,7 +14,55 @@
   'use strict'
   var env = window.ENV || {}
   var isWidgetDashboard = !!(env.PREFERENCES && 'widget_dashboard_config' in env.PREFERENCES)
-  if (!isWidgetDashboard || window.top !== window || !window.OpenLMSExtensions) return
+  if (window.top !== window || !window.OpenLMSExtensions) return
+
+  // Tasks for Canvas has its own dark mode setting; keep it on whenever the
+  // page around it is dark (the widget dashboard theme or Better Canvas dark
+  // mode) so its text stays readable. Runs before its content script reads it.
+  var tasks = window.OpenLMSExtensions.chrome('tasks-for-canvas')
+  function matchTasksTheme(dark) {
+    tasks.storage.sync.get(['dark_mode'], function (result) {
+      if (!!result.dark_mode !== !!dark) tasks.storage.sync.set({dark_mode: !!dark})
+    })
+  }
+  // Better Canvas builds its course list (used by the GPA calculator and card
+  // settings) when its settings popup opens. OpenLMS doesn't pop that open on
+  // first launch, so ask its content script for the same refresh while the
+  // list is empty.
+  var bettercanvas = window.OpenLMSExtensions.chrome('bettercanvas')
+  bettercanvas.storage.sync.get(['custom_cards'], function (result) {
+    var cards = result.custom_cards
+    if (!cards || !Object.keys(cards).length) {
+      window.OpenLMSExtensions.deliver('bettercanvas', {message: 'getCards'})
+    }
+  })
+
+  if (isWidgetDashboard) {
+    matchTasksTheme(!!env.WIDGET_DASHBOARD_DARK_MODE)
+  } else {
+    bettercanvas.storage.sync.get(['dark_mode'], function (result) {
+      matchTasksTheme(!!result.dark_mode)
+    })
+  }
+
+  // Tasks for Canvas reads its options once, on load ("Reload Canvas to see
+  // changes"). Reload for it when the Customize drawer closes after a change.
+  // `storage` events only fire for writes from other documents, i.e. the
+  // settings page in the drawer, not Tasks for Canvas saving its own state here.
+  var tasksChanged = false
+  window.addEventListener('storage', function (event) {
+    if (
+      event.key === 'openlms.ext.tasks-for-canvas.sync' &&
+      window.OpenLMSExtensions.isSettingsOpen()
+    ) {
+      tasksChanged = true
+    }
+  })
+  document.addEventListener('openlms-ext-settings-closed', function () {
+    if (tasksChanged && document.querySelector('[id^="tfc-wall"]')) window.location.reload()
+  })
+
+  if (!isWidgetDashboard) return
 
   var rightSide = document.getElementById('right-side')
   if (rightSide && !rightSide.querySelector('.Sidebar__TodoListContainer')) {
@@ -23,7 +72,9 @@
     document.body.classList.add('with-right-side')
   }
 
-  var darkModeAvailable = !!(env.DASHBOARD_FEATURES && env.DASHBOARD_FEATURES.widget_dashboard_dark_mode)
+  var darkModeAvailable = !!(
+    env.DASHBOARD_FEATURES && env.DASHBOARD_FEATURES.widget_dashboard_dark_mode
+  )
   if (!darkModeAvailable) return
   var chrome = window.OpenLMSExtensions.chrome('bettercanvas')
   var widgetDark = !!env.WIDGET_DASHBOARD_DARK_MODE
@@ -67,7 +118,10 @@
     fetch('/api/v1/users/self/settings', {
       method: 'PUT',
       credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken()},
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': csrfToken(),
+      },
       body: JSON.stringify({widget_dashboard_dark_mode: dark}),
     })
       .then(function (response) {

@@ -13,7 +13,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 BETTERCANVAS_REPO=https://github.com/ksucpea/bettercanvas.git
-BETTERCANVAS_REF=c7d8bad4e6c2c10589f07e4497e0080a8cc2825a # v5.12.6 (AGPL-3.0)
+# v5.12.6 release commit, MIT licensed. Later upstream commits only swap the
+# LICENSE/README to AGPL with extra terms; the code is identical.
+BETTERCANVAS_REF=f8741f335a49f70e922792ff9ec3b78b0b0d6860 # v5.12.6 (MIT)
 TASKS_REPO=https://github.com/jtcheng26/canvas-task-extension.git
 TASKS_REF=774a0fceb6ddc6ec39f2297028c4918adae95a17 # v1.4.0 (MIT)
 
@@ -113,7 +115,7 @@ grep -q 'src="options.bundle.js"' "$TFC_OUT/options.html" || { echo "options.htm
 grep -q 'data-extension="tasks-for-canvas"' "$TFC_OUT/options.html" || { echo "options.html <head> not found" >&2; exit 1; }
 
 cat > "$OUT/VERSIONS" <<EOF
-bettercanvas      $BC_VERSION  $BETTERCANVAS_REPO@$BETTERCANVAS_REF  AGPL-3.0
+bettercanvas      $BC_VERSION  $BETTERCANVAS_REPO@$BETTERCANVAS_REF  MIT
 tasks-for-canvas  $TFC_VERSION  $TASKS_REPO@$TASKS_REF  MIT
 EOF
 echo "[openlms] installed into $OUT"
