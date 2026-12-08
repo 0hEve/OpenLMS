@@ -18,6 +18,7 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 
 import { ensureDir, writePrivateFile } from "../../config.mjs";
+import { harnessEnv } from "../../harness-env.mjs";
 import { canRead, canWrite, canonicalPath, isInside } from "../../sandbox.mjs";
 import { toolchainReadRoots } from "../codex/codex-provider.mjs";
 import { ClaudeLoginController, claudeAuthStatus } from "./claude-login.mjs";
@@ -146,7 +147,7 @@ export class ClaudeProvider {
   }
 
   env({ forCli = false } = {}) {
-    const env = { ...process.env };
+    const env = harnessEnv();
     // Never let a stray shell key silently bill a different account.
     delete env.ANTHROPIC_API_KEY;
     delete env.CLAUDE_CODE_OAUTH_TOKEN;

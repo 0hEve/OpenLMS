@@ -14,6 +14,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { ensureDir } from "../../config.mjs";
+import { harnessEnv } from "../../harness-env.mjs";
 import { canonicalPath, isInside } from "../../sandbox.mjs";
 import { CodexAppServerClient } from "./rpc-client.mjs";
 
@@ -111,7 +112,7 @@ export class CodexProvider {
 
   env() {
     ensureDir(this.config.codexHome);
-    return { ...process.env, CODEX_HOME: this.config.codexHome };
+    return { ...harnessEnv(), CODEX_HOME: this.config.codexHome };
   }
 
   /** Start (or reuse) the shared app-server and finish the initialize handshake. */

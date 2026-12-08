@@ -164,3 +164,23 @@ test("toolchain roots never open the home folder or the whole disk", () => {
   const settings = claudeSandboxSettings(buildSandboxPolicy({ workspace: f.workspace }, { facultyRoot: f.facultyRoot, home: f.home }), roots);
   assert.ok(!settings.filesystem.allowRead.includes(f.home));
 });
+
+test("agents never inherit the install's secrets or database settings", async () => {
+  const { harnessEnv } = await import("../src/harness-env.mjs");
+  const { ClaudeProvider } = await import("../src/providers/claude/claude-provider.mjs");
+  const { CodexProvider } = await import("../src/providers/codex/codex-provider.mjs");
+  const secrets = { OPENLMS_ENCRYPTION_KEY: "e", OPENLMS_JWT_KEY: "j", OPENLMS_ADMIN_PASSWORD: "p", PGPASSWORD: "pg", DATABASE_URL: "postgres://x" };
+  const saved = { ...process.env };
+  Object.assign(process.env, secrets);
+  try {
+    assert.deepEqual(harnessEnv({ ...secrets, HOME: "/h", PATH: "/bin" }), { HOME: "/h", PATH: "/bin" });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-env-"));
+    const config = { agentsHome: root, secretsDir: root, codexHome: path.join(root, "codex"), codexBinary: "codex" };
+    for (const env of [new ClaudeProvider(config).env(), new CodexProvider(config).env()]) {
+      for (const key of Object.keys(secrets)) assert.equal(env[key], undefined, key);
+      assert.equal(env.PATH, process.env.PATH);
+    }
+  } finally {
+    for (const key of Object.keys(secrets)) if (!(key in saved)) delete process.env[key];
+  }
+});
