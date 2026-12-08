@@ -83,22 +83,49 @@ export class Run extends EventEmitter {
   }
 }
 
+class Pool {
+  constructor(limit) {
+    this.limit = Math.max(1, limit);
+    this.active = 0;
+    this.waiters = [];
+  }
+
+  acquire() {
+    if (this.active < this.limit) {
+      this.active += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  release() {
+    const next = this.waiters.shift();
+    if (next) next();
+    else this.active = Math.max(0, this.active - 1);
+  }
+}
+
 export class RunRegistry {
-  constructor({ runsDir, log = () => {} }) {
+  constructor({ runsDir, maxConcurrent = 3, maxConsultConcurrent = 3, log = () => {} }) {
     this.runsDir = ensureDir(runsDir);
     this.runs = new Map();
     this.lanes = new Map();
+    this.workPool = new Pool(maxConcurrent);
+    this.consultPool = new Pool(maxConsultConcurrent);
     this.log = log;
   }
 
   /**
    * Queue a run. Runs that share a lane (one course) run one after another, so
    * a course agent never races itself over the same workspace and memory.
+   * Consult runs use a separate concurrency pool so they can never deadlock
+   * behind work turns waiting on them.
    * @param {object} meta
    * @param {(run: Run) => Promise<{status: string, error?: string|null, sessionId?: string|null, result?: string}>} execute
    */
   start(meta, execute) {
     const run = new Run({ ...meta, transcriptDir: this.runsDir });
+    const pool = meta.pool === "consult" ? this.consultPool : this.workPool;
     this.runs.set(run.id, run);
     const previous = (run.lane && this.lanes.get(run.lane)) || Promise.resolve();
     const job = previous
@@ -108,15 +135,24 @@ export class RunRegistry {
           this.finish(run, { status: "cancelled" });
           return;
         }
-        run.status = "running";
-        run.startedAt = new Date().toISOString();
-        run.emit({ type: "status", status: "running" });
+        await pool.acquire();
         try {
-          const outcome = await execute(run);
-          this.finish(run, outcome);
-        } catch (error) {
-          this.log(`[runs] ${run.id} failed: ${error.stack || error.message}`);
-          this.finish(run, { status: "failed", error: error.message });
+          if (run.cancelRequested) {
+            this.finish(run, { status: "cancelled" });
+            return;
+          }
+          run.status = "running";
+          run.startedAt = new Date().toISOString();
+          run.emit({ type: "status", status: "running" });
+          try {
+            const outcome = await execute(run);
+            this.finish(run, outcome);
+          } catch (error) {
+            this.log(`[runs] ${run.id} failed: ${error.stack || error.message}`);
+            this.finish(run, { status: "failed", error: error.message });
+          }
+        } finally {
+          pool.release();
         }
       });
     if (run.lane) {
@@ -127,6 +163,16 @@ export class RunRegistry {
     }
     this.prune();
     return run;
+  }
+
+  laneState(lane) {
+    let queued = false;
+    for (const run of this.runs.values()) {
+      if (run.lane !== lane || run.finished) continue;
+      if (run.status === "running") return "working";
+      if (run.status === "queued") queued = true;
+    }
+    return queued ? "queued" : "idle";
   }
 
   finish(run, outcome) {

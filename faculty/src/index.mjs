@@ -15,9 +15,12 @@ export {
   DEFAULT_MCP_BINARY,
   ensureStudentWorkspace,
   listCourseWorkspaces,
+  listDepartments,
   loadCourseWorkspace,
+  normalizeDepartment,
   normalizeWeeklyAvailability,
   provisionCourseWorkspace,
+  provisionDepartment,
   provisionFacultyRoot,
   registerArtifactSource,
   resolveFacultyRoot,
@@ -25,6 +28,13 @@ export {
   slugify,
   updateCourseMetadata,
 } from "./workspace.mjs";
+
+export {
+  DEFAULT_SKILLS_ROOT,
+  formatSkillsIndex,
+  listFacultySkills,
+  parseSkillFrontmatter,
+} from "./skills.mjs";
 
 export {
   MAX_MEMORY_BYTES,

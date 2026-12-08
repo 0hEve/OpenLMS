@@ -92,14 +92,21 @@ export function pathViolation(policy, toolName, input) {
 
 export function claudeSandboxSettings(policy, toolchain) {
   const home = canonicalPath(os.homedir());
+  const denyWrite = [
+    ...new Set([
+      ...policy.readRoots,
+      ...(policy.internalReadRoots || []),
+      ...(policy.mode === "consult" ? [policy.workspace] : []),
+    ]),
+  ];
   return {
     enabled: true,
     autoAllowBashIfSandboxed: true,
     allowUnsandboxedCommands: false,
     filesystem: {
       allowWrite: [...policy.writeRoots, policy.tmpdir],
-      // Material folders stay read only even for shell commands.
-      denyWrite: [...policy.readRoots],
+      // Material folders, internal read roots, and consult workspaces stay read only even for shell commands.
+      denyWrite,
       // Claude's sandbox denies by list, not by default, so also deny the
       // install wherever it lives (it may sit outside home) and other
       // volumes. allowRead reopens this run's folders and home toolchains.

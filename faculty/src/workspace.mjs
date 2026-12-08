@@ -21,6 +21,14 @@ export function slugify(input, fallback = "course") {
   return String(input || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || fallback;
 }
 
+export function normalizeDepartment(input) {
+  const rawName = typeof input === "string" ? input : input?.name || input?.slug || "";
+  const cleaned = String(rawName).trim().replace(/^department\s+of\s+/i, "").trim();
+  const name = cleaned || "General Studies";
+  const rawSlug = typeof input === "object" && input?.slug ? input.slug : name;
+  return { slug: slugify(rawSlug, "general"), name };
+}
+
 export function sanitizeId(input, label = "id") {
   const value = String(input ?? "").trim();
   if (!value || value === "." || value === ".." || !/^[a-zA-Z0-9._-]+$/.test(value)) {
@@ -159,18 +167,63 @@ function renderResourceMap(mountedSources, sourceUrls) {
   return `# Resource Map\n\n## Mounted Folders\n${folders}${urls}\n\n## Indexed Chapters & Missing Materials\n- _(Populate during course inception.)_\n`;
 }
 
+export function provisionDepartment(facultyRoot, department, { description = "" } = {}) {
+  const dept = normalizeDepartment(department);
+  const departmentsDir = path.join(facultyRoot, "departments");
+  const dir = path.join(departmentsDir, dept.slug);
+  ensureDir(departmentsDir);
+  ensureDir(dir);
+  const contextPath = path.join(dir, "CONTEXT.md");
+  writeIfMissing(
+    contextPath,
+    [
+      `# Department of ${dept.name}`,
+      "",
+      description.trim() || "Shared departmental conventions, notation, prerequisite map, and cross-course standards.",
+      "",
+      "## Conventions & Notation",
+      "- _(Maintained by the Dean of Faculty; read-only for courses in this department.)_",
+      "",
+      "## Course Sequence",
+      "- _(Courses provisioned into this department appear here.)_",
+      "",
+    ].join("\n"),
+  );
+  return { ...dept, dir: resolveCanonicalPath(dir), contextPath: resolveCanonicalPath(contextPath) };
+}
+
+export function listDepartments(options = {}) {
+  const facultyRoot = resolveFacultyRoot(options);
+  const departmentsDir = path.join(facultyRoot, "departments");
+  if (!fs.existsSync(departmentsDir)) return [];
+  const out = [];
+  for (const entry of fs.readdirSync(departmentsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = path.join(departmentsDir, entry.name);
+    const contextPath = path.join(dir, "CONTEXT.md");
+    let name = entry.name;
+    if (fs.existsSync(contextPath)) {
+      const heading = fs.readFileSync(contextPath, "utf8").match(/^#\s+(?:Department of\s+)?(.+)$/m);
+      if (heading?.[1]) name = heading[1].trim();
+    }
+    out.push({ slug: entry.name, name, dir: resolveCanonicalPath(dir), contextPath: fs.existsSync(contextPath) ? resolveCanonicalPath(contextPath) : null });
+  }
+  return out.sort((a, b) => a.slug.localeCompare(b.slug));
+}
+
 export function provisionFacultyRoot(options = {}) {
   const facultyRoot = resolveFacultyRoot(options);
   const deanDir = path.join(facultyRoot, "dean");
+  const departmentsDir = path.join(facultyRoot, "departments");
   const coursesRoot = path.join(facultyRoot, "courses");
   const stateDir = path.join(facultyRoot, "state");
 
-  for (const dir of [facultyRoot, deanDir, path.join(deanDir, "students"), coursesRoot, stateDir]) ensureDir(dir);
+  for (const dir of [facultyRoot, deanDir, path.join(deanDir, "students"), departmentsDir, coursesRoot, stateDir]) ensureDir(dir);
 
   writeIfMissing(path.join(facultyRoot, ".gitignore"), FACULTY_GITIGNORE);
   writeIfMissing(
     path.join(deanDir, "MEMORY.md"),
-    `# Faculty Dean — Working Memory\n\n> Keep <= 150 lines. Updated by cross-course dreaming.\n\n## Cross-Course Load & Signals\n- _(Pending first dream.)_\n`,
+    `# Faculty Dean — Working Memory\n\n> Keep <= 150 lines. Updated by the Dean and cross-course dreaming.\n\n## Learner Profile & Goals\n- _(Updated as the Dean learns about the learner.)_\n\n## Cross-Course Load & Signals\n- _(Pending first course check-in.)_\n`,
   );
 
   const git = options.initGit === false ? { initialized: false, created: false } : tryInitGitRepo(facultyRoot);
@@ -178,12 +231,13 @@ export function provisionFacultyRoot(options = {}) {
 
   writeAtomic(
     path.join(deanDir, "AGENTS.md"),
-    `# OpenLMS Faculty Dean Workspace\n\n- **Writable:** \`${deanPolicy.workingDirectory}\`\n- **Read-only:** \`${deanPolicy.coursesRoot}\` (class memory & dreamed student profiles)\n- Keep \`MEMORY.md\` <= 150 lines and maintain cross-course profiles in \`students/<student_id>.md\`.\n`,
+    `# OpenLMS Faculty Dean Workspace\n\n- **Writable:** \`${deanPolicy.workingDirectory}\` and \`departments/\`\n- Keep \`MEMORY.md\` <= 150 lines and maintain cross-course profiles in \`students/<student_id>.md\`.\n`,
   );
 
   return {
     facultyRoot: resolveCanonicalPath(facultyRoot),
     deanDir: resolveCanonicalPath(deanDir),
+    departmentsDir: resolveCanonicalPath(departmentsDir),
     coursesRoot: resolveCanonicalPath(coursesRoot),
     stateDir: resolveCanonicalPath(stateDir),
     deanPolicy,
@@ -333,6 +387,10 @@ export function provisionCourseWorkspace({
   courseId,
   title = undefined,
   courseCode = undefined,
+  department = undefined,
+  goalId = undefined,
+  syllabusHours = undefined,
+  statusNote = undefined,
   studentIds = undefined,
   goal = undefined,
   learningPath = undefined,
@@ -360,6 +418,13 @@ export function provisionCourseWorkspace({
   }
 
   const resolvedCode = courseCode !== undefined ? courseCode : (existing.courseCode ?? "");
+  const resolvedDepartment = department !== undefined
+    ? normalizeDepartment(department)
+    : normalizeDepartment(existing.department || "General Studies");
+  provisionDepartment(root.facultyRoot, resolvedDepartment);
+  const resolvedGoalId = goalId !== undefined ? goalId : (existing.goalId ?? null);
+  const resolvedSyllabusHours = syllabusHours !== undefined ? syllabusHours : (existing.syllabusHours ?? null);
+  const resolvedStatusNote = statusNote !== undefined ? statusNote : (existing.statusNote ?? null);
   const resolvedGoal = goal !== undefined ? goal : (existing.goal ?? "");
   const resolvedPath = learningPath !== undefined ? learningPath : (existing.learningPath ?? null);
   const resolvedBuffer = bufferDays !== undefined ? bufferDays : (existing.bufferDays ?? 28);
@@ -434,6 +499,10 @@ export function provisionCourseWorkspace({
     directory: path.basename(courseDir),
     courseCode: resolvedCode,
     title: resolvedTitle,
+    department: resolvedDepartment,
+    goalId: resolvedGoalId,
+    syllabusHours: resolvedSyllabusHours,
+    statusNote: resolvedStatusNote,
     goal: resolvedGoal,
     learningPath: resolvedPath,
     weeklyAvailability: resolvedAvailability,
@@ -442,6 +511,7 @@ export function provisionCourseWorkspace({
     bufferDays: resolvedBuffer,
     provider: resolvedProvider,
     authoredThroughAt: existing.authoredThroughAt || null,
+    sessions: existing.sessions || {},
     sourceFolders: mountedSources.map((m) => m.targetPath),
     sourceUrls: resolvedUrls,
     libraryRoot: resolvedLibrary ? resolveCanonicalPath(resolvedLibrary) : null,
@@ -526,6 +596,8 @@ export function listCourseWorkspaces(options = {}) {
   const courses = [];
   for (const file of fs.readdirSync(stateDir, { withFileTypes: true })) {
     if (!file.isFile() || !file.name.endsWith(".json")) continue;
+    const raw = readMetadata(path.join(stateDir, file.name));
+    if (!raw?.courseId) continue;
     const saved = findCourse({ stateDir, coursesRoot }, path.basename(file.name, ".json"));
     if (saved.metadata) courses.push({ ...saved.metadata, courseDir: saved.courseDir });
   }

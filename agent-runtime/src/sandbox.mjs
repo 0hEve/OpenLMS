@@ -72,8 +72,8 @@ export function tooBroad(dir, home, { tmpdir = os.tmpdir() } = {}) {
 
 /**
  * Validate and normalise a run's filesystem policy.
- * @param {{workspace: string, readRoots?: string[], writeRoots?: string[]}} input
- * @param {{facultyRoot: string, home?: string}} config
+ * @param {{workspace: string, readRoots?: string[], writeRoots?: string[], internalReadRoots?: string[], mode?: "work"|"consult"}} input
+ * @param {{facultyRoot: string, home?: string, openlmsHome?: string}} config
  */
 export function buildSandboxPolicy(input, config) {
   const home = canonicalPath(config.home || os.homedir());
@@ -81,6 +81,7 @@ export function buildSandboxPolicy(input, config) {
   const facultyRoot = canonicalPath(config.facultyRoot);
   // OPENLMS_HOME holds tokens, secrets and every course; never a material folder.
   const openlmsHome = canonicalPath(config.openlmsHome || path.dirname(facultyRoot));
+  const mode = input?.mode === "consult" ? "consult" : "work";
 
   if (!input?.workspace || typeof input.workspace !== "string" || !path.isAbsolute(input.workspace)) {
     throw new SandboxError("workspace must be an absolute path");
@@ -89,7 +90,8 @@ export function buildSandboxPolicy(input, config) {
   if (!isInside(workspace, facultyRoot) || workspace === facultyRoot) {
     throw new SandboxError(`workspace must be a folder inside ${facultyRoot}`);
   }
-  fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  if (mode === "work") fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
+  else if (!fs.existsSync(workspace)) fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
 
   const readRoots = [];
   for (const raw of input.readRoots || []) {
@@ -117,27 +119,68 @@ export function buildSandboxPolicy(input, config) {
     if (!readRoots.includes(dir)) readRoots.push(dir);
   }
 
-  const writeRoots = [workspace];
-  for (const raw of input.writeRoots || []) {
+  // Trusted runtime-only read roots (departments/<slug>/, repo skillsRoot).
+  // Never allowed to touch courses/, state/, dean/, or broad system/home paths.
+  const forbiddenInternal = [
+    path.join(facultyRoot, "courses"),
+    path.join(facultyRoot, "state"),
+    path.join(facultyRoot, "dean"),
+  ];
+  const internalReadRoots = [];
+  for (const raw of input.internalReadRoots || []) {
     if (typeof raw !== "string" || !path.isAbsolute(raw)) {
-      throw new SandboxError(`write folder must be an absolute path: ${raw}`);
+      throw new SandboxError(`internal read root must be an absolute path: ${raw}`);
     }
     const dir = canonicalPath(raw);
-    if (!isInside(dir, facultyRoot) || dir === facultyRoot) {
-      throw new SandboxError(`extra write folders must be inside ${facultyRoot}`);
+    let stat;
+    try {
+      stat = fs.statSync(dir);
+    } catch {
+      throw new SandboxError(`internal read root does not exist: ${raw}`);
     }
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    if (!writeRoots.includes(dir)) writeRoots.push(dir);
+    if (!stat.isDirectory()) throw new SandboxError(`internal read root is not a folder: ${raw}`);
+    if (
+      tooBroad(dir, home) ||
+      dir === facultyRoot ||
+      dir === openlmsHome ||
+      isInside(openlmsHome, dir) ||
+      isInside(facultyRoot, dir) ||
+      forbiddenInternal.some((bad) => isInside(dir, bad) || isInside(bad, dir)) ||
+      (isInside(dir, openlmsHome) && !isInside(dir, path.join(facultyRoot, "departments")))
+    ) {
+      throw new SandboxError(`internal read root is not permitted: ${raw}`);
+    }
+    if (!internalReadRoots.includes(dir)) internalReadRoots.push(dir);
   }
 
+  const writeRoots = [];
+  if (mode === "work") {
+    writeRoots.push(workspace);
+    for (const raw of input.writeRoots || []) {
+      if (typeof raw !== "string" || !path.isAbsolute(raw)) {
+        throw new SandboxError(`write folder must be an absolute path: ${raw}`);
+      }
+      const dir = canonicalPath(raw);
+      if (!isInside(dir, facultyRoot) || dir === facultyRoot) {
+        throw new SandboxError(`extra write folders must be inside ${facultyRoot}`);
+      }
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      if (!writeRoots.includes(dir)) writeRoots.push(dir);
+    }
+  }
+
+  const readable = [...new Set([workspace, ...writeRoots, ...readRoots, ...internalReadRoots])];
+
   return Object.freeze({
+    mode,
     workspace,
     // The install (tokens, secrets.env, every course); shells must not read it.
     openlmsHome,
     readRoots: Object.freeze(readRoots),
+    internalReadRoots: Object.freeze(internalReadRoots),
     writeRoots: Object.freeze(writeRoots),
-    // Everything an agent may read: its own folders plus the materials.
-    readable: Object.freeze([...writeRoots, ...readRoots]),
+    // Everything an agent may read: its own folders plus materials and internal read roots.
+    readable: Object.freeze(readable),
     // Shell commands (LaTeX, Python) may use the system temp dir; file tools may not.
     tmpdir: canonicalPath(os.tmpdir()),
   });

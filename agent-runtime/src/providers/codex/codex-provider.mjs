@@ -74,7 +74,7 @@ export function toolchainReadRoots(binaries, env = process.env) {
 export function codexRunConfig({ policy, mcpServer, toolchain, network = false }) {
   const filesystem = { ":minimal": "read", ":tmpdir": "write" };
   for (const root of toolchain) filesystem[root] = "read";
-  for (const root of policy.readRoots) filesystem[root] = "read";
+  for (const root of policy.readable) filesystem[root] = "read";
   for (const root of policy.writeRoots) filesystem[root] = "write";
   return {
     default_permissions: PROFILE_ID,

@@ -1,0 +1,20 @@
+---
+name: change-requests
+description: Evaluate learner requests to speed up, slow down, shift schedules, or change a course's curriculum.
+audience: dean
+---
+
+# Schedule & Curriculum Change Requests
+
+Use this playbook when the learner asks to adjust their schedule, pace, difficulty, or course list.
+
+## Steps
+1. **Assess merit pedagogically:**
+   - Check the learner's actual mastery and progress first (read-only Canvas tools + `faculty_roster()`).
+   - Consult the affected course professor(s) via `faculty_coordinate({ bot: "course-<id>", mode: "consult", message: "..." })` before making major curriculum or pacing calls.
+2. **Weekly availability changes:**
+   - If the learner wants to change their weekly study hours, offer `office_hours_ask(kind: "availability")` (or let them confirm the new schedule). Projected completion recalculates automatically.
+3. **Pace or course adjustments:**
+   - Update `pace` (0.5–2.0) or course `path` via `office_hours_update_plan` when warranted.
+   - Delegate concrete course edits (shifting dates via `shift_course_dates`, adding remediation/enrichment modules, revising assignments) to the relevant course professor via `faculty_coordinate({ bot: "course-<id>", mode: "work", message: "...", done_when: "..." })`.
+   - Explain clearly to the learner what you decided and what the course professor is updating.

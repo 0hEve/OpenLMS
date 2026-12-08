@@ -4,7 +4,19 @@
 import { canRead, canonicalPath } from "./sandbox.mjs";
 import path from "node:path";
 
-const LOCAL_PATH_ARGS = { upload_file: ["file_path"] };
+const LOCAL_PATH_ARGS = {
+  upload_file: ["file_path"],
+  faculty_open_course: ["materials"],
+};
+
+function checkPath(policy, name, key, rawValue) {
+  if (typeof rawValue !== "string" || !canRead(policy, rawValue)) {
+    return {
+      error: `${name}: ${key} is outside your workspace and material folders: ${rawValue}`,
+    };
+  }
+  return { pinned: canonicalPath(path.resolve(policy.workspace, rawValue)) };
+}
 
 /**
  * Check one client -> server JSON-RPC message.
@@ -20,21 +32,37 @@ export function guardMessage(policy, message) {
 
   const checked = { ...args };
   for (const key of keys) {
-    if (args[key] === undefined || args[key] === null || args[key] === "") continue;
-    if (typeof args[key] !== "string" || !canRead(policy, args[key])) {
-      return {
-        reply: {
-          jsonrpc: "2.0",
-          id: message.id,
-          result: {
-            isError: true,
-            content: [{ type: "text", text: `${name}: ${key} is outside your workspace and material folders: ${args[key]}` }],
+    const val = args[key];
+    if (val === undefined || val === null || val === "") continue;
+    if (Array.isArray(val)) {
+      const pinnedList = [];
+      for (const item of val) {
+        const res = checkPath(policy, name, key, item);
+        if (res.error) {
+          return {
+            reply: {
+              jsonrpc: "2.0",
+              id: message.id,
+              result: { isError: true, content: [{ type: "text", text: res.error }] },
+            },
+          };
+        }
+        pinnedList.push(res.pinned);
+      }
+      checked[key] = pinnedList;
+    } else {
+      const res = checkPath(policy, name, key, val);
+      if (res.error) {
+        return {
+          reply: {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { isError: true, content: [{ type: "text", text: res.error }] },
           },
-        },
-      };
+        };
+      }
+      checked[key] = res.pinned;
     }
-    // Pin the path the check approved, so a later symlink swap cannot redirect it.
-    checked[key] = canonicalPath(path.resolve(policy.workspace, args[key]));
   }
   return { forward: { ...message, params: { ...message.params, arguments: checked } } };
 }
