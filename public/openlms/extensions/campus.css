@@ -643,25 +643,48 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   box-shadow: 0 16px 40px rgba(16, 24, 40, 0.18);
 }
 .olc-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 12px 14px 8px;
   font-weight: 800;
+}
+.olc-clear-all {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--olc-accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.olc-clear-all:hover {
+  background: var(--olc-card-soft);
 }
 .olc-activity {
   margin: 0;
   padding: 0 6px 6px;
   list-style: none;
 }
+.olc-activity li:not(.olc-empty) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+.olc-activity li:not(.olc-empty):hover {
+  background: var(--olc-card-soft);
+}
 .olc-activity a {
   display: grid;
+  flex: 1;
   grid-template-columns: 1fr auto;
   gap: 2px 8px;
+  min-width: 0;
   padding: 8px;
-  border-radius: 8px;
   color: inherit !important;
   text-decoration: none !important;
-}
-.olc-activity a:hover {
-  background: var(--olc-card-soft);
 }
 .olc-activity-type {
   color: var(--olc-card-muted);
@@ -682,14 +705,51 @@ html.openlms-campus-dark.openlms-widget-dashboard body {
   font-weight: 600;
   line-height: 1.35;
 }
-.olc-activity .is-unread .olc-activity-title::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin: 0 6px 1px 0;
+/* No type label: the title sits beside the date. */
+.olc-activity-title:first-child {
+  grid-row: 1;
+  grid-column: 1;
+}
+/* Read notifications sink below the unread ones and fade. */
+.olc-activity .is-read a {
+  opacity: 0.55;
+}
+/* The circle at the end of each row: hollow while unread, filled gray once
+   read. Clicking it toggles the read state. */
+.olc-read {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
-  background: var(--olc-accent);
+  background: none;
+  cursor: pointer;
+}
+.olc-read::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border: 1.5px solid var(--olc-card-muted);
+  border-radius: 50%;
+}
+.olc-read:hover::before,
+.olc-read:focus-visible::before {
+  border-color: var(--olc-card-text);
+}
+.olc-activity .is-read .olc-read::before {
+  border-color: var(--olc-card-muted);
+  background: var(--olc-card-muted);
+  opacity: 0.6;
+}
+.olc-activity .is-read .olc-read:hover::before,
+.olc-activity .is-read .olc-read:focus-visible::before {
+  opacity: 1;
+}
+.olc-read:disabled {
+  cursor: default;
 }
 #openlms-rail .olc-empty {
   padding: 10px 8px;

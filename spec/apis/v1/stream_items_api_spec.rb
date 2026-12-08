@@ -1100,6 +1100,37 @@ describe UsersController, type: :request do
       expect(json).to eq({ "hidden" => true })
     end
 
+    it "marks a stream item read and unread" do
+      discussion_topic_model
+      item = StreamItem.last
+      instance = @user.stream_item_instances.find_by(stream_item_id: item.id)
+      instance.update_attribute(:workflow_state, "unread")
+
+      json = api_call(:put,
+                      "/api/v1/users/self/activity_stream/#{item.id}/read",
+                      { action: "mark_stream_item_read", controller: "users", format: "json", id: item.id.to_param })
+      expect(json).to eq({ "read_state" => true })
+      expect(instance.reload).to be_read
+
+      json = api_call(:delete,
+                      "/api/v1/users/self/activity_stream/#{item.id}/read",
+                      { action: "mark_stream_item_unread", controller: "users", format: "json", id: item.id.to_param })
+      expect(json).to eq({ "read_state" => false })
+      expect(instance.reload).to be_unread
+    end
+
+    it "returns not found for another user's stream item" do
+      discussion_topic_model
+      item = StreamItem.last
+      user_factory
+      api_call(:put,
+               "/api/v1/users/self/activity_stream/#{item.id}/read",
+               { action: "mark_stream_item_read", controller: "users", format: "json", id: item.id.to_param },
+               {},
+               {},
+               { expected_status: 404 })
+    end
+
     it "hides all of the stream items" do
       3.times do |n|
         dt = discussion_topic_model title: "Test #{n}"

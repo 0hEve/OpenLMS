@@ -938,13 +938,15 @@
   var ACTIVITY_LABELS = {
     Announcement: 'Announcement',
     Conversation: 'Message',
-    Message: 'Notification',
     Submission: 'Feedback',
     DiscussionTopic: 'Discussion',
     DiscussionEntry: 'Discussion',
     AssessmentRequest: 'Peer review',
   }
 
+  // The bell's count is the unread total of the learner's activity stream.
+  // Each notification's circle marks it read (or unread again); Clear all
+  // hides the whole stream.
   function notificationsButton() {
     var count = h('span', {class: 'olc-count', text: '0'})
     var popover = h('div', {
@@ -965,7 +967,7 @@
           var open = popover.hidden
           popover.hidden = !open
           button.setAttribute('aria-expanded', String(open))
-          if (open && !popover.childElementCount) loadActivity(popover)
+          if (open && !popover.childElementCount) loadActivity(popover, refreshCount)
         },
       },
       [
@@ -980,55 +982,143 @@
         button.setAttribute('aria-expanded', 'false')
       }
     })
-    api('/api/v1/users/self/activity_stream/summary')
-      .then(function (summary) {
-        var unread = summary.reduce(function (sum, row) {
-          return sum + (row.unread_count || 0)
-        }, 0)
-        count.textContent = unread > 99 ? '99+' : String(unread)
-        button.classList.toggle('has-unread', unread > 0)
-      })
-      .catch(function () {})
+    function refreshCount() {
+      api('/api/v1/users/self/activity_stream/summary')
+        .then(function (summary) {
+          var unread = summary.reduce(function (sum, row) {
+            return sum + (row.unread_count || 0)
+          }, 0)
+          count.textContent = unread > 99 ? '99+' : String(unread)
+          button.classList.toggle('has-unread', unread > 0)
+        })
+        .catch(function () {})
+    }
+    refreshCount()
     return h('div', {class: 'olc-bell-wrap'}, [button, popover])
   }
 
-  function loadActivity(popover) {
-    popover.appendChild(h('div', {class: 'olc-popover-head', text: 'Notifications'}))
+  // Unread notifications first, then read ones; each group newest first by
+  // when the notification arrived, not when it was marked read.
+  function sortActivity(items) {
+    function newestFirst(a, b) {
+      return new Date(b.created_at) - new Date(a.created_at)
+    }
+    var unread = items.filter(function (item) {
+      return item.read_state === false
+    })
+    var read = items.filter(function (item) {
+      return item.read_state !== false
+    })
+    return unread.sort(newestFirst).concat(read.sort(newestFirst))
+  }
+
+  // Every page of the stream: the bell counts unread items of any age, so
+  // the list has to hold them all or some could never be marked read.
+  function loadAllActivity(page, items) {
+    return api('/api/v1/users/self/activity_stream?per_page=100&page=' + page).then(
+      function (batch) {
+        items = items.concat(batch)
+        return batch.length < 100 || page >= 10 ? items : loadAllActivity(page + 1, items)
+      },
+    )
+  }
+
+  function loadActivity(popover, onChange) {
+    popover.textContent = ''
+    var items = []
     var list = h('ul', {class: 'olc-activity'}, [h('li', {class: 'olc-empty', text: 'Loading…'})])
+    var clearAll = h('button', {
+      type: 'button',
+      class: 'olc-clear-all',
+      text: 'Clear all',
+      hidden: true,
+      onclick: function () {
+        clearAll.disabled = true
+        api('/api/v1/users/self/activity_stream', {method: 'DELETE'})
+          .then(function () {
+            loadActivity(popover, onChange)
+            onChange()
+          })
+          .catch(function () {
+            clearAll.disabled = false
+          })
+      },
+    })
+    popover.appendChild(
+      h('div', {class: 'olc-popover-head'}, [h('span', {text: 'Notifications'}), clearAll]),
+    )
     popover.appendChild(list)
-    api('/api/v1/users/self/activity_stream?per_page=8')
-      .then(function (items) {
-        list.textContent = ''
-        if (!items.length) {
-          list.appendChild(h('li', {class: 'olc-empty', text: "You're all caught up"}))
-          return
-        }
-        items.forEach(function (item) {
-          var when = item.updated_at || item.created_at
-          list.appendChild(
-            h('li', {class: item.read_state === false ? 'is-unread' : null}, [
-              h('a', {href: item.html_url || '#'}, [
-                h('span', {
-                  class: 'olc-activity-type',
-                  text: ACTIVITY_LABELS[item.type] || item.type,
-                }),
-                h('span', {
-                  class: 'olc-activity-title',
-                  text: item.title || item.message || 'Update',
-                }),
-                when
-                  ? h('span', {
-                      class: 'olc-activity-when',
-                      text: new Date(when).toLocaleDateString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                      }),
-                    })
-                  : null,
-              ]),
-            ]),
-          )
+
+    function toggleRead(item, control) {
+      var read = item.read_state === false
+      control.disabled = true
+      api('/api/v1/users/self/activity_stream/' + encodeURIComponent(item.id) + '/read', {
+        method: read ? 'PUT' : 'DELETE',
+      })
+        .then(function () {
+          item.read_state = read
+          render()
+          onChange()
         })
+        .catch(function () {
+          control.disabled = false
+        })
+    }
+
+    function row(item) {
+      var when = item.created_at
+      var title = item.title || item.message || 'Update'
+      var unread = item.read_state === false
+      var circle = h('button', {
+        type: 'button',
+        class: 'olc-read',
+        title: unread ? 'Mark as read' : 'Mark as unread',
+        'aria-label': (unread ? 'Mark as read: ' : 'Mark as unread: ') + title,
+        'aria-pressed': String(!unread),
+        onclick: function () {
+          toggleRead(item, circle)
+        },
+      })
+      return h('li', {class: unread ? 'is-unread' : 'is-read'}, [
+        h('a', {href: item.html_url || '#'}, [
+          // Plain notifications need no label; feedback, announcements etc. do.
+          item.type === 'Message'
+            ? null
+            : h('span', {
+                class: 'olc-activity-type',
+                text: ACTIVITY_LABELS[item.type] || item.type,
+              }),
+          h('span', {class: 'olc-activity-title', text: title}),
+          when
+            ? h('span', {
+                class: 'olc-activity-when',
+                text: new Date(when).toLocaleDateString(undefined, {
+                  month: 'short',
+                  day: 'numeric',
+                }),
+              })
+            : null,
+        ]),
+        circle,
+      ])
+    }
+
+    function render() {
+      list.textContent = ''
+      clearAll.hidden = !items.length
+      if (!items.length) {
+        list.appendChild(h('li', {class: 'olc-empty', text: "You're all caught up"}))
+        return
+      }
+      sortActivity(items).forEach(function (item) {
+        list.appendChild(row(item))
+      })
+    }
+
+    loadAllActivity(1, [])
+      .then(function (data) {
+        items = data
+        render()
       })
       .catch(function () {
         list.textContent = ''
@@ -1417,6 +1507,7 @@
 
   window.OpenLMSCampus = {
     streakFrom: streakFrom,
+    sortActivity: sortActivity,
     // Shared with the Grades page (grades.js).
     h: h,
     api: api,

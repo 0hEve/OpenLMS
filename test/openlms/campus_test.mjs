@@ -70,3 +70,17 @@ test('streak counts days since the last missed due date', () => {
   })
   assert.deepEqual(plain(campus.streakFrom([])), {days: 0, tracked: false})
 })
+
+test('notifications: unread first, each group newest first by arrival', () => {
+  const {campus} = loadCampus()
+  const items = [
+    {id: 1, read_state: true, created_at: '2026-12-01T00:00:00Z'},
+    {id: 2, read_state: false, created_at: '2026-12-02T00:00:00Z'},
+    {id: 3, read_state: true, created_at: '2026-12-05T00:00:00Z'},
+    {id: 4, read_state: false, created_at: '2026-12-04T00:00:00Z'},
+  ]
+  assert.deepEqual(
+    campus.sortActivity(items).map(item => item.id),
+    [4, 2, 3, 1],
+  )
+})

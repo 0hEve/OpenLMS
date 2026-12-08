@@ -1719,6 +1719,8 @@ CanvasRails::Application.routes.draw do
       get "users/activity_stream", action: :activity_stream # deprecated
       get "users/self/activity_stream/summary", action: :activity_stream_summary, as: "user_activity_stream_summary"
       delete "users/self/activity_stream/:id", action: "ignore_stream_item"
+      put "users/self/activity_stream/:id/read", action: "mark_stream_item_read"
+      delete "users/self/activity_stream/:id/read", action: "mark_stream_item_unread"
       delete "users/self/activity_stream", action: "ignore_all_stream_items"
 
       get "users/self/todo", action: :todo_items, as: "user_todo_list_items"
