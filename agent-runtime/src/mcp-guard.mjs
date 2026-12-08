@@ -74,16 +74,19 @@ export function guardMessage(policy, message) {
  * @returns {{forward: object|object[]|null, reply: object|object[]|null}}
  */
 export function guardLine(policy, parsed) {
+  // A notification (no id) is never answered, even when refused.
+  const isNotification = (message) => message?.id === undefined || message?.id === null;
   if (!Array.isArray(parsed)) {
     const { forward, reply } = guardMessage(policy, parsed);
-    return reply ? { forward: null, reply } : { forward, reply: null };
+    if (!reply) return { forward, reply: null };
+    return { forward: null, reply: isNotification(parsed) ? null : reply };
   }
   const results = parsed.map((message) => guardMessage(policy, message));
   if (!results.some((r) => r.reply)) return { forward: results.map((r) => r.forward), reply: null };
   const reply = parsed
     .map((message, i) => {
+      if (isNotification(message)) return null;
       if (results[i].reply) return results[i].reply;
-      if (message?.id === undefined || message?.id === null) return null; // a notification gets no answer
       return {
         jsonrpc: "2.0",
         id: message.id,
@@ -91,7 +94,7 @@ export function guardLine(policy, parsed) {
       };
     })
     .filter(Boolean);
-  return { forward: null, reply };
+  return { forward: null, reply: reply.length ? reply : null };
 }
 
 /** The env value a guarded MCP server reads its policy from. */

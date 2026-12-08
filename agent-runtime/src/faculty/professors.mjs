@@ -17,6 +17,8 @@ export class ProfessorError extends Error {
 }
 
 const EVENT_TYPE = /^[a-z]+(?:\.[a-z_]+)+$/;
+// Any sign a turn got going: then retrying it could do the same work twice.
+const WORK_EVENTS = new Set(["tool.started", "tool.completed", "files.changed", "message", "sandbox.denied"]);
 const text = (value, max) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
 
 const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolve) => run.once("finished", resolve)));
@@ -49,11 +51,13 @@ export function createProfessors({ config, runs, startRun, log = () => {} }) {
     await settled(run);
     // A saved session that no longer resumes fails the turn before it does anything, and is
     // forgotten (network.mjs). Run the event once more on a fresh session so it is not lost.
+    const didWork = run.events.some((e) => WORK_EVENTS.has(e.type));
     const resumeFailed =
       run.status === "failed" &&
+      !run.cancelRequested &&
       before[run.provider] &&
       !savedSessions(policy.courseId)[run.provider] &&
-      !run.events.some((e) => e.type === "tool.started");
+      !didWork;
     if (resumeFailed) {
       log(`[professors] course ${policy.courseId}: saved session did not resume, retrying fresh`);
       run = await start();

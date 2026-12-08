@@ -79,6 +79,9 @@ test("every call in a JSON-RPC batch is checked; a batch with a refused call is 
   const policy = buildSandboxPolicy({ workspace: path.join(facultyRoot, "courses", "course-1"), readRoots: [materials] }, { facultyRoot, home });
   const call = (id, name, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
+  const notificationsOnly = guardLine(policy, [{ jsonrpc: "2.0", method: "tools/call", params: { name: "upload_file", arguments: { course_id: 1, file_path: "/etc/passwd" } } }]);
+  assert.deepEqual(notificationsOnly, { forward: null, reply: null }, "refused notifications get no answer");
+
   const mixed = guardLine(policy, [
     call(1, "upload_file", { course_id: 1, file_path: path.join(home, "secret.token") }),
     call(2, "faculty_open_course", { course_id: 1, code: "X", title: "X", department: "X", materials: [home] }),
@@ -136,8 +139,24 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
   );
   const spec = openlmsMcpServer({ nodeBinary: process.execPath, mcpEntrypoint: stub, webUrl: "http://x", openlmsHome: home }, policy);
   const child = spawn(spec.command, spec.args, { env: spec.env, stdio: ["pipe", "pipe", "inherit"] });
-  const lines = readline.createInterface({ input: child.stdout });
-  const next = () => new Promise((resolve) => lines.once("line", (l) => resolve(JSON.parse(l))));
+  // Every output line is queued, so two lines arriving together are both seen.
+  const queue = [];
+  const waiters = [];
+  readline.createInterface({ input: child.stdout }).on("line", (l) => {
+    const msg = JSON.parse(l);
+    if (waiters.length) waiters.shift()(msg);
+    else queue.push(msg);
+  });
+  const next = () =>
+    queue.length
+      ? Promise.resolve(queue.shift())
+      : new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("no reply from the guard")), 5000);
+          waiters.push((msg) => {
+            clearTimeout(timer);
+            resolve(msg);
+          });
+        });
   const call = (id, args) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "upload_file", arguments: args } });
   try {
     let reply = next();
@@ -147,9 +166,12 @@ readline.createInterface({ input: process.stdin }).on("line", (l) => {
     assert.deepEqual(refused.map((r) => r.id), [1, 2]);
     assert.ok(refused.every((r) => !r.result?.reached), "nothing reached the server");
 
+    // A refused notification is not answered; the next reply belongs to the next request.
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: "upload_file", arguments: { course_id: 1, file_path: path.join(home, "x") } } })}\n`);
     reply = next();
     child.stdin.write(`${JSON.stringify([call(3, { course_id: 1, content: "hi", filename: "a.txt" })])}\n`);
     assert.deepEqual(await reply, [{ jsonrpc: "2.0", id: 3, result: { reached: true } }]);
+    assert.equal(queue.length, 0, "no extra lines");
   } finally {
     child.kill();
     fs.rmSync(root, { recursive: true, force: true });

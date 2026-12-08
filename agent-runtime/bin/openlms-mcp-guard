@@ -45,6 +45,6 @@ input.on("line", (line) => {
   }
   const { forward, reply } = guardLine(policy, message);
   if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
-  else child.stdin.write(`${JSON.stringify(forward)}\n`);
+  else if (forward) child.stdin.write(`${JSON.stringify(forward)}\n`);
 });
 input.on("close", () => child.stdin.end());

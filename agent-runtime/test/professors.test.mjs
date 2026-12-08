@@ -58,7 +58,11 @@ const provider = (id) => ({
     if (hit >= 0) failures.splice(hit, 1);
     calls.push({ lane: run.lane, label: run.label, ...opts });
     if (opts.prompt.includes("BLOCK")) await blocker.promise;
-    if (hit >= 0) return { status: "failed", error: "could not resume" };
+    if (hit >= 0) {
+      // A turn that edited files before failing (Codex reports edits this way).
+      if (opts.prompt.includes("EDITS")) run.emit({ type: "files.changed", files: ["artifacts/unit2.tex"] });
+      return { status: "failed", error: "could not resume" };
+    }
     run.emit({ type: "session", sessionId: `sess-${calls.length}` });
     run.emit({ type: "message", text: `done ${calls.length}` });
     return { status: "completed" };
@@ -171,6 +175,16 @@ test("a saved session that fails to resume is forgotten and the event runs again
   assert.equal(attempts[1].sessionId, null, "the retry starts fresh");
   assert.ok(turns.length >= 1);
   assert.equal(sessions().anthropic, `sess-${calls.indexOf(attempts[1]) + 1}`, "and its session is saved");
+});
+
+test("a failed turn that already did work is not run again", async () => {
+  assert.ok(sessions().anthropic, "a saved session to resume");
+  failures.push((run, opts) => opts.prompt.includes("EDITS") && opts.sessionId);
+  await event("student.message", "EDITS then the connection drops");
+  await new Promise((r) => setTimeout(r, 50));
+  await idle();
+  assert.equal(calls.filter((c) => c.prompt.includes("EDITS then")).length, 1, "no second attempt");
+  assert.equal(sessions().anthropic, undefined, "the session is still forgotten");
 });
 
 test("an event waits for work already running in the course's lane, then reads state fresh", async () => {
