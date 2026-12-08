@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// Stdio proxy in front of the OpenLMS Faculty MCP server:
+//   openlms-mcp-guard <mcp entrypoint>   (policy in OPENLMS_MCP_POLICY)
+// Requests that name local files outside the run's folders are refused here.
+import { spawn } from "node:child_process";
+import readline from "node:readline";
+import { decodePolicy, guardMessage } from "../src/mcp-guard.mjs";
+
+let policy;
+try {
+  policy = decodePolicy(process.env.OPENLMS_MCP_POLICY);
+} catch (error) {
+  process.stderr.write(`openlms-mcp-guard: ${error.message}\n`);
+  process.exit(2);
+}
+const entrypoint = process.argv[2];
+if (!entrypoint) {
+  process.stderr.write("usage: openlms-mcp-guard <mcp entrypoint>\n");
+  process.exit(2);
+}
+
+const env = { ...process.env };
+delete env.OPENLMS_MCP_POLICY;
+const child = spawn(process.execPath, [entrypoint], { env, stdio: ["pipe", "pipe", "inherit"] });
+child.stdin.on("error", () => {});
+child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => child.kill(sig));
+
+// Whole lines only, so guard replies never interleave with server output.
+readline.createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
+  process.stdout.write(`${line}\n`);
+});
+
+const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    child.stdin.write(`${line}\n`); // let the server answer parse errors
+    return;
+  }
+  const { forward, reply } = guardMessage(policy, message);
+  if (reply) process.stdout.write(`${JSON.stringify(reply)}\n`);
+  else child.stdin.write(`${JSON.stringify(forward)}\n`);
+});
+input.on("close", () => child.stdin.end());

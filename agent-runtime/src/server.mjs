@@ -119,7 +119,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       throw error;
     }
     const systemPrompt = facultyInstructions(policy, typeof body.systemPrompt === "string" ? body.systemPrompt : "");
-    const mcpServer = openlmsMcpServer(config);
+    const mcpServer = openlmsMcpServer(config, policy);
     return runs.start(
       {
         provider: p.id,

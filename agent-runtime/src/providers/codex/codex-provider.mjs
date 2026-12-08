@@ -65,7 +65,9 @@ export function toolchainReadRoots(binaries, env = process.env) {
  * Codex config for one run: permission profile + the OpenLMS MCP server.
  * Shell commands get no network: OpenLMS's Postgres, Redis and Canvas listen
  * on loopback, so a sandboxed shell with sockets could reach them directly.
- * Web search and the OpenLMS MCP server run outside the shell sandbox.
+ * Web search and the OpenLMS MCP server run outside the shell sandbox; the
+ * MCP server's tools are pre-approved (runs never prompt) and local file
+ * arguments are checked by bin/openlms-mcp-guard instead.
  */
 export function codexRunConfig({ policy, mcpServer, toolchain, network = false }) {
   const filesystem = { ":minimal": "read", ":tmpdir": "write" };
@@ -82,6 +84,7 @@ export function codexRunConfig({ policy, mcpServer, toolchain, network = false }
         env: mcpServer.env,
         startup_timeout_sec: 20,
         tool_timeout_sec: 300,
+        default_tools_approval_mode: "approve",
       },
     },
     web_search: "live",

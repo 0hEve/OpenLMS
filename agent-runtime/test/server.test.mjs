@@ -147,7 +147,9 @@ test("runs a turn in a sandboxed workspace using the saved selection", async () 
   const call = providers.anthropic.calls.find((c) => c[0] === "run")[1];
   assert.equal(call.policy.workspace, workspace);
   assert.match(call.systemPrompt, /openlms/);
-  assert.equal(call.mcpServer.args[0], "/repo/mcp/bin/openlms-mcp");
+  assert.match(call.mcpServer.args[0], /openlms-mcp-guard$/, "the MCP server runs behind the guard");
+  assert.equal(call.mcpServer.args[1], "/repo/mcp/bin/openlms-mcp");
+  assert.equal(JSON.parse(call.mcpServer.env.OPENLMS_MCP_POLICY).workspace, workspace);
 
   const transcript = fs.readFileSync(path.join(root, "runs", `${run.id}.jsonl`), "utf8");
   assert.match(transcript, /"type":"message"/);

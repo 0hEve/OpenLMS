@@ -146,6 +146,7 @@ test("Codex shells get no network by default", () => {
   const policy = buildSandboxPolicy({ workspace: f.workspace }, { facultyRoot: f.facultyRoot, home: f.home });
   const config = codexRunConfig({ policy, mcpServer: { command: "node", args: [], env: {} }, toolchain: [] });
   assert.equal(config.permissions[config.default_permissions].network.enabled, false);
+  assert.equal(config.mcp_servers.openlms.default_tools_approval_mode, "approve", "runs never prompt, so MCP writes must be pre-approved");
 });
 
 test("toolchain roots never open the home folder or the whole disk", () => {

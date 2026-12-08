@@ -1,14 +1,22 @@
 // The OpenLMS Faculty MCP server (mcp/bin/openlms-mcp) as a stdio server
 // spec both harnesses accept. It authenticates as the AI professor through
 // tokens/professor.token, so agents author and grade without ever holding the
-// learner's session.
-export function openlmsMcpServer(config) {
+// learner's session. It runs outside the providers' sandboxes, so it is
+// started behind bin/openlms-mcp-guard, which refuses tool calls that name
+// local files outside the run's policy.
+import { fileURLToPath } from "node:url";
+import { encodePolicy } from "./mcp-guard.mjs";
+
+const GUARD = fileURLToPath(new URL("../bin/openlms-mcp-guard", import.meta.url));
+
+export function openlmsMcpServer(config, policy) {
   return {
     command: config.nodeBinary,
-    args: [config.mcpEntrypoint],
+    args: [GUARD, config.mcpEntrypoint],
     env: {
       OPENLMS_URL: config.webUrl,
       OPENLMS_HOME: config.openlmsHome,
+      OPENLMS_MCP_POLICY: encodePolicy(policy),
       PATH: process.env.PATH || "/usr/bin:/bin",
     },
   };
