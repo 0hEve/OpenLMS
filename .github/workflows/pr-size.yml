@@ -1,0 +1,89 @@
+name: PR Size
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: pr-size-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # This privileged workflow must only read PR metadata; never checkout or run PR code.
+      - name: Update production and test size labels
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const repo = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const { data: pr } = await github.rest.pulls.get({ ...repo, pull_number: issue_number });
+            if (pr.state !== "open") return;
+
+            const sizes = [
+              { name: "XS", max: 9, color: "0e8a16", description: "0–9 added + deleted lines" },
+              { name: "S", max: 29, color: "5ebd3e", description: "10–29 added + deleted lines" },
+              { name: "M", max: 99, color: "fbca04", description: "30–99 added + deleted lines" },
+              { name: "L", max: 499, color: "fe7d37", description: "100–499 added + deleted lines" },
+              { name: "XL", max: 999, color: "d93f0b", description: "500–999 added + deleted lines" },
+              { name: "XXL", max: Infinity, color: "b60205", description: "1,000+ added + deleted lines" },
+            ];
+            const files = await github.paginate(github.rest.pulls.listFiles, { ...repo, pull_number: issue_number, per_page: 100 });
+            // GitHub caps this endpoint at 3,000 files; never label a partial diff.
+            if (files.length !== pr.changed_files) throw new Error("Incomplete PR file list; cannot calculate size");
+            const isTestFile = path =>
+              /(^|\/)(spec|specs|test|tests|__tests__|__snapshots__|e2e)\//.test(path) ||
+              /\.(test|spec)\.[cm]?[jt]sx?$/.test(path) ||
+              /_spec\.rb$/.test(path);
+            let codeLines = 0;
+            let testLines = 0;
+            for (const file of files) {
+              const lines = file.additions + file.deletions;
+              if (isTestFile(file.filename)) testLines += lines;
+              else codeLines += lines;
+            }
+            const groups = [
+              { prefix: "size:", lines: codeLines, kind: "Non-test" },
+              { prefix: "test:", lines: testLines, kind: "Test" },
+            ];
+            const managedLabels = groups.flatMap(group => sizes.map(size => ({
+              name: `${group.prefix}${size.name}`,
+              color: size.color,
+              description: `${group.kind}: ${size.description}`,
+            })));
+            const next = groups.filter(group => group.lines > 0).map(group =>
+              `${group.prefix}${sizes.find(size => group.lines <= size.max).name}`
+            );
+            const definitions = await github.paginate(github.rest.issues.listLabelsForRepo, { ...repo, per_page: 100 });
+            for (const { name, color, description } of managedLabels) {
+              if (definitions.some(label => label.name === name)) continue;
+              try {
+                await github.rest.issues.createLabel({ ...repo, name, color, description });
+              } catch (error) {
+                // Another PR may have created the same repository label concurrently.
+                if (error.status !== 422) throw error;
+                await github.rest.issues.getLabel({ ...repo, name });
+              }
+            }
+
+            const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, { ...repo, issue_number, per_page: 100 });
+            const missing = next.filter(name => !labels.some(label => label.name === name));
+            if (missing.length > 0) {
+              await github.rest.issues.addLabels({ ...repo, issue_number, labels: missing });
+            }
+            for (const { name } of labels) {
+              if (next.includes(name) || !managedLabels.some(label => label.name === name)) continue;
+              try {
+                await github.rest.issues.removeLabel({ ...repo, issue_number, name });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+            core.info(`${codeLines} non-test and ${testLines} test added + deleted lines → ${next.join(", ") || "no size labels"}`);
