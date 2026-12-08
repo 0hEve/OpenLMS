@@ -18,8 +18,10 @@ import {
   assertPathAccess,
   enforceMemoryCap,
   evaluateBufferStatus,
+  evaluateDreamTrigger,
   evaluatePathAccess,
   listCourseWorkspaces,
+  loadCourseWorkspace,
   provisionCourseWorkspace,
   registerArtifactSource,
 } from "../src/index.mjs";
@@ -51,11 +53,12 @@ test("provisions dual-provider (Claude Code + Codex) course workspace with read-
     openlmsHome: tmp,
   });
 
-  // Both Claude Code and Codex App-Server traversal & sandbox configs exist.
-  assert.ok(fs.existsSync(path.join(ws.courseDir, "CLAUDE.md")));
-  assert.ok(fs.existsSync(path.join(ws.courseDir, "AGENTS.md")));
-  assert.ok(fs.existsSync(path.join(ws.courseDir, ".claude", "settings.local.json")));
-  assert.ok(fs.existsSync(path.join(ws.courseDir, ".codex", "config.toml")));
+  for (const directory of [ws.courseDir, ws.deanDir]) {
+    assert.ok(fs.existsSync(path.join(directory, "AGENTS.md")));
+    assert.ok(!fs.existsSync(path.join(directory, "CLAUDE.md")));
+    assert.ok(!fs.existsSync(path.join(directory, ".claude", "settings.local.json")));
+    assert.ok(!fs.existsSync(path.join(directory, ".codex", "config.toml")));
+  }
 
   // Hierarchical student -> class -> dean structure exists.
   assert.ok(fs.existsSync(path.join(ws.courseDir, "MEMORY.md")));
@@ -74,21 +77,10 @@ test("provisions dual-provider (Claude Code + Codex) course workspace with read-
     "Integration by parts",
   );
 
-  // Verify Claude settings.local.json and Codex config.toml include sandbox boundaries + MCP server.
-  const claudeSettings = JSON.parse(
-    fs.readFileSync(path.join(ws.courseDir, ".claude", "settings.local.json"), "utf8"),
-  );
-  assert.equal(claudeSettings.sandbox.enabled, true);
-  assert.ok(
-    claudeSettings.permissions.deny.some((rule) =>
-      rule.includes(ws.mountedSources[0].targetPath),
-    ),
-  );
-
-  const codexToml = fs.readFileSync(path.join(ws.courseDir, ".codex", "config.toml"), "utf8");
-  assert.match(codexToml, /sandbox_mode = "workspace-write"/);
-  assert.match(codexToml, /\[mcp_servers\.openlms_faculty\]/);
-  assert.match(codexToml, /OPENLMS_SCOPED_COURSE_ID = "242"/);
+  const guidePath = path.join(ws.courseDir, "AGENTS.md");
+  const legacyPath = path.join(ws.courseDir, "CLAUDE.md");
+  fs.copyFileSync(guidePath, legacyPath);
+  const mountStat = fs.lstatSync(ws.mountedSources[0].linkPath);
 
   // Re-provisioning the same courseId (even with different title/code) reuses the same folder.
   const wsAgain = provisionCourseWorkspace({
@@ -98,6 +90,9 @@ test("provisions dual-provider (Claude Code + Codex) course workspace with read-
     openlmsHome: tmp,
   });
   assert.equal(wsAgain.courseDir, ws.courseDir);
+  assert.ok(!fs.existsSync(legacyPath));
+  assert.equal(evaluatePathAccess(wsAgain.policy, wsAgain.metaPath).allowed, false);
+  assert.equal(fs.lstatSync(ws.mountedSources[0].linkPath).ino, mountStat.ino);
 
   // Refuses mounting a protected directory (e.g., OpenLMS tokens/) as a course source.
   const fakeTokensDir = path.join(tmp, "tokens");
@@ -113,6 +108,13 @@ test("provisions dual-provider (Claude Code + Codex) course workspace with read-
       }),
     /Refusing to mount protected directory/,
   );
+
+  assert.throws(
+    () => provisionCourseWorkspace({ courseId: "242", sourceFolders: [path.join(tmp, "missing")],
+      facultyRoot, openlmsHome: tmp }),
+    /Source folder does not exist/,
+  );
+  assert.equal(fs.lstatSync(ws.mountedSources[0].linkPath).ino, mountStat.ino);
 
   // Discovery lists provisioned workspace cleanly.
   const listed = listCourseWorkspaces({ facultyRoot });
@@ -235,14 +237,30 @@ test("PermissionBroker scopes MCP tools to course_id and gates unclassified shel
     "deny",
   );
 
-  // Safe build/search shell allowed; destructive shell denied; unknown shell escalated to broker callback.
+  // Even common build and search commands require approval inside the native sandbox.
   assert.equal(
-    (await broker.authorize({ tool: "Bash", command: "tectonic artifacts/syllabus.tex" })).action,
-    "allow",
+    broker.evaluate({ tool: "Bash", command: "tectonic artifacts/syllabus.tex" }).action,
+    "ask",
   );
   assert.equal(
     (await broker.authorize({ tool: "Bash", command: "rm -rf /tmp/foo" })).action,
     "deny",
+  );
+  assert.equal(
+    broker.evaluate({ tool: "Bash", command: "cat /etc/passwd" }).action,
+    "ask",
+  );
+  assert.equal(
+    broker.evaluate({ tool: "Bash", command: "ls; touch /tmp/outside" }).action,
+    "ask",
+  );
+  assert.equal(
+    broker.evaluate({ tool: "Bash", command: "python3 -c import_os" }).action,
+    "ask",
+  );
+  assert.equal(
+    broker.evaluate({ tool: "Bash", command: "rg course notes" }).action,
+    "ask",
   );
   const escalated = await broker.authorize({ tool: "Bash", command: "npm run custom-script" });
   assert.equal(escalated.action, "allow");
@@ -440,7 +458,7 @@ test("rolling 1-month buffer calculation clamps to final deadline and triggers r
   assert.equal(clamped.targetThroughAt, "2027-05-01T00:00:00.000Z");
 });
 
-test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed turn specs + CLI works end-to-end", async () => {
+test("Claude and Codex share one instruction file and CLI reopening preserves course settings", async () => {
   const tmp = makeTempDir();
   const facultyRoot = path.join(tmp, "faculty");
   const ws = provisionCourseWorkspace({
@@ -451,6 +469,7 @@ test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed
     openlmsHome: tmp,
   });
 
+  const guide = fs.readFileSync(path.join(ws.courseDir, "AGENTS.md"), "utf8");
   const claude = new ClaudeCodeProviderAdapter();
   const claudeRes = await claude.runTurn({
     botId: ws.botId,
@@ -460,8 +479,8 @@ test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed
   });
   assert.equal(claudeRes.placeholder, true);
   assert.equal(claudeRes.spec.cwd, ws.courseDir);
-  assert.ok(claudeRes.spec.args.includes("--strict-mcp-config"));
-  assert.ok(claudeRes.spec.mcpConfig.mcpServers.openlms_faculty);
+  assert.equal(claudeRes.spec.systemPrompt, guide);
+  assert.equal(claudeRes.spec.mcpServer.env.OPENLMS_SCOPED_COURSE_ID, "242");
 
   const codex = new CodexAppServerProviderAdapter();
   const codexRes = await codex.runTurn({
@@ -472,10 +491,52 @@ test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed
   });
   assert.equal(codexRes.placeholder, true);
   assert.equal(codexRes.spec.cwd, ws.courseDir);
-  assert.equal(codexRes.spec.rpc.threadStart.method, "thread/start");
-  assert.deepEqual(codexRes.spec.rpc.threadStart.params.sandboxPolicy.writableRoots, [ws.courseDir]);
+  assert.equal(codexRes.spec.systemPrompt, guide);
+  assert.deepEqual(codexRes.spec.mcpServer, claudeRes.spec.mcpServer);
+  assert.equal(codexRes.sessionId, null);
 
-  // Verify CLI dispatch works cleanly via executable binary.
+  const migratedId = "306";
+  const legacyCourse = provisionCourseWorkspace({ courseId: migratedId, title: "Legacy Physics", facultyRoot, openlmsHome: tmp });
+  const legacyDir = path.join(legacyCourse.coursesRoot, "course-306-physics");
+  fs.renameSync(legacyCourse.courseDir, legacyDir);
+  fs.renameSync(legacyCourse.metaPath, path.join(legacyDir, ".workspace.json"));
+  const migratedCourse = provisionCourseWorkspace({ courseId: migratedId, facultyRoot, openlmsHome: tmp });
+  assert.equal(migratedCourse.courseDir, legacyDir);
+  assert.equal(migratedCourse.title, "Legacy Physics");
+  assert.ok(fs.existsSync(migratedCourse.metaPath));
+  assert.ok(!fs.existsSync(path.join(legacyDir, ".workspace.json")));
+
+  // Verify CLI dispatch preserves existing saved deadline, budget, provider, and source mounts.
+  const studentBooks = path.join(tmp, "phys-books");
+  fs.mkdirSync(studentBooks, { recursive: true });
+  execFileSync(
+    process.execPath,
+    [
+      CLI_BIN,
+      "provision",
+      "--root",
+      facultyRoot,
+      "--course-id",
+      "305",
+      "--code",
+      "PHYS305",
+      "--title",
+      "Classical Mechanics",
+      "--deadline",
+      "2027-06-01T00:00:00Z",
+      "--weekly-hours",
+      "10",
+      "--buffer-days",
+      "21",
+      "--source",
+      studentBooks,
+      "--provider",
+      "codex-app-server",
+    ],
+    { encoding: "utf8" },
+  );
+
+  // Operational CLI dispatch omitting deadline/hours/source preserves saved workspace config.
   const cliOut = execFileSync(
     process.execPath,
     [
@@ -485,14 +546,8 @@ test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed
       facultyRoot,
       "--course-id",
       "305",
-      "--code",
-      "PHYS305",
-      "--title",
-      "Classical Mechanics",
-      "--provider",
-      "codex-app-server",
       "--event",
-      "course.created",
+      "quiz.completed",
     ],
     { encoding: "utf8" },
   );
@@ -500,6 +555,51 @@ test("placeholder Claude Code and Codex App-Server adapters emit valid sandboxed
   assert.equal(parsed.ok, true);
   assert.equal(parsed.provider, "codex-app-server");
   assert.equal(parsed.placeholder, true);
+
+  const reloaded = loadCourseWorkspace({ courseId: "305", facultyRoot, openlmsHome: tmp });
+  const savedMetadata = fs.readFileSync(reloaded.metaPath, "utf8");
+  execFileSync(process.execPath, [
+    CLI_BIN, "check-sandbox", "--root", facultyRoot, "--course-id", "305", "--path", studentBooks,
+  ]);
+  assert.equal(fs.readFileSync(reloaded.metaPath, "utf8"), savedMetadata);
+  assert.equal(reloaded.metadata.deadlineAt, "2027-06-01T00:00:00Z");
+  assert.equal(reloaded.metadata.weeklyHours, 10);
+  assert.equal(reloaded.metadata.bufferDays, 21);
+  assert.equal(reloaded.mountedSources.length, 1);
+
+  // Placeholder dreaming keeps journals pending instead of advancing watermarks prematurely.
+  const placeholderOrch = new FacultyOrchestrator({
+    facultyRoot: path.join(tmp, "placeholder-faculty"),
+    openlmsHome: tmp,
+    defaultProvider: "claude-code",
+    autoDream: true,
+    minJournalsForDream: 2,
+    initGit: false,
+    commitSnapshots: false,
+  });
+  const pBot = placeholderOrch.registerCourse({
+    courseId: "777",
+    title: "Real Analysis",
+    studentIds: ["kevin"],
+  });
+  await placeholderOrch.dispatchEvent({ courseId: "777", studentId: "kevin", type: "quiz.completed" });
+  const secondPlaceholder = await placeholderOrch.dispatchEvent({
+    courseId: "777",
+    studentId: "kevin",
+    type: "submission.submitted",
+  });
+  assert.equal(secondPlaceholder.dreamResult.stage1[0].placeholder, true);
+  assert.equal(secondPlaceholder.dreamResult.stage1[0].watermarkAdvanced, false);
+  const stillPending = evaluateDreamTrigger(pBot.workspace, "kevin", { minPendingJournals: 2 });
+  assert.equal(stillPending.pendingCount, 2);
+  assert.equal(stillPending.due, true);
+
+  pBot.provider = new MockProviderAdapter();
+  const completed = await placeholderOrch.dispatchEvent({ courseId: "777", type: "dream.requested" });
+  assert.equal(completed.dreamResult.stage1[0].consolidatedJournals, 2);
+  assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin").pendingCount, 0);
+  appendStudentJournal(pBot.workspace, "kevin", { title: "Late import", timestamp: new Date(0) });
+  assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin").pendingCount, 1);
 
   // Verify enforceMemoryCap directly rejects writing outside sandbox.
   assert.throws(

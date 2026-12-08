@@ -6,13 +6,59 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
   "2024-11-05",
 ];
 
+const ACCOUNT_OR_GLOBAL_TOOLS = new Set([
+  "delete_course",
+  "enroll_user",
+  "delete_file",
+  "update_calendar_event",
+  "delete_calendar_event",
+]);
+
+function isCourseTool(tool) {
+  return !ACCOUNT_OR_GLOBAL_TOOLS.has(tool.name) &&
+    (tool.name === "list_calendar_events" || Boolean(tool.inputSchema?.properties?.course_id));
+}
+
+function scopedArguments(courseId, tool, args) {
+  if (!isCourseTool(tool)) throw new Error(`Tool "${tool.name}" is unavailable in course scope`);
+  if (tool.name === "list_calendar_events") {
+    if (args.course_ids !== undefined && (!Array.isArray(args.course_ids) ||
+        args.course_ids.some((id) => String(id) !== courseId))) {
+      throw new Error("Calendar access is restricted to the assigned course");
+    }
+    return { ...args, course_ids: [courseId] };
+  }
+
+  if (String(args.course_id) !== courseId) {
+    throw new Error(`Tool "${tool.name}" requires the assigned course_id ${courseId}`);
+  }
+  // Canvas route IDs are interpolated by the handlers. MCP clients can call
+  // tools directly, so their advertised schemas do not validate the input.
+  for (const [name, schema] of Object.entries(tool.inputSchema.properties)) {
+    if (schema.type === "integer" && args[name] != null &&
+        (!["number", "string"].includes(typeof args[name]) || !/^-?\d+$/.test(String(args[name])))) {
+      throw new Error(`Invalid integer argument: ${name}`);
+    }
+  }
+  if (args.page_url === "." || args.page_url === "..") throw new Error("Invalid page URL");
+  if (tool.name === "upload_file" && args.file_path !== undefined) {
+    throw new Error("Course-scoped uploads require inline content");
+  }
+  return { ...args, course_id: courseId };
+}
+
 /**
  * Lightweight, zero-dependency MCP JSON-RPC 2.0 server over stdio.
  */
 export class MCPServer {
-  constructor({ name, version, instructions = "" }) {
+  constructor({ name, version, instructions = "", scopedCourseId = undefined }) {
     this.serverInfo = { name, version };
     this.instructions = instructions;
+    const rawScope = scopedCourseId === undefined ? process.env.OPENLMS_SCOPED_COURSE_ID : scopedCourseId;
+    this.scopedCourseId = rawScope == null ? null : String(rawScope);
+    if (this.scopedCourseId !== null && !/^[1-9]\d*$/.test(this.scopedCourseId)) {
+      throw new Error("OPENLMS_SCOPED_COURSE_ID must be a positive Canvas course ID");
+    }
     this.tools = new Map();
     this.resources = new Map();
     this.prompts = new Map();
@@ -40,12 +86,17 @@ export class MCPServer {
   }
 
   listTools() {
-    return Array.from(this.tools.values()).map((t) => {
+    return Array.from(this.tools.values()).filter((t) => !this.scopedCourseId || isCourseTool(t)).map((t) => {
       const def = {
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema || { type: "object", properties: {} },
       };
+      if (this.scopedCourseId && t.name === "upload_file") {
+        const { file_path, ...properties } = def.inputSchema.properties;
+        def.inputSchema = { ...def.inputSchema, properties };
+        def.description = "Upload inline UTF-8 or base64 content to this course.";
+      }
       if (t.annotations) {
         def.annotations = t.annotations;
       }
@@ -54,6 +105,7 @@ export class MCPServer {
   }
 
   listResources() {
+    if (this.scopedCourseId) return [];
     return Array.from(this.resources.values()).map((r) => ({
       uri: r.uri,
       name: r.name,
@@ -63,6 +115,7 @@ export class MCPServer {
   }
 
   listPrompts() {
+    if (this.scopedCourseId) return [];
     return Array.from(this.prompts.values()).map((p) => ({
       name: p.name,
       description: p.description,
@@ -99,8 +152,8 @@ export class MCPServer {
             protocolVersion,
             capabilities: {
               tools: { listChanged: false },
-              ...(this.resources.size > 0 ? { resources: { listChanged: false } } : {}),
-              ...(this.prompts.size > 0 ? { prompts: { listChanged: false } } : {}),
+              ...(this.listResources().length > 0 ? { resources: { listChanged: false } } : {}),
+              ...(this.listPrompts().length > 0 ? { prompts: { listChanged: false } } : {}),
             },
             serverInfo: this.serverInfo,
             ...(this.instructions ? { instructions: this.instructions } : {}),
@@ -133,7 +186,8 @@ export class MCPServer {
           }
 
           try {
-            const output = await tool.handler(args);
+            const effectiveArgs = this.scopedCourseId ? scopedArguments(this.scopedCourseId, tool, args) : args;
+            const output = await tool.handler(effectiveArgs, { scopedCourseId: this.scopedCourseId });
             const text =
               typeof output === "string"
                 ? output
@@ -163,7 +217,7 @@ export class MCPServer {
 
         case "resources/read": {
           const uri = params?.uri;
-          const resource = this.resources.get(uri);
+          const resource = this.scopedCourseId ? null : this.resources.get(uri);
           if (!resource) {
             return isNotification
               ? null
@@ -194,7 +248,7 @@ export class MCPServer {
 
         case "prompts/get": {
           const name = params?.name;
-          const prompt = this.prompts.get(name);
+          const prompt = this.scopedCourseId ? null : this.prompts.get(name);
           if (!prompt) {
             return isNotification
               ? null

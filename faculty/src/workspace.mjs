@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,10 +6,9 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_OPENLMS_HOME,
   assertPathAccess,
-  buildClaudeSandboxConfig,
-  buildCodexSandboxConfig,
   createCourseSandboxPolicy,
   createDeanSandboxPolicy,
+  isPathWithin,
   resolveCanonicalPath,
 } from "./sandbox.mjs";
 
@@ -26,7 +26,7 @@ export function slugify(input, fallback = "course") {
 
 export function sanitizeId(input, label = "id") {
   const value = String(input ?? "").trim();
-  if (!value || !/^[a-zA-Z0-9._-]+$/.test(value)) {
+  if (!value || value === "." || value === ".." || !/^[a-zA-Z0-9._-]+$/.test(value)) {
     throw new Error(`Invalid ${label}: "${value}" (allowed: alphanumeric, ., _, -)`);
   }
   return value;
@@ -44,18 +44,50 @@ export function resolveFacultyRoot(overrides = {}) {
   return path.join(openlmsHome, "faculty");
 }
 
+function ensureDirectory(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Expected a directory: ${dir}`);
+}
+
 function writeFileIfMissing(filePath, content) {
-  if (!fs.existsSync(filePath)) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, content, "utf8");
-    return true;
+  try {
+    fs.writeFileSync(filePath, content, { flag: "wx", mode: 0o600 });
+  } catch (err) {
+    if (err.code !== "EEXIST" || !fs.lstatSync(filePath).isFile()) throw err;
   }
-  return false;
 }
 
 function writeFileAlways(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content, "utf8");
+  try {
+    if (!fs.lstatSync(filePath).isFile()) throw new Error(`Expected a regular file: ${filePath}`);
+    if (fs.readFileSync(filePath, "utf8") === content) return;
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  const temporaryPath = `${filePath}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporaryPath, content, { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporaryPath, filePath);
+  } finally {
+    fs.rmSync(temporaryPath, { force: true });
+  }
+}
+
+function writeAgentGuide(directory, content) {
+  const guidePath = path.join(directory, "AGENTS.md");
+  const legacyPath = path.join(directory, "CLAUDE.md");
+  try {
+    const legacy = fs.lstatSync(legacyPath);
+    if (legacy.isFile() && (!fs.existsSync(guidePath) ||
+        fs.readFileSync(legacyPath, "utf8") !== fs.readFileSync(guidePath, "utf8"))) {
+      fs.copyFileSync(legacyPath, path.join(directory, `legacy-guide-${randomUUID()}.md`),
+        fs.constants.COPYFILE_EXCL);
+    }
+    fs.unlinkSync(legacyPath);
+  } catch (err) {
+    if (err.code !== "ENOENT") throw err;
+  }
+  writeFileAlways(guidePath, content);
 }
 
 function tryInitGitRepo(rootDir) {
@@ -121,27 +153,19 @@ function renderDeanStudentTemplate(studentId) {
 `;
 }
 
-function renderCourseMemoryTemplate({ courseId, courseCode, title, goal, deadlineAt, weeklyHours, bufferDays }) {
+function renderCourseMemoryTemplate({ courseCode, title }) {
   const header = courseCode ? `${courseCode} — ${title}` : title;
   return `# ${header} — Professor Working Memory
 
 > Always-loaded course entrypoint (keep <= 150 lines; consolidated during dreaming).
 > Do NOT duplicate syllabus or lecture content here — link to canonical sources in \`artifacts/\` and Canvas via \`openlms-mcp\`.
 
-## Course Charter
-- **Course ID:** ${courseId}
-- **Goal:** ${goal || "Design and teach a complete, adaptive university-grade course."}
-- **Final Deadline:** ${deadlineAt || "TBD"}
-- **Weekly Budget:** ${weeklyHours ?? 6} hrs/week
-- **Rolling Authoring Buffer:** ${bufferDays ?? 28} days ahead
-- **Authored Through:** _(Not authored yet)_
-
 ## Canonical Artifacts (Single Source of Truth)
 - Syllabus source: _(create \`artifacts/syllabus.tex\` or \`artifacts/syllabus.typ\` -> compile to PDF -> upload to Canvas)_
 
 ## Active Priorities
 - Inspect mounted read-only sources in \`sources/\` (see \`resource-map.md\`).
-- Draft the course syllabus, confirm gaps/book requests with the student, and linearly build the first ${bufferDays ?? 28}-day buffer.
+- Draft the course syllabus, confirm gaps/book requests with the student, and author the first rolling buffer.
 `;
 }
 
@@ -215,10 +239,6 @@ function renderStudentPacingTemplate(studentId) {
 `;
 }
 
-/**
- * Shared traversal & operating contract written as BOTH `CLAUDE.md` (for Claude Code)
- * and `AGENTS.md` (for Codex app-server) so both harnesses navigate identically.
- */
 function renderAgentInstructions({
   courseId,
   courseCode,
@@ -239,7 +259,7 @@ function renderAgentInstructions({
 
 You are the dedicated AI Professor agent for **${header}** (Canvas Course ID: \`${courseId}\`, Bot ID: \`${policy.botId}\`).
 
-## Sandbox Boundaries (Strictly Enforced)
+## Workspace Access
 - **Writable directory (your workspace ONLY):** \`${policy.workingDirectory}\`
 - **Read-only reference mounts (NEVER modify):**
 ${sourceList}
@@ -271,9 +291,9 @@ export function provisionFacultyRoot(options = {}) {
   const deanDir = path.join(facultyRoot, "dean");
   const deanStudentsDir = path.join(deanDir, "students");
   const coursesRoot = path.join(facultyRoot, "courses");
+  const stateDir = path.join(facultyRoot, "state");
 
-  fs.mkdirSync(deanStudentsDir, { recursive: true });
-  fs.mkdirSync(coursesRoot, { recursive: true });
+  for (const dir of [facultyRoot, deanDir, deanStudentsDir, coursesRoot, stateDir]) ensureDirectory(dir);
 
   writeFileIfMissing(path.join(facultyRoot, ".gitignore"), FACULTY_GITIGNORE);
   writeFileIfMissing(path.join(deanDir, "MEMORY.md"), renderDeanMemoryTemplate());
@@ -284,21 +304,7 @@ export function provisionFacultyRoot(options = {}) {
     deanDir,
     coursesRoot,
     openlmsHome: options.openlmsHome,
-    mcpServerCommand: options.mcpBinaryPath || DEFAULT_MCP_BINARY,
   });
-
-  const claudeConfig = buildClaudeSandboxConfig(deanPolicy, {
-    mcpBinaryPath: options.mcpBinaryPath || DEFAULT_MCP_BINARY,
-  });
-  const codexConfig = buildCodexSandboxConfig(deanPolicy, {
-    mcpBinaryPath: options.mcpBinaryPath || DEFAULT_MCP_BINARY,
-  });
-
-  writeFileAlways(
-    path.join(deanDir, ".claude", "settings.local.json"),
-    `${JSON.stringify(claudeConfig.settingsLocalJson, null, 2)}\n`,
-  );
-  writeFileAlways(path.join(deanDir, ".codex", "config.toml"), codexConfig.configToml);
 
   const deanGuide = `# OpenLMS Faculty Dean Workspace
 
@@ -307,13 +313,13 @@ You are the cross-course Faculty Dean consolidation agent.
 - **Read-only access:** \`${deanPolicy.coursesRoot}\` (read \`courses/*/students/*/dreamed/*.md\` and \`courses/*/class-memory.md\`).
 - Keep \`MEMORY.md\` <= 150 lines and maintain per-student cross-course summaries in \`students/<student_id>.md\`.
 `;
-  writeFileAlways(path.join(deanDir, "CLAUDE.md"), deanGuide);
-  writeFileAlways(path.join(deanDir, "AGENTS.md"), deanGuide);
+  writeAgentGuide(deanDir, deanGuide);
 
   return {
     facultyRoot: resolveCanonicalPath(facultyRoot),
     deanDir: resolveCanonicalPath(deanDir),
     coursesRoot: resolveCanonicalPath(coursesRoot),
+    stateDir: resolveCanonicalPath(stateDir),
     deanPolicy,
     git,
   };
@@ -324,137 +330,172 @@ You are the cross-course Faculty Dean consolidation agent.
  */
 export function ensureStudentWorkspace(workspace, studentId) {
   const sid = sanitizeId(studentId, "studentId");
-  const studentDir = path.join(workspace.courseDir, "students", sid);
-  const journalDir = path.join(studentDir, "journal");
-  const dreamedDir = path.join(studentDir, "dreamed");
-
-  assertPathAccess(workspace.policy, studentDir, "write");
-  fs.mkdirSync(journalDir, { recursive: true });
-  fs.mkdirSync(dreamedDir, { recursive: true });
-
-  const masteryPath = path.join(dreamedDir, "mastery.md");
-  const pacingPath = path.join(dreamedDir, "pacing.md");
-  writeFileIfMissing(masteryPath, renderStudentMasteryTemplate(sid));
-  writeFileIfMissing(pacingPath, renderStudentPacingTemplate(sid));
+  const student = studentWorkspacePaths(workspace.courseDir, sid);
+  assertPathAccess(workspace.policy, student.studentDir, "write");
+  for (const dir of [student.studentDir, student.journalDir, student.dreamedDir]) ensureDirectory(dir);
+  writeFileIfMissing(student.masteryPath, renderStudentMasteryTemplate(sid));
+  writeFileIfMissing(student.pacingPath, renderStudentPacingTemplate(sid));
 
   if (workspace.deanDir) {
     const deanStudentPath = path.join(workspace.deanDir, "students", `${sid}.md`);
     writeFileIfMissing(deanStudentPath, renderDeanStudentTemplate(sid));
   }
 
+  workspace.students[sid] = student;
+  return student;
+}
+
+function studentWorkspacePaths(courseDir, studentId) {
+  const studentDir = path.join(courseDir, "students", studentId);
+  const dreamedDir = path.join(studentDir, "dreamed");
   return {
-    studentId: sid,
+    studentId,
     studentDir,
-    journalDir,
     dreamedDir,
-    masteryPath,
-    pacingPath,
+    journalDir: path.join(studentDir, "journal"),
+    masteryPath: path.join(dreamedDir, "mastery.md"),
+    pacingPath: path.join(dreamedDir, "pacing.md"),
   };
 }
 
-function findExistingCourseDir(coursesRoot, cid) {
-  if (!fs.existsSync(coursesRoot)) return null;
-  const prefix = `course-${cid}-`;
-  for (const entry of fs.readdirSync(coursesRoot, { withFileTypes: true })) {
-    if (entry.isDirectory() && (entry.name === `course-${cid}` || entry.name.startsWith(prefix))) {
-      return path.join(coursesRoot, entry.name);
-    }
-  }
-  return null;
+function existingStudentIds(courseDir) {
+  return fs.readdirSync(path.join(courseDir, "students"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 }
 
-/**
- * Mount local student reference folders into `<courseDir>/sources/<alias>` via
- * symlinks so both Claude Code and Codex can traverse/grep them read-only
- * without copying gigabytes of PDFs or textbooks.
- */
-function syncSourceMounts(courseDir, sourceFolders = [], deniedPaths = []) {
-  const sourcesDir = path.join(courseDir, "sources");
-  fs.mkdirSync(sourcesDir, { recursive: true });
+function readCourseMetadata(metaPath) {
+  try {
+    if (!fs.lstatSync(metaPath).isFile()) throw new Error(`Expected a regular file: ${metaPath}`);
+    return JSON.parse(fs.readFileSync(metaPath, "utf8"));
+  } catch (err) {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  }
+}
 
-  // Clean stale symlinks first so removed mounts disappear cleanly.
-  for (const entry of fs.readdirSync(sourcesDir, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) {
-      fs.unlinkSync(path.join(sourcesDir, entry.name));
+function findCourse(root, cid) {
+  const metaPath = path.join(root.stateDir, `${cid}.json`);
+  const saved = readCourseMetadata(metaPath);
+  if (saved) {
+    const courseDir = path.join(root.coursesRoot, saved.directory);
+    if (saved.courseId !== cid || path.dirname(courseDir) !== root.coursesRoot ||
+        !fs.lstatSync(courseDir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`Invalid saved workspace for course ${cid}`);
     }
+    return { metaPath, courseDir, metadata: saved };
   }
 
-  const mounted = [];
+  // The preliminary version stored control metadata inside course directories.
+  const stableName = `course-${cid}`;
+  const entries = fs.existsSync(root.coursesRoot)
+    ? fs.readdirSync(root.coursesRoot, { withFileTypes: true }) : [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || (entry.name !== stableName && !entry.name.startsWith(stableName + "-"))) continue;
+    const courseDir = path.join(root.coursesRoot, entry.name);
+    const legacyPath = path.join(courseDir, ".workspace.json");
+    const metadata = readCourseMetadata(legacyPath);
+    if (metadata?.courseId === cid) return { metaPath, courseDir, metadata, legacyPath };
+  }
+  return { metaPath, courseDir: path.join(root.coursesRoot, stableName), metadata: null };
+}
+
+function describeSourceMounts(courseDir, sourceFolders, protectedPaths) {
   const usedAliases = new Set();
-
-  for (const rawFolder of sourceFolders) {
-    if (!rawFolder) continue;
-    const canonical = resolveCanonicalPath(rawFolder);
-    if (!fs.existsSync(canonical) || !fs.statSync(canonical).isDirectory()) {
-      throw new Error(`Source folder does not exist or is not a directory: ${rawFolder}`);
+  return [...new Set(sourceFolders.map((folder) => resolveCanonicalPath(folder)))].map((targetPath) => {
+    if (protectedPaths.some((root) => isPathWithin(targetPath, root) || isPathWithin(root, targetPath))) {
+      throw new Error(`Refusing to mount protected directory as course source: ${targetPath}`);
     }
-    for (const denied of deniedPaths) {
-      const rel = path.relative(denied, canonical);
-      if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
-        throw new Error(`Refusing to mount protected directory as course source: ${canonical}`);
-      }
-    }
-
-    let alias = slugify(path.basename(canonical), "source");
+    const slug = slugify(path.basename(targetPath), "source");
+    let alias = slug;
     let suffix = 2;
-    while (usedAliases.has(alias)) {
-      alias = `${slugify(path.basename(canonical), "source")}-${suffix++}`;
-    }
+    while (usedAliases.has(alias)) alias = `${slug}-${suffix++}`;
     usedAliases.add(alias);
 
-    const linkPath = path.join(sourcesDir, alias);
-    fs.symlinkSync(canonical, linkPath, "dir");
-    mounted.push({ alias, linkPath, targetPath: canonical });
-  }
+    return { alias, linkPath: path.join(courseDir, "sources", alias), targetPath };
+  });
+}
 
-  return mounted;
+function syncSourceMounts(sourcesDir, mountedSources) {
+  const desiredLinks = new Map(mountedSources.map(({ alias, targetPath }) => [alias, targetPath]));
+  const entries = fs.readdirSync(sourcesDir, { withFileTypes: true });
+  // Validate the whole update before touching existing links.
+  for (const { targetPath } of mountedSources) {
+    if (!fs.statSync(targetPath, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`Source folder does not exist or is not a directory: ${targetPath}`);
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink() && desiredLinks.has(entry.name)) {
+      throw new Error(`Source mount already exists: ${entry.name}`);
+    }
+  }
+  for (const entry of entries) {
+    if (!entry.isSymbolicLink()) continue;
+    const link = path.join(sourcesDir, entry.name);
+    if (fs.readlinkSync(link) === desiredLinks.get(entry.name)) {
+      desiredLinks.delete(entry.name);
+    } else {
+      fs.unlinkSync(link);
+    }
+  }
+  for (const [alias, targetPath] of desiredLinks) {
+    fs.symlinkSync(targetPath, path.join(sourcesDir, alias), "dir");
+  }
 }
 
 /**
  * Provision an isolated, dual-provider (Claude Code + Codex App-Server) workspace
- * for a single course. Safe to call repeatedly (idempotent).
+ * for a single course. Safe to call repeatedly (idempotent): omitted fields
+ * preserve existing configuration in the host-owned state directory.
  */
 export function provisionCourseWorkspace({
   courseId,
-  title,
-  courseCode = "",
-  studentIds = ["student-1"],
-  goal = "",
-  deadlineAt = null,
-  weeklyHours = 6,
-  bufferDays = 28,
-  sourceFolders = [],
-  provider = "claude-code",
+  title = undefined,
+  courseCode = undefined,
+  studentIds = undefined,
+  goal = undefined,
+  deadlineAt = undefined,
+  weeklyHours = undefined,
+  bufferDays = undefined,
+  sourceFolders = undefined,
+  provider = undefined,
+  defaultProvider = "claude-code",
   facultyRoot = null,
   openlmsHome = null,
-  mcpBinaryPath = DEFAULT_MCP_BINARY,
   initGit = true,
 }) {
   const cid = sanitizeId(courseId, "courseId");
-  if (!title || !String(title).trim()) {
+  const root = provisionFacultyRoot({ facultyRoot, openlmsHome, initGit });
+  const saved = findCourse(root, cid);
+  const existingMeta = saved.metadata || {};
+
+  const resolvedTitle = title !== undefined ? title : existingMeta.title;
+  if (!resolvedTitle || !String(resolvedTitle).trim()) {
     throw new Error("provisionCourseWorkspace requires a non-empty title");
   }
 
-  const root = provisionFacultyRoot({ facultyRoot, openlmsHome, mcpBinaryPath, initGit });
-  const folderName = `course-${cid}-${slugify(courseCode || title, "class")}`;
-  const courseDir = findExistingCourseDir(root.coursesRoot, cid) || path.join(root.coursesRoot, folderName);
-  const botId = `course-${cid}`;
+  const resolvedCourseCode = courseCode !== undefined ? courseCode : (existingMeta.courseCode ?? "");
+  const resolvedGoal = goal !== undefined ? goal : (existingMeta.goal ?? "");
+  const resolvedDeadlineAt = deadlineAt !== undefined ? deadlineAt : (existingMeta.deadlineAt ?? null);
+  const resolvedWeeklyHours = weeklyHours !== undefined ? weeklyHours : (existingMeta.weeklyHours ?? 6);
+  const resolvedBufferDays = bufferDays !== undefined ? bufferDays : (existingMeta.bufferDays ?? 28);
+  const resolvedProvider = provider ?? existingMeta.provider ?? defaultProvider;
+  const resolvedSourceFolders =
+    sourceFolders !== undefined ? sourceFolders : (existingMeta.sourceFolders ?? []);
 
-  // Create canonical directory layout.
-  for (const rel of [
-    "students",
-    "artifacts",
-    "solution_keys",
-    "sources",
-    "transcripts",
-    ".claude",
-    ".codex",
-  ]) {
-    fs.mkdirSync(path.join(courseDir, rel), { recursive: true });
+  const { courseDir, metaPath } = saved;
+  ensureDirectory(courseDir);
+  for (const rel of ["students", "artifacts", "solution_keys", "sources", "transcripts"]) {
+    ensureDirectory(path.join(courseDir, rel));
   }
-
-  const mountedSources = syncSourceMounts(courseDir, sourceFolders, root.deanPolicy.deniedPaths);
-
+  const mountedSources = describeSourceMounts(courseDir, resolvedSourceFolders, [
+    root.facultyRoot,
+    ...root.deanPolicy.deniedPaths,
+  ]);
+  if (sourceFolders !== undefined || !existingMeta.courseId) {
+    syncSourceMounts(path.join(courseDir, "sources"), mountedSources);
+  }
+  const botId = `course-${cid}`;
   const policy = createCourseSandboxPolicy({
     botId,
     courseId: cid,
@@ -463,46 +504,26 @@ export function provisionCourseWorkspace({
     deanDir: root.deanDir,
     sourceFolders: mountedSources.map((m) => m.targetPath),
     openlmsHome: openlmsHome || process.env.OPENLMS_HOME || DEFAULT_OPENLMS_HOME,
-    mcpServerCommand: mcpBinaryPath,
   });
-
-  const claudeConfig = buildClaudeSandboxConfig(policy, { mcpBinaryPath });
-  const codexConfig = buildCodexSandboxConfig(policy, { mcpBinaryPath });
-
-  // Dual-provider sandbox configs & traversal instructions (always refreshed so permission updates take effect).
-  writeFileAlways(
-    path.join(courseDir, ".claude", "settings.local.json"),
-    `${JSON.stringify(claudeConfig.settingsLocalJson, null, 2)}\n`,
-  );
-  writeFileAlways(path.join(courseDir, ".codex", "config.toml"), codexConfig.configToml);
 
   const guide = renderAgentInstructions({
     courseId: cid,
-    courseCode,
-    title,
+    courseCode: resolvedCourseCode,
+    title: resolvedTitle,
     policy,
     mountedSources,
-    bufferDays,
+    bufferDays: resolvedBufferDays,
   });
-  writeFileAlways(path.join(courseDir, "CLAUDE.md"), guide);
-  writeFileAlways(path.join(courseDir, "AGENTS.md"), guide);
+  writeAgentGuide(courseDir, guide);
 
   // Memory files created only if missing so repeated provisioning preserves learned memory.
   writeFileIfMissing(
     path.join(courseDir, "MEMORY.md"),
-    renderCourseMemoryTemplate({
-      courseId: cid,
-      courseCode,
-      title,
-      goal,
-      deadlineAt,
-      weeklyHours,
-      bufferDays,
-    }),
+    renderCourseMemoryTemplate({ courseCode: resolvedCourseCode, title: resolvedTitle }),
   );
   writeFileIfMissing(
     path.join(courseDir, "class-memory.md"),
-    renderClassMemoryTemplate({ courseCode, title }),
+    renderClassMemoryTemplate({ courseCode: resolvedCourseCode, title: resolvedTitle }),
   );
   writeFileIfMissing(
     path.join(courseDir, "resource-map.md"),
@@ -510,35 +531,44 @@ export function provisionCourseWorkspace({
   );
 
   // Tiny machine metadata for workspace discovery + artifact single-source manifest (not cognitive memory).
-  const metaPath = path.join(courseDir, ".workspace.json");
-  const existingMeta = fs.existsSync(metaPath)
-    ? JSON.parse(fs.readFileSync(metaPath, "utf8"))
-    : {};
-
   const metadata = {
     version: 1,
     botId,
     courseId: cid,
-    courseCode,
-    title,
-    goal,
-    deadlineAt,
-    weeklyHours,
-    bufferDays,
-    provider,
+    directory: path.basename(courseDir),
+    courseCode: resolvedCourseCode,
+    title: resolvedTitle,
+    goal: resolvedGoal,
+    deadlineAt: resolvedDeadlineAt,
+    weeklyHours: resolvedWeeklyHours,
+    bufferDays: resolvedBufferDays,
+    provider: resolvedProvider,
     authoredThroughAt: existingMeta.authoredThroughAt || null,
     sourceFolders: mountedSources.map((m) => m.targetPath),
     artifacts: existingMeta.artifacts || {},
     createdAt: existingMeta.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    updatedAt: existingMeta.updatedAt,
   };
+  if (JSON.stringify(metadata) !== JSON.stringify(existingMeta)) metadata.updatedAt = new Date().toISOString();
   writeFileAlways(metaPath, `${JSON.stringify(metadata, null, 2)}\n`);
+  if (saved.legacyPath) fs.unlinkSync(saved.legacyPath);
 
-  const workspace = {
-    botId,
-    courseId: cid,
-    courseCode,
-    title,
+  const workspace = buildCourseWorkspace(root, policy, mountedSources, metadata, metaPath);
+
+  // Discover existing student directories so reopening never drops enrolled students.
+  const existingStudents = existingStudentIds(courseDir);
+  const newStudents = studentIds ?? (existingStudents.length ? [] : ["student-1"]);
+  for (const sid of new Set([...existingStudents, ...newStudents])) ensureStudentWorkspace(workspace, sid);
+
+  return workspace;
+}
+
+function buildCourseWorkspace(root, policy, mountedSources, metadata, metaPath) {
+  return {
+    botId: policy.botId,
+    courseId: policy.courseId,
+    courseCode: metadata.courseCode,
+    title: metadata.title,
     facultyRoot: root.facultyRoot,
     deanDir: root.deanDir,
     coursesRoot: root.coursesRoot,
@@ -552,19 +582,48 @@ export function provisionCourseWorkspace({
     metaPath,
     mountedSources,
     policy,
-    providerConfigs: {
-      "claude-code": claudeConfig,
-      "codex-app-server": codexConfig,
-    },
     metadata,
+    students: Object.create(null),
   };
+}
 
-  workspace.students = {};
-  for (const sid of studentIds) {
-    const stu = ensureStudentWorkspace(workspace, sid);
-    workspace.students[stu.studentId] = stu;
+/**
+ * Load an already-provisioned course workspace strictly from disk without
+ * overwriting saved metadata or source mounts. Returns null if not found.
+ */
+export function loadCourseWorkspace({
+  courseId,
+  facultyRoot = null,
+  openlmsHome = null,
+}) {
+  const cid = sanitizeId(courseId, "courseId");
+  const facultyRootPath = resolveCanonicalPath(resolveFacultyRoot({ facultyRoot, openlmsHome }));
+  const root = {
+    facultyRoot: facultyRootPath,
+    coursesRoot: path.join(facultyRootPath, "courses"),
+    deanDir: path.join(facultyRootPath, "dean"),
+    stateDir: path.join(facultyRootPath, "state"),
+  };
+  const { metadata, courseDir, metaPath } = findCourse(root, cid);
+  if (!metadata) return null;
+
+  const policyArgs = {
+    botId: `course-${cid}`,
+    courseId: cid,
+    courseDir,
+    coursesRoot: root.coursesRoot,
+    deanDir: root.deanDir,
+    openlmsHome: openlmsHome || undefined,
+  };
+  const policy = createCourseSandboxPolicy({ ...policyArgs, sourceFolders: metadata.sourceFolders });
+  const mountedSources = describeSourceMounts(courseDir, policy.sourceFolders, [
+    root.facultyRoot,
+    ...policy.deniedPaths,
+  ]);
+  const workspace = buildCourseWorkspace(root, policy, mountedSources, metadata, metaPath);
+  for (const sid of existingStudentIds(courseDir)) {
+    workspace.students[sid] = studentWorkspacePaths(courseDir, sid);
   }
-
   return workspace;
 }
 
@@ -591,40 +650,45 @@ export function registerArtifactSource(
     );
   }
 
-  const meta = JSON.parse(fs.readFileSync(workspace.metaPath, "utf8"));
-  meta.artifacts = meta.artifacts || {};
-  meta.artifacts[key] = {
+  const artifact = {
     kind,
     source: sourceRelativePath,
     compiledPdf: compiledPdfPath,
     canvasFileId,
     updatedAt: new Date().toISOString(),
   };
-  meta.updatedAt = new Date().toISOString();
-  writeFileAlways(workspace.metaPath, `${JSON.stringify(meta, null, 2)}\n`);
-  workspace.metadata = meta;
-  return meta.artifacts[key];
+  updateCourseMetadata(workspace, { artifacts: { ...workspace.metadata.artifacts, [key]: artifact } });
+  return artifact;
+}
+
+export function updateCourseMetadata(workspace, changes) {
+  const metadata = { ...readCourseMetadata(workspace.metaPath), ...changes, updatedAt: new Date().toISOString() };
+  writeFileAlways(workspace.metaPath, `${JSON.stringify(metadata, null, 2)}\n`);
+  workspace.metadata = metadata;
+  return metadata;
 }
 
 export function listCourseWorkspaces(options = {}) {
   const facultyRoot = resolveFacultyRoot(options);
   const coursesRoot = path.join(facultyRoot, "courses");
-  if (!fs.existsSync(coursesRoot)) return [];
+  const stateDir = path.join(facultyRoot, "state");
+  const courses = new Map();
 
-  const results = [];
-  for (const entry of fs.readdirSync(coursesRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const metaPath = path.join(coursesRoot, entry.name, ".workspace.json");
-    if (!fs.existsSync(metaPath)) continue;
-    try {
-      const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
-      results.push({
-        ...meta,
-        courseDir: path.join(coursesRoot, entry.name),
-      });
-    } catch {
-      // Skip malformed workspace metadata
+  if (fs.existsSync(stateDir)) {
+    for (const file of fs.readdirSync(stateDir, { withFileTypes: true })) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      const saved = findCourse({ stateDir, coursesRoot }, path.basename(file.name, ".json"));
+      if (saved.metadata) courses.set(saved.metadata.courseId, { ...saved.metadata, courseDir: saved.courseDir });
     }
   }
-  return results;
+  if (fs.existsSync(coursesRoot)) {
+    for (const entry of fs.readdirSync(coursesRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const courseDir = path.join(coursesRoot, entry.name);
+      const legacy = readCourseMetadata(path.join(courseDir, ".workspace.json"));
+      if (legacy && !courses.has(legacy.courseId)) courses.set(legacy.courseId, { ...legacy, courseDir });
+    }
+  }
+
+  return [...courses.values()];
 }

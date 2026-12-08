@@ -86,4 +86,4 @@ Yarn 1, `PGGSSENCMODE=disable`, ports, secrets).
 | `config/initializers/openlms_jobs.rb` | on-demand background job worker trigger |
 | `desktop/` | native macOS Swift/WebKit shell (`Sources/*.swift`, `scripts/install-app.sh`) |
 | `mcp/` | zero-dependency Faculty MCP server for AI agents (`mcp/bin/openlms-mcp`, see [mcp/README.md](mcp/README.md)) |
-| `faculty/` | sandboxed per-course AI faculty workspaces, permission broker, dreaming memory, and provider adapters (see [faculty/README.md](faculty/README.md)) |
+| `faculty/` | per-course workspace provisioning, permission policies, memory consolidation, and provider adapters (see [faculty/README.md](faculty/README.md)) |

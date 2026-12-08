@@ -8,7 +8,7 @@ import {
   listStudentJournals,
   writeTranscript,
 } from "./memory.mjs";
-import { assertPathAccess } from "./sandbox.mjs";
+import { PermissionBroker, assertPathAccess } from "./sandbox.mjs";
 import { ensureStudentWorkspace, sanitizeId } from "./workspace.mjs";
 
 const DREAM_STATE_FILENAME = ".dream-state.json";
@@ -55,27 +55,29 @@ export function evaluateDreamTrigger(
 ) {
   const sid = sanitizeId(studentId, "studentId");
   const state = readDreamState(workspace.courseDir);
-  const lastStudentDreamAt = state.students?.[sid]?.lastDreamAt || null;
-  const pending = listStudentJournals(workspace, sid, {
-    sinceTimestamp: lastStudentDreamAt,
-  });
+  const previous = Object.hasOwn(state.students ?? {}, sid) ? state.students[sid] : null;
+  const lastStudentDreamAt = previous?.lastDreamAt || null;
+  const consolidatedFiles = new Set(previous?.consolidatedFiles ?? []);
+  const legacyWatermark = previous?.legacyWatermark ?? (previous?.consolidatedFiles ? null : lastStudentDreamAt);
+  const pending = listStudentJournals(workspace, sid, { sinceTimestamp: legacyWatermark })
+    .filter((journal) => !consolidatedFiles.has(journal.fileName));
 
   if (eventType === "dream.requested") {
-    return { due: true, reason: "explicit_request", pendingCount: pending.length, pending };
+    return { due: true, reason: "explicit_request", pendingCount: pending.length, pending, legacyWatermark };
   }
   if (eventType === "module.completed" && pending.length > 0) {
-    return { due: true, reason: "module_completed", pendingCount: pending.length, pending };
+    return { due: true, reason: "module_completed", pendingCount: pending.length, pending, legacyWatermark };
   }
   if (pending.length >= minPendingJournals) {
-    return { due: true, reason: "journal_threshold", pendingCount: pending.length, pending };
+    return { due: true, reason: "journal_threshold", pendingCount: pending.length, pending, legacyWatermark };
   }
   if (pending.length > 0 && lastStudentDreamAt) {
     const elapsedHours = (now.getTime() - Date.parse(lastStudentDreamAt)) / (1000 * 60 * 60);
     if (elapsedHours >= maxHoursSinceDream) {
-      return { due: true, reason: "time_threshold", pendingCount: pending.length, pending };
+      return { due: true, reason: "time_threshold", pendingCount: pending.length, pending, legacyWatermark };
     }
   }
-  return { due: false, reason: "below_threshold", pendingCount: pending.length, pending };
+  return { due: false, reason: "below_threshold", pendingCount: pending.length, pending, legacyWatermark };
 }
 
 /**
@@ -116,7 +118,7 @@ export function buildClassDreamPrompt(workspace, studentIds) {
     "Cross-check the student body's dreamed memories against course-level execution:",
     "1. Read every enrolled student's dreamed files:",
     ...dreamedFiles,
-    "2. Inspect `class-memory.md` and canonical artifact pointers in `.workspace.json` (do NOT duplicate PDFs into Markdown).",
+    "2. Inspect `class-memory.md` and the course materials under `artifacts/` as needed.",
     "3. Update `class-memory.md` with:",
     "   - Which lectures, problem sets, or quiz items are working vs. causing systematic friction.",
     "   - Concrete curriculum adjustments to weave into the next linear rolling-buffer authoring window",
@@ -165,6 +167,7 @@ export class DreamEngine {
   async runCourseDream({
     workspace,
     provider,
+    broker = null,
     studentIds = null,
     force = false,
     triggerEvent = "dream.requested",
@@ -181,6 +184,7 @@ export class DreamEngine {
     });
 
     const state = readDreamState(workspace.courseDir);
+    state.students = Object.assign(Object.create(null), state.students);
     const stage1Results = [];
 
     for (const sid of targetStudents) {
@@ -200,6 +204,7 @@ export class DreamEngine {
         phase: "dream.student",
         workspace,
         policy: workspace.policy,
+        broker,
         prompt,
         metadata: {
           courseId: workspace.courseId,
@@ -213,22 +218,42 @@ export class DreamEngine {
         trigger: "dream.student",
         prompt,
         response: run.output || "",
-        metadata: { studentId: sid, provider: provider.name },
+        metadata: {
+          studentId: sid,
+          provider: provider.name,
+          placeholder: Boolean(run.placeholder),
+        },
       });
 
-      const watermark =
-        check.pending.length > 0
-          ? check.pending[check.pending.length - 1].timestamp
-          : new Date().toISOString();
+      // Do NOT advance consolidation watermarks for placeholder/dry-run turns;
+      // keep journals pending so a live executor can consolidate them later.
+      if (run.placeholder) {
+        stage1Results.push({
+          studentId: sid,
+          skipped: false,
+          placeholder: true,
+          watermarkAdvanced: false,
+          pendingJournalsKept: check.pendingCount,
+          run,
+        });
+        continue;
+      }
 
+      const previous = Object.hasOwn(state.students, sid) ? state.students[sid] : null;
+      const watermark = new Date().toISOString();
       state.students[sid] = {
         lastDreamAt: watermark,
-        lastRunId: run.runId || null,
-        consolidatedCount: (state.students[sid]?.consolidatedCount || 0) + check.pendingCount,
+        legacyWatermark: check.legacyWatermark,
+        consolidatedFiles: [
+          ...(previous?.consolidatedFiles ?? []),
+          ...check.pending.map((journal) => journal.fileName),
+        ],
       };
       stage1Results.push({
         studentId: sid,
         skipped: false,
+        placeholder: false,
+        watermarkAdvanced: true,
         consolidatedJournals: check.pendingCount,
         watermark,
         run,
@@ -236,20 +261,23 @@ export class DreamEngine {
     }
 
     // Stage 2: Class-level memory cross-check above all students in the course.
-    const anyDreamed = stage1Results.some((r) => !r.skipped);
+    const anyRealDreamed = stage1Results.some((r) => !r.skipped && !r.placeholder);
+    const anyPlaceholder = stage1Results.some((r) => r.placeholder);
     let stage2Result = { skipped: true, reason: "no_student_updates" };
 
-    if (force || anyDreamed) {
-      const classPrompt = buildClassDreamPrompt(workspace, targetStudents);
+    if (force || anyRealDreamed || anyPlaceholder) {
+      const classStudents = Object.keys(workspace.students);
+      const classPrompt = buildClassDreamPrompt(workspace, classStudents);
       const classRun = await provider.runTurn({
         botId: workspace.botId,
         phase: "dream.class",
         workspace,
         policy: workspace.policy,
+        broker,
         prompt: classPrompt,
         metadata: {
           courseId: workspace.courseId,
-          studentIds: targetStudents,
+          studentIds: classStudents,
         },
       });
 
@@ -258,27 +286,42 @@ export class DreamEngine {
         trigger: "dream.class",
         prompt: classPrompt,
         response: classRun.output || "",
-        metadata: { studentIds: targetStudents, provider: provider.name },
+        metadata: {
+          studentIds: classStudents,
+          provider: provider.name,
+          placeholder: Boolean(classRun.placeholder),
+        },
       });
 
-      state.lastClassDreamAt = new Date().toISOString();
-      stage2Result = { skipped: false, studentIds: targetStudents, run: classRun };
+      if (!classRun.placeholder) {
+        state.lastClassDreamAt = new Date().toISOString();
+      }
+      stage2Result = {
+        skipped: false,
+        placeholder: Boolean(classRun.placeholder),
+        studentIds: classStudents,
+        run: classRun,
+      };
     }
 
     // Enforce bounded MEMORY.md cap after dreaming.
-    const capStatus = enforceMemoryCap(workspace.memoryPath, workspace.policy, {
+    const shouldPersistState = anyRealDreamed || (!stage2Result.skipped && !stage2Result.placeholder);
+    const capStatus = shouldPersistState ? enforceMemoryCap(workspace.memoryPath, workspace.policy, {
       maxLines: this.maxMemoryLines,
       maxBytes: this.maxMemoryBytes,
-    });
+    }) : null;
+    if (shouldPersistState) {
+      writeDreamState(workspace, state);
+    }
 
-    writeDreamState(workspace, state);
-
-    const snapshot = this.commitSnapshots
-      ? commitMemorySnapshot(
-          workspace.facultyRoot,
-          `dream(${workspace.botId}): consolidate student & class memory`,
-        )
-      : { committed: false, reason: "disabled" };
+    const snapshot =
+      this.commitSnapshots && shouldPersistState
+        ? commitMemorySnapshot(
+            workspace.facultyRoot,
+            workspace.courseDir,
+            `dream(${workspace.botId}): consolidate student & class memory`,
+          )
+        : { committed: false, reason: shouldPersistState ? "disabled" : "placeholder_run" };
 
     return {
       courseId: workspace.courseId,
@@ -293,9 +336,14 @@ export class DreamEngine {
   /**
    * Stage 3: Cross-course Dean consolidation pass under the Dean sandbox policy.
    */
-  async runDeanDream({ facultyRootInfo, courseWorkspaces, studentId, provider }) {
+  async runDeanDream({ facultyRootInfo, courseWorkspaces, studentId, provider, onApprovalRequest }) {
     const sid = sanitizeId(studentId, "studentId");
-    const prompt = buildDeanCrossCheckPrompt(courseWorkspaces, sid);
+    const enrolled = courseWorkspaces.filter((workspace) => workspace.students[sid]);
+    const readOnlyRoots = enrolled.flatMap((workspace) => [
+      workspace.classMemoryPath, workspace.students[sid].masteryPath, workspace.students[sid].pacingPath,
+    ].map((file) => assertPathAccess(workspace.policy, file, "read")));
+    const policy = Object.freeze({ ...facultyRootInfo.deanPolicy, readOnlyRoots: Object.freeze(readOnlyRoots) });
+    const prompt = buildDeanCrossCheckPrompt(enrolled, sid);
 
     const deanWorkspaceProxy = {
       botId: facultyRootInfo.deanPolicy.botId,
@@ -303,37 +351,39 @@ export class DreamEngine {
       facultyRoot: facultyRootInfo.facultyRoot,
       deanDir: facultyRootInfo.deanDir,
       courseDir: facultyRootInfo.deanDir,
-      policy: facultyRootInfo.deanPolicy,
+      policy,
     };
 
     const run = await provider.runTurn({
       botId: facultyRootInfo.deanPolicy.botId,
       phase: "dream.dean",
       workspace: deanWorkspaceProxy,
-      policy: facultyRootInfo.deanPolicy,
+      policy,
+      broker: new PermissionBroker(policy, { onApprovalRequest }),
       prompt,
       metadata: {
         studentId: sid,
-        courseIds: courseWorkspaces.map((w) => w.courseId),
+        courseIds: enrolled.map((w) => w.courseId),
       },
     });
 
     const deanMemoryPath = path.join(facultyRootInfo.deanDir, "MEMORY.md");
-    const capStatus = enforceMemoryCap(deanMemoryPath, facultyRootInfo.deanPolicy, {
+    const capStatus = run.placeholder ? null : enforceMemoryCap(deanMemoryPath, policy, {
       maxLines: this.maxMemoryLines,
       maxBytes: this.maxMemoryBytes,
     });
 
-    const snapshot = this.commitSnapshots
+    const snapshot = this.commitSnapshots && !run.placeholder
       ? commitMemorySnapshot(
           facultyRootInfo.facultyRoot,
-          `dream(dean): cross-check student ${sid} across ${courseWorkspaces.length} course(s)`,
+          facultyRootInfo.deanDir,
+          `dream(dean): cross-check student ${sid} across ${enrolled.length} course(s)`,
         )
-      : { committed: false, reason: "disabled" };
+      : { committed: false, reason: run.placeholder ? "placeholder_run" : "disabled" };
 
     return {
       studentId: sid,
-      courseIds: courseWorkspaces.map((w) => w.courseId),
+      courseIds: enrolled.map((w) => w.courseId),
       run,
       memoryCap: capStatus,
       snapshot,

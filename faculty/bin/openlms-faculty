@@ -3,6 +3,7 @@ import {
   FacultyOrchestrator,
   evaluatePathAccess,
   listCourseWorkspaces,
+  loadCourseWorkspace,
   provisionCourseWorkspace,
   provisionFacultyRoot,
 } from "../src/index.mjs";
@@ -52,11 +53,10 @@ Commands:
   list [--root <dir>]
       List provisioned course workspaces.
 
-  check-sandbox --course-id <id> --title <name> --path <target> [--mode read|write]
-                [--source <dir>]... [--root <dir>]
+  check-sandbox --course-id <id> --path <target> [--mode read|write] [--root <dir>]
       Verify whether a course bot's sandbox allows reading or writing <target>.
 
-  dispatch --course-id <id> --title <name> --event <type> [--student <id>]
+  dispatch --course-id <id> [--title <name>] --event <type> [--student <id>]
            [--provider claude-code|codex-app-server] [--root <dir>]
       Run a placeholder provider turn for an event against a course bot.
 `);
@@ -83,17 +83,19 @@ async function main() {
   }
 
   if (command === "provision") {
+    const students = asArray(flags.student);
+    const sources = asArray(flags.source);
     const ws = provisionCourseWorkspace({
       courseId: flags["course-id"],
       title: flags.title,
-      courseCode: flags.code || "",
-      studentIds: asArray(flags.student).length > 0 ? asArray(flags.student) : ["student-1"],
-      goal: flags.goal || "",
-      deadlineAt: flags.deadline || null,
-      weeklyHours: flags["weekly-hours"] ? Number(flags["weekly-hours"]) : 6,
-      bufferDays: flags["buffer-days"] ? Number(flags["buffer-days"]) : 28,
-      sourceFolders: asArray(flags.source),
-      provider: flags.provider || "claude-code",
+      courseCode: flags.code,
+      studentIds: students.length > 0 ? students : undefined,
+      goal: flags.goal,
+      deadlineAt: flags.deadline,
+      weeklyHours: flags["weekly-hours"] !== undefined ? Number(flags["weekly-hours"]) : undefined,
+      bufferDays: flags["buffer-days"] !== undefined ? Number(flags["buffer-days"]) : undefined,
+      sourceFolders: sources.length > 0 ? sources : undefined,
+      provider: flags.provider,
       facultyRoot,
     });
     console.log(
@@ -114,13 +116,8 @@ async function main() {
   }
 
   if (command === "check-sandbox") {
-    const ws = provisionCourseWorkspace({
-      courseId: flags["course-id"],
-      title: flags.title,
-      courseCode: flags.code || "",
-      sourceFolders: asArray(flags.source),
-      facultyRoot,
-    });
+    const ws = loadCourseWorkspace({ courseId: flags["course-id"], facultyRoot });
+    if (!ws) throw new Error("Provision this course before checking its sandbox");
     const verdict = evaluatePathAccess(ws.policy, flags.path, flags.mode || "read");
     console.log(JSON.stringify(verdict, null, 2));
     if (!verdict.allowed) process.exitCode = 2;
@@ -128,20 +125,24 @@ async function main() {
   }
 
   if (command === "dispatch") {
-    const orchestrator = new FacultyOrchestrator({
-      facultyRoot,
-      defaultProvider: flags.provider || "claude-code",
-    });
+    const students = asArray(flags.student);
+    const sources = asArray(flags.source);
+    const orchestrator = new FacultyOrchestrator({ facultyRoot });
     orchestrator.registerCourse({
       courseId: flags["course-id"],
       title: flags.title,
-      courseCode: flags.code || "",
-      sourceFolders: asArray(flags.source),
-      studentIds: asArray(flags.student).length > 0 ? asArray(flags.student) : ["student-1"],
+      courseCode: flags.code,
+      goal: flags.goal,
+      deadlineAt: flags.deadline,
+      weeklyHours: flags["weekly-hours"] !== undefined ? Number(flags["weekly-hours"]) : undefined,
+      bufferDays: flags["buffer-days"] !== undefined ? Number(flags["buffer-days"]) : undefined,
+      sourceFolders: sources.length > 0 ? sources : undefined,
+      studentIds: students.length > 0 ? students : undefined,
+      provider: flags.provider,
     });
     const result = await orchestrator.dispatchEvent({
       courseId: flags["course-id"],
-      studentId: asArray(flags.student)[0] || "student-1",
+      studentId: students[0],
       type: flags.event || "course.created",
       title: flags.summary || flags.event || "CLI Event",
       summary: flags.summary || "",

@@ -74,7 +74,7 @@ export function resolveCanonicalPath(targetPath, baseDir = process.cwd()) {
 
 export function isPathWithin(candidatePath, rootPath) {
   const rel = path.relative(rootPath, candidatePath);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
 }
 
 function dedupeCanonicalPaths(paths = []) {
@@ -121,8 +121,7 @@ export function createCourseSandboxPolicy({
   deanDir,
   sourceFolders = [],
   openlmsHome = process.env.OPENLMS_HOME || DEFAULT_OPENLMS_HOME,
-  mcpServerCommand = null,
-  networkAccess = "restricted",
+  networkAccess = "none",
 }) {
   if (!botId) throw new Error("createCourseSandboxPolicy requires botId");
   if (!courseDir) throw new Error("createCourseSandboxPolicy requires courseDir");
@@ -153,7 +152,6 @@ export function createCourseSandboxPolicy({
     sourceFolders: Object.freeze(canonicalSources),
     deniedPaths: Object.freeze(deniedPaths),
     networkAccess,
-    mcpServerCommand,
   });
 }
 
@@ -166,7 +164,6 @@ export function createDeanSandboxPolicy({
   deanDir,
   coursesRoot,
   openlmsHome = process.env.OPENLMS_HOME || DEFAULT_OPENLMS_HOME,
-  mcpServerCommand = null,
 }) {
   const canonicalDeanDir = resolveCanonicalPath(deanDir);
   const canonicalCoursesRoot = resolveCanonicalPath(coursesRoot);
@@ -182,7 +179,6 @@ export function createDeanSandboxPolicy({
     sourceFolders: Object.freeze([]),
     deniedPaths: Object.freeze(buildDefaultSensitiveDeniedPaths(openlmsHome)),
     networkAccess: "none",
-    mcpServerCommand,
   });
 }
 
@@ -292,26 +288,6 @@ export function assertPathAccess(policy, targetPath, mode = "read") {
   return verdict.resolvedPath;
 }
 
-const DEFAULT_SAFE_SHELL_PREFIXES = Object.freeze([
-  "rg ",
-  "rg\t",
-  "ls",
-  "find ",
-  "cat ",
-  "head ",
-  "tail ",
-  "wc ",
-  "git status",
-  "git diff",
-  "git log",
-  "tectonic ",
-  "typst ",
-  "pdftotext ",
-  "pdftoppm ",
-  "pdfinfo ",
-  "python3 ",
-]);
-
 const DEFAULT_DANGEROUS_SHELL_PATTERNS = Object.freeze([
   /\brm\s+-[^\s]*r[^\s]*f/i,
   /\bsudo\b/i,
@@ -328,9 +304,7 @@ const DEFAULT_DANGEROUS_SHELL_PATTERNS = Object.freeze([
  * - File read/write tools are checked against canonical paths.
  * - MCP tools are allowed when targeting the OpenLMS faculty MCP server (and,
  *   for course bots, scoped to their assigned course_id if supplied).
- * - Shell commands auto-allow safe in-sandbox study/build commands, hard-deny
- *   destructive patterns, and escalate everything else to `ask` (which invokes
- *   an optional approval callback, e.g. an inline Allow/Deny card in /faculty).
+ * - Shell commands require approval and must still run in the executor sandbox.
  */
 export class PermissionBroker {
   constructor(policy, { onApprovalRequest = null } = {}) {
@@ -400,6 +374,9 @@ export class PermissionBroker {
     }
 
     if (tool.startsWith("mcp__openlms_faculty__") || tool.startsWith("openlms_faculty:")) {
+      if (this.policy.role !== "course") {
+        return { action: "deny", reason: "Dean runs have no Canvas MCP access" };
+      }
       const requestedCourseId =
         request.args?.course_id !== undefined && request.args?.course_id !== null
           ? String(request.args.course_id)
@@ -438,16 +415,7 @@ export class PermissionBroker {
           };
         }
       }
-      if (DEFAULT_SAFE_SHELL_PREFIXES.some((prefix) => command === prefix.trim() || command.startsWith(prefix))) {
-        return {
-          action: "allow",
-          reason: "Safe in-sandbox inspection/build command",
-        };
-      }
-      return {
-        action: "ask",
-        reason: `Unclassified shell command requires approval: ${command.slice(0, 80)}`,
-      };
+      return { action: "ask", reason: "Shell execution requires approval and an enforced sandbox" };
     }
 
     return {
@@ -455,168 +423,4 @@ export class PermissionBroker {
       reason: `Tool "${tool}" requires explicit approval`,
     };
   }
-}
-
-function tomlString(value) {
-  return JSON.stringify(String(value));
-}
-
-function tomlArray(values) {
-  return `[${values.map(tomlString).join(", ")}]`;
-}
-
-/**
- * Compile a SandboxPolicy into Claude Code SDK / CLI launch & settings.local.json config.
- * Claude Code enforces:
- * - cwd confined to the bot's course directory
- * - --add-dir for read-only roots (mounted student folders + dean memory)
- * - explicit allow/deny rules in .claude/settings.local.json blocking writes to
- *   read-only roots and all access to denied/sibling paths
- * - --strict-mcp-config scoped exclusively to openlms_faculty
- */
-export function buildClaudeSandboxConfig(policy, { mcpBinaryPath = null } = {}) {
-  const writableGlob = `${policy.workingDirectory}/**`;
-  const allow = [
-    `Read(${writableGlob})`,
-    `Edit(${writableGlob})`,
-    `Write(${writableGlob})`,
-    `Glob(${writableGlob})`,
-    `Grep(${writableGlob})`,
-    ...policy.readOnlyRoots.flatMap((root) => [
-      `Read(${root}/**)`,
-      `Glob(${root}/**)`,
-      `Grep(${root}/**)`,
-    ]),
-    "Bash(rg *)",
-    "Bash(ls *)",
-    "Bash(tectonic *)",
-    "Bash(typst *)",
-    "Bash(pdftotext *)",
-    "Bash(pdftoppm *)",
-    "mcp__openlms_faculty__*",
-  ];
-
-  const deny = [
-    // Never write into mounted read-only student folders or dean memory.
-    ...policy.readOnlyRoots.flatMap((root) => [
-      `Edit(${root}/**)`,
-      `Write(${root}/**)`,
-    ]),
-    // Block protected host paths.
-    ...policy.deniedPaths.flatMap((denied) => [
-      `Read(${denied}/**)`,
-      `Read(${denied})`,
-      `Edit(${denied}/**)`,
-      `Write(${denied}/**)`,
-    ]),
-    "Bash(rm -rf *)",
-    "Bash(sudo *)",
-  ];
-
-  const mcpServers = mcpBinaryPath
-    ? {
-        openlms_faculty: {
-          command: mcpBinaryPath,
-          env: {
-            ...(policy.courseId ? { OPENLMS_SCOPED_COURSE_ID: policy.courseId } : {}),
-          },
-        },
-      }
-    : {};
-
-  const settingsLocalJson = {
-    permissions: {
-      defaultMode: "acceptEdits",
-      allow,
-      deny,
-    },
-    sandbox: {
-      enabled: true,
-      autoAllowBashIfSandboxed: true,
-    },
-  };
-
-  const cliArgs = [
-    "--permission-mode",
-    "acceptEdits",
-    "--strict-mcp-config",
-    ...policy.readOnlyRoots.flatMap((dir) => ["--add-dir", dir]),
-  ];
-
-  return {
-    provider: "claude-code",
-    cwd: policy.workingDirectory,
-    addDirs: [...policy.readOnlyRoots],
-    cliArgs,
-    mcpConfig: { mcpServers },
-    settingsLocalJson,
-  };
-}
-
-/**
- * Compile a SandboxPolicy into Codex App-Server / `codex exec` config & `.codex/config.toml`.
- * Codex enforces OS-level Seatbelt (macOS) / Landlock (Linux) sandboxing via
- * `sandbox_mode = "workspace-write"` with explicit writable_roots.
- */
-export function buildCodexSandboxConfig(policy, { mcpBinaryPath = null } = {}) {
-  const networkAllowed = policy.networkAccess !== "none";
-
-  // Codex app-server `thread/start` and `turn/start` sandboxPolicy object.
-  const appServerSandboxPolicy = {
-    type: "workspaceWrite",
-    writableRoots: [...policy.writableRoots],
-    readableRoots: [...policy.writableRoots, ...policy.readOnlyRoots],
-    networkAccess: networkAllowed,
-    excludeTmpdirEnvVar: false,
-    excludeSlashTmp: false,
-  };
-
-  const tomlLines = [
-    "# Auto-generated by OpenLMS Faculty Sandbox. Do not edit manually.",
-    `# Bot: ${policy.botId} (${policy.role})`,
-    `sandbox_mode = "workspace-write"`,
-    `approval_policy = "on-request"`,
-    "",
-    "[sandbox_workspace_write]",
-    `writable_roots = ${tomlArray(policy.writableRoots)}`,
-    `network_access = ${networkAllowed ? "true" : "false"}`,
-  ];
-
-  if (mcpBinaryPath) {
-    tomlLines.push(
-      "",
-      "[mcp_servers.openlms_faculty]",
-      `command = ${tomlString(mcpBinaryPath)}`,
-      "args = []",
-    );
-    if (policy.courseId) {
-      tomlLines.push(
-        "",
-        "[mcp_servers.openlms_faculty.env]",
-        `OPENLMS_SCOPED_COURSE_ID = ${tomlString(policy.courseId)}`,
-      );
-    }
-  }
-
-  tomlLines.push("");
-
-  const execArgs = [
-    "exec",
-    "--cd",
-    policy.workingDirectory,
-    "--sandbox",
-    "workspace-write",
-    "--skip-git-repo-check",
-    "--json",
-  ];
-
-  return {
-    provider: "codex-app-server",
-    cwd: policy.workingDirectory,
-    sandboxMode: "workspace-write",
-    approvalPolicy: "on-request",
-    appServerSandboxPolicy,
-    execArgs,
-    configToml: tomlLines.join("\n"),
-  };
 }

@@ -76,7 +76,7 @@ export function appendStudentJournal(
     "",
   ].join("\n");
 
-  fs.writeFileSync(filePath, body, "utf8");
+  fs.writeFileSync(filePath, body, { flag: "wx", mode: 0o600 });
 
   return {
     studentId: sid,
@@ -110,11 +110,12 @@ export function listStudentJournals(workspace, studentId, { sinceTimestamp = nul
   const sinceMs = sinceTimestamp ? Date.parse(sinceTimestamp) : null;
 
   const entries = [];
-  for (const name of fs.readdirSync(journalDir).sort()) {
-    if (!name.endsWith(".md")) continue;
+  for (const entry of fs.readdirSync(journalDir, { withFileTypes: true })) {
+    const name = entry.name;
+    if (!entry.isFile() || !name.endsWith(".md")) continue;
     const filePath = path.join(journalDir, name);
     const stat = fs.statSync(filePath);
-    if (!stat.isFile()) continue;
+    assertPathAccess(workspace.policy, filePath, "read");
     const content = fs.readFileSync(filePath, "utf8");
     const timestamp = parseFrontmatterTimestamp(content, stat.mtimeMs);
     if (sinceMs !== null && !Number.isNaN(sinceMs) && Date.parse(timestamp) <= sinceMs) {
@@ -129,7 +130,7 @@ export function listStudentJournals(workspace, studentId, { sinceTimestamp = nul
     });
   }
 
-  return entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.fileName.localeCompare(b.fileName));
 }
 
 /**
@@ -186,16 +187,11 @@ export function enforceMemoryCap(
 /**
  * Layer 4 (Injected Context): Assemble the compact working memory bundle
  * injected into a course bot's wake-time turn.
- * Reads ONLY capped memory files + read-only Dean profile + pointers to pending
- * journals (never dumps raw PDFs or full transcripts).
+ * Reads the course index, current student mastery and the Dean student profile.
+ * The turn links to other memory files when they are relevant.
  */
 export function readWorkingMemoryBundle(workspace, studentId = null) {
   const courseMemory = readTextIfExists(workspace.memoryPath, workspace.policy);
-  const classMemory = readTextIfExists(workspace.classMemoryPath, workspace.policy);
-  const resourceMap = readTextIfExists(workspace.resourceMapPath, workspace.policy);
-
-  const deanMemoryPath = path.join(workspace.deanDir, "MEMORY.md");
-  const deanMemory = readTextIfExists(deanMemoryPath, workspace.policy);
 
   let studentMemory = null;
   let deanStudentProfile = "";
@@ -205,10 +201,7 @@ export function readWorkingMemoryBundle(workspace, studentId = null) {
     studentMemory = {
       studentId: sid,
       mastery: readTextIfExists(student.masteryPath, workspace.policy),
-      pacing: readTextIfExists(student.pacingPath, workspace.policy),
-      recentJournals: listStudentJournals(workspace, sid)
-        .slice(-5)
-        .map((j) => ({ fileName: j.fileName, relativePath: j.relativePath, timestamp: j.timestamp })),
+
     };
     const deanStudentPath = path.join(workspace.deanDir, "students", `${sid}.md`);
     deanStudentProfile = readTextIfExists(deanStudentPath, workspace.policy);
@@ -216,12 +209,8 @@ export function readWorkingMemoryBundle(workspace, studentId = null) {
 
   return {
     courseMemory,
-    classMemory,
-    resourceMap,
-    deanMemory,
     deanStudentProfile,
     studentMemory,
-    artifacts: workspace.metadata?.artifacts || {},
   };
 }
 
@@ -267,25 +256,26 @@ export function writeTranscript(
  * Snapshot memory changes in the faculty git repo (if initialized) so any
  * dreaming consolidation or memory update can be inspected or rolled back.
  */
-export function commitMemorySnapshot(facultyRoot, message = "faculty: memory snapshot") {
+export function commitMemorySnapshot(facultyRoot, scopeDir, message) {
   const gitDir = path.join(facultyRoot, ".git");
   if (!fs.existsSync(gitDir)) {
     return { committed: false, reason: "no_git_repo" };
   }
 
   try {
-    execFileSync("git", ["add", "-A"], { cwd: facultyRoot, stdio: "ignore" });
-    const status = execFileSync("git", ["status", "--porcelain"], {
+    const opts = { cwd: facultyRoot, stdio: "ignore" };
+    const scope = path.relative(facultyRoot, scopeDir);
+    execFileSync("git", ["--literal-pathspecs", "add", "-A", "--", scope], opts);
+    const status = execFileSync("git", ["--literal-pathspecs", "status", "--porcelain", "--", scope], {
       cwd: facultyRoot,
       encoding: "utf8",
     }).trim();
     if (!status) {
       return { committed: false, reason: "clean" };
     }
-    execFileSync("git", ["commit", "-q", "-m", message], {
-      cwd: facultyRoot,
-      stdio: "ignore",
-    });
+    execFileSync("git", [
+      "-c", "core.hooksPath=/dev/null", "--literal-pathspecs", "commit", "-q", "--only", "-m", message, "--", scope,
+    ], opts);
     const sha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
       cwd: facultyRoot,
       encoding: "utf8",

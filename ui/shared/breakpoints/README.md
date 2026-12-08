@@ -136,4 +136,4 @@ yarn test @canvas/breakpoints
 
 - [InstUI Responsive](https://instructure.design/#Responsive)
 - [InstUI Themes](https://instructure.design/#canvas)
-- `ui/CLAUDE.md` - Canvas UI development guide
+- `ui/AGENTS.md` - Canvas UI development guide
