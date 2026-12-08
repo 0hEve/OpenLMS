@@ -18,7 +18,6 @@
 # with this program. If not, see <http://www.gnu.org/licenses/>.
 
 require_relative "../../common"
-require_relative "../pages/global_grades_page"
 require_relative "../pages/student_grades_page"
 
 describe "grades" do

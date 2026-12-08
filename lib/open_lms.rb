@@ -29,6 +29,22 @@ module OpenLms
         request.headers["Sec-Fetch-Site"] != "cross-site"
     end
 
+    # Whether script/openlms/build-extensions has installed the built-in
+    # browser extensions (the build output is not committed).
+    def extensions_built?
+      Rails.public_path.join("openlms/extensions/VERSIONS").exist?
+    end
+
+    # Cache-busting version for the built-in browser extensions served from
+    # public/openlms/extensions (see script/openlms/build-extensions). Static
+    # files are cached for a day, so their URLs change whenever they do.
+    def extensions_version
+      @extensions_version ||= begin
+        files = Dir[Rails.public_path.join("openlms/extensions/**/*.{js,css}").to_s]
+        Digest::SHA256.hexdigest(files.map { |f| "#{f}:#{File.mtime(f).to_i}:#{File.size(f)}" }.join("|"))[0, 12]
+      end
+    end
+
     # The student's login, or nil (no implicit sign-in) if it is missing.
     def local_pseudonym
       pseudonym = Account.default.pseudonyms.active.by_unique_id(student_email).first

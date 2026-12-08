@@ -49,6 +49,33 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
 - **Live Ruby development.** Class caching is enabled by default for fast responses; set
   `OPENLMS_RELOAD=1` (and optionally `OPENLMS_LOG_LEVEL=debug`) while editing Ruby files.
 
+## Campus shell and Better Canvas
+
+OpenLMS wraps Canvas in a student "campus" shell (OpenLMS's own code) and runs
+[Better Canvas](https://github.com/ksucpea/bettercanvas) 5.12.6 (MIT, pinned at `f8741f3`)
+on every page, built from its repo rather than reimplemented. Later upstream commits only
+relicense it; its closed-source successor (BetterCampus) is not used.
+
+- **Sidebar** (`public/openlms/extensions/campus.js` / `campus.css`): the only global
+  navigation. Search, Dashboard, Courses, Grades, Calendar, Inbox, Faculty, a course list with
+  each course's pages, and Settings and Collapse at the bottom. On narrow windows the mobile
+  header's menu button opens it as a drawer.
+- **Search** (⌘K / Ctrl+K): pages, courses, common course pages and planner items.
+- **Dashboard rail**: streak (days since a due date was last missed), notifications and GPA.
+- **Grades** (`/grades`, `grades.js` / `grades.css`; replaces Canvas's grades page): term goal,
+  class goals, term and cumulative GPA with a trend over every term, a card per class with a
+  What if slider, and term history. Grades come from the REST API (posted grades only).
+- **Settings** (sidebar): dark mode, credits per course and the grade scale. Dark mode is the
+  `widget_dashboard_dark_mode` user preference; `_head` passes it to `campus.js`, which themes
+  every page, and Better Canvas follows it. Credits and the scale are Canvas user custom data
+  (`edu.openlms`, `grades/credits` and `grades/scale`; goals are `grades/goals`), used by the
+  Grades page and the rail.
+- `runtime.js` gives Better Canvas the part of the `chrome.*` API it uses (storage, messages),
+  so the upstream code runs unmodified.
+- Setup builds it (`script/openlms/setup extensions`, also part of `setup assets`); the output
+  in `public/openlms/extensions/bettercanvas/` is not committed. To update, bump the pinned
+  commit in `script/openlms/build-extensions` (needs `git` and `node`). Tests: `node --test test/openlms/`.
+
 ## What was trimmed from upstream Canvas
 
 - **4 institutional plugins removed:** `academic_benchmark`, `account_reports`,

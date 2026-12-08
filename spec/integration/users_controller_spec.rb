@@ -303,25 +303,8 @@ describe UsersController do
       course_with_student(user: @student, active_all: true)
 
       get grades_url
-      student_grades = Nokogiri::HTML5(response.body).css(".student_grades tr")
-      expect(student_grades.length).to eq 2
-      expect(student_grades.text).to match(/#{@first_course.name}/)
-      expect(student_grades.text).to match(/#{@course.name}/)
-    end
-
-    it "lets an admin with view_all_grades view" do
-      course_with_student(active_all: true)
-      @first_course = @course
-      course_with_student(user: @student, active_all: true)
-      role = custom_account_role("grade viewer", account: Account.default)
-      account_admin_user_with_role_changes(role:, role_changes: { view_all_grades: true })
-      user_session(@user)
-
-      get "/users/#{@student.id}/grades"
-      student_grades = Nokogiri::HTML5(response.body).css(".student_grades tr")
-      expect(student_grades.length).to eq 2
-      expect(student_grades.text).to match(/#{@first_course.name}/)
-      expect(student_grades.text).to match(/#{@course.name}/)
+      ids = controller.js_env[:OPENLMS_GRADES][:courses].pluck(:id)
+      expect(ids).to contain_exactly(@first_course.id.to_s, @course.id.to_s)
     end
   end
 

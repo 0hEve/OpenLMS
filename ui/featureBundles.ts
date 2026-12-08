@@ -175,7 +175,6 @@ const featureBundles: {
   take_quiz: () => import('./features/take_quiz/index'),
   copy_warnings_modal: () => import('./features/copy_warnings_modal/index'),
   top_navigation_tools: () => import('./features/top_navigation_tools/index'),
-  user_grades: () => import('./features/user_grades/index'),
   user_lists: () => import('./features/user_lists/index'),
   user_logins: () => import('./features/user_logins/index'),
   user_name: () => import('./features/user_name/index'),

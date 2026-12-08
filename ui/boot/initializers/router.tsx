@@ -76,15 +76,6 @@ const portalRouter = createBrowserRouter(
         lazy={() => import('../../features/search/react/SearchRoute')}
       />
 
-      {(window.ENV.FEATURES.instui_nav || localStorage.instui_nav_dev) &&
-        ['/', '/*', '/*/*'].map(path => (
-          <Route
-            key={`key-to-${path}`}
-            path={path}
-            lazy={() => import('../../features/navigation_header/react/NavigationHeaderRoute')}
-          />
-        ))}
-
       {window.ENV.FEATURES.login_registration_ui_identity && NewLoginRoutes}
 
       {window.ENV.enhanced_rubrics_enabled && RubricRoutes}

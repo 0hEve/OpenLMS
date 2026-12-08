@@ -23,9 +23,4 @@ class CourseScoreStatistic < ApplicationRecord
 
   validates :course, :average, :score_count, presence: true
   validates :average, :score_count, numericality: true
-
-  # This looks goofy, but this is to be backwards compatible with the grades presenter where this is used.
-  def grades_presenter_hash
-    { score: average, students: score_count }
-  end
 end

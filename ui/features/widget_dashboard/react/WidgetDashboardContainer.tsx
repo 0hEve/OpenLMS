@@ -32,12 +32,10 @@ import {
   autoFocusObserverPicker,
 } from '@canvas/observer-picker/util/pageReloadHelper'
 import {useWidgetDashboard} from './hooks/useWidgetDashboardContext'
-import FeedbackQuestionTile from './components/FeedbackQuestionTile'
 import {useResponsiveContext} from './hooks/useResponsiveContext'
 import {useWidgetDashboardEdit} from './hooks/useWidgetDashboardEdit'
 import {useWidgetLayout} from './hooks/useWidgetLayout'
 import {toggleDashboardView} from '@canvas/dashboard-toggle/utils/dashboardToggle'
-import DarkModeToggle from './components/DarkModeToggle'
 import {useWidgetTheme} from './theme/WidgetThemeContext'
 
 const I18n = createI18nScope('widget_dashboard')
@@ -132,11 +130,6 @@ const WidgetDashboardContainer: React.FC = () => {
                 </Button>
               </Flex.Item>
             )}
-            {ENV.DASHBOARD_FEATURES?.widget_dashboard_dark_mode && (
-              <Flex.Item>
-                <DarkModeToggle />
-              </Flex.Item>
-            )}
             {isEditMode ? (
               <>
                 <Flex.Item>
@@ -193,9 +186,6 @@ const WidgetDashboardContainer: React.FC = () => {
             </View>
           </Flex.Item>
         )}
-        <Flex.Item>
-          <FeedbackQuestionTile />
-        </Flex.Item>
       </Flex>
       <DashboardTabs />
     </View>

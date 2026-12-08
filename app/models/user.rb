@@ -2142,6 +2142,10 @@ class User < ApplicationRecord
     # Explicit preference takes priority
     return preferences[:widget_dashboard_user_preference] unless preferences[:widget_dashboard_user_preference].nil?
 
+    # OpenLMS defaults to the widget dashboard; "Switch to old dashboard view"
+    # still stores an explicit preference above.
+    return true if OpenLms.single_user?
+
     # Require explicit opt-in for both "allowed" and "allowed_on" states
     # When preference is nil, return false
     false

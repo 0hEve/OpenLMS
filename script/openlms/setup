@@ -6,7 +6,8 @@
 #   script/openlms/setup config     # render config files only
 #   script/openlms/setup db         # database + AI professor + student only
 #   script/openlms/setup identities # student + AI professor logins and tokens only
-#   script/openlms/setup assets     # compile optimized js/css only
+#   script/openlms/setup assets     # compile optimized js/css (and the extensions)
+#   script/openlms/setup extensions # build the built-in Better Canvas only
 #
 # Safe to re-run: every step checks whether it is already done.
 set -euo pipefail
@@ -131,6 +132,12 @@ setup_assets() {
   USE_OPTIMIZED_JS=true SKIP_SOURCEMAPS=1 JS_BUILD_NO_FALLBACK=1 SASS_STYLE=compressed \
   COMPILE_ASSETS_NPM_INSTALL=0 COMPILE_ASSETS_API_DOCS=0 COMPILE_ASSETS_STYLEGUIDE=0 \
     bundle exec rake canvas:compile_assets
+  setup_extensions
+}
+
+setup_extensions() {
+  say "Better Canvas (built from its upstream repo)"
+  script/openlms/build-extensions
 }
 
 case "$step" in
@@ -144,11 +151,12 @@ case "$step" in
     setup_identities
     ;;
   assets) setup_assets ;;
+  extensions) setup_extensions ;;
   all)
     setup_deps
     setup_db
     setup_assets
     say "Done. Open OpenLMS from your Dock (or install it with desktop/scripts/install-app.sh)."
     ;;
-  *) echo "usage: script/openlms/setup [deps|config|db|identities|assets|all]" >&2; exit 64 ;;
+  *) echo "usage: script/openlms/setup [deps|config|db|identities|assets|extensions|all]" >&2; exit 64 ;;
 esac

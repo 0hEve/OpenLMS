@@ -882,7 +882,6 @@ CanvasRails::Application.routes.draw do
   post "images/users/:user_id/report" => "users#report_avatar_image", :as => :report_avatar_image
   put "images/users/:user_id" => "users#update_avatar_image", :as => :update_avatar_image
   get "grades" => "users#grades"
-  get "grades_for_student" => "users#grades_for_student"
 
   get "login" => "login#new"
   get "login/session_token" => "login#session_token", :as => :login_session_token
@@ -991,7 +990,6 @@ CanvasRails::Application.routes.draw do
     get :admin_merge
     get :admin_split
     get :user_for_merge
-    get :grades
     get :manageable_courses
     get "outcomes" => "outcomes#user_outcome_results"
     get "teacher_activity/course/:course_id" => "users#teacher_activity", :as => :course_teacher_activity
