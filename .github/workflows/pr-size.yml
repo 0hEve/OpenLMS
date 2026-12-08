@@ -1,7 +1,9 @@
 name: PR Size
 
+# pull_request_target never starts in this repo (startup_failure), so use pull_request.
+# Same-repo PRs get the write permissions below; PRs from other forks get read-only and won't be labelled.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited]
 
 permissions:
@@ -17,7 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # This privileged workflow must only read PR metadata; never checkout or run PR code.
+      # Reads PR metadata only; never checks out or runs PR code.
       - name: Update production and test size labels
         uses: actions/github-script@v8
         with:
