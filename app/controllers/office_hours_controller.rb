@@ -17,7 +17,7 @@
 # You should have received a copy of the GNU Affero General Public License along
 # with this program. If not, see <http://www.gnu.org/licenses/>.
 
-# Office hours in the Faculty tab: the learner's side of the conversation with
+# Office hours in the Faculty tab: the learner's persistent conversation with
 # the Dean of Faculty (see OpenLms::Dean). JSON only; the learner on this Mac
 # is the only one who can reach it, because every turn starts an agent run.
 class OfficeHoursController < ApplicationController
@@ -46,10 +46,6 @@ class OfficeHoursController < ApplicationController
     relay { dean.cancel }
   end
 
-  def destroy
-    relay { dean.reset }
-  end
-
   private
 
   def dean
@@ -57,20 +53,22 @@ class OfficeHoursController < ApplicationController
   end
 
   def relay
-    render json: present(yield)
+    render json: yield
   rescue OpenLms::Dean::Busy
     render_error(t("The Dean is still answering."), :conflict)
   rescue OpenLms::OfficeHours::Invalid => e
     render_error(e.message, :unprocessable_content)
   rescue OpenLms::AgentRuntime::Unavailable => e
-    render_error(e.message, :service_unavailable, code: "runtime_unavailable", state: present(dean.store.read))
+    render_error(e.message, :service_unavailable, code: "runtime_unavailable", state: fallback_state)
   rescue OpenLms::AgentRuntime::Error => e
-    render_error(e.message, e.status.between?(400, 599) ? e.status : 502, state: present(dean.store.read))
+    render_error(e.message, e.status.between?(400, 599) ? e.status : 502, state: fallback_state)
   end
 
-  # The learner never sees what is still queued for the Dean's next reply.
-  def present(state)
-    state.except("pending_widgets", "session")
+  def fallback_state
+    state = dean.store.read
+    state.except("pending_widgets", "session").merge(
+      "plan" => OpenLms::OfficeHours.present_plan(state["plan"])
+    )
   end
 
   def render_error(message, status, code: nil, state: nil)

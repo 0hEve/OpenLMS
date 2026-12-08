@@ -1,27 +1,43 @@
-// Office hours: how the Dean of Faculty talks to the learner in the Faculty tab.
-// The Dean writes its reply as plain text; these tools add the structured
-// question under that reply and keep the learning plan beside the chat current.
-// State lives in Rails (OpenLms::OfficeHours), reached with the professor token.
+// Tools the Dean of Faculty uses during office hours: structured questions
+// shown under its reply (widgets) and updates to the learning plan shown beside
+// the chat. The plan arrives with every turn, so there is no read tool.
 
-const BASE = "/api/v1/openlms/office_hours";
+const BASE = "/openlms/office_hours";
 
 const courseSchema = {
   type: "object",
   required: ["code", "title"],
   properties: {
-    code: { type: "string", description: "Short code, e.g. MATH 221." },
+    code: { type: "string", description: "Short code, e.g. MATH 101" },
     title: { type: "string" },
+    department: { type: "string", description: "Academic department name, e.g. Mathematics" },
     status: {
       type: "string",
       enum: ["placed", "review", "full"],
-      description: "placed: already known, skipped. review: known in part, condensed. full: taught from scratch.",
+      description: "placed = already mastered, review = fill gaps, full = take the whole course.",
     },
-    why: { type: "string", description: "One line on why this course is on the path, or why it was placed out." },
+    why: { type: "string", description: "One short line explaining the placement." },
     syllabus_hours: {
       type: "number",
-      description: "Study hours from the drafted syllabus. Leave out until the syllabus exists.",
+      description: "Total study hours from a drafted syllabus (never guessed before drafting).",
     },
-    course_id: { type: "integer", description: "The OpenLMS course id once the course is created." },
+    course_id: { type: "integer", description: "Canvas course ID once opened via faculty_open_course." },
+  },
+};
+
+const goalSchema = {
+  type: "object",
+  required: ["text"],
+  properties: {
+    id: { type: "string", description: "Stable short goal slug/ID (e.g. 'maths-core')." },
+    text: { type: "string", description: "The learner's goal in their words, tidied." },
+    breadth: { type: "string", enum: ["broad", "focused", "specific"] },
+    summary: { type: "string", description: "What reaching the goal means, in one line." },
+    stage: {
+      type: "string",
+      enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching", "completed"],
+    },
+    path: { type: "array", items: courseSchema },
   },
 };
 
@@ -29,12 +45,12 @@ export function createOfficeHoursTools(client) {
   return [
     {
       name: "office_hours_ask",
+      roles: ["dean"],
       description: [
-        "Put a structured question under your next office-hours reply, for the learner to answer in the chat.",
-        "Write the question itself in your reply text; the widget only collects the answer. One per turn.",
-        "Kinds: choice (options, multiple?, allow_other?), quiz (placement questions; options or free text; never include the answer key),",
-        "availability (days of the week and hours per day; no deadline), material (one folder path or URL),",
-        "proposal (the learning path to approve).",
+        "Put a structured interactive widget under your reply in office hours.",
+        "Use ONLY when you genuinely need structured input (e.g. intake choice, placement quiz, weekly availability, material path/URL, or path proposal).",
+        "Do NOT emit a widget during casual conversation, status check-ins, or open-ended advice.",
+        "Write the question itself in your reply text; the widget only collects the answer. At most one per turn.",
       ].join(" "),
       inputSchema: {
         type: "object",
@@ -55,7 +71,8 @@ export function createOfficeHoursTools(client) {
           allow_other: { type: "boolean", description: "choice: allow a free-text answer." },
           questions: {
             type: "array",
-            description: "quiz: 1-20 questions. Each question may have options (multiple choice) or none (free text). The learner can always answer 'I don't know yet'.",
+            description:
+              "quiz: 1-20 questions. Each question may have options (multiple choice) or none (free text). Never include the answer key; keep it in your workspace.",
             items: {
               type: "object",
               required: ["prompt"],
@@ -76,25 +93,33 @@ export function createOfficeHoursTools(client) {
 
     {
       name: "office_hours_update_plan",
+      roles: ["dean"],
       description: [
-        "Update the learning plan shown beside the office-hours chat. Send only the fields that changed.",
-        "path replaces the whole list of courses. projection (the finish date) is refused until every course",
-        "not placed out has syllabus_hours from a drafted syllabus and the learner has given weekly availability.",
+        "Update the learning plan shown beside office hours. Send only the fields that changed.",
+        "Supports multiple goals via `goals` (each with its own stage and course path) as well as learner `knowledge`, `materials`, and `pace` (0.5..2.0).",
+        "Availability is entered by the learner; projected finish date is computed automatically once every open course has syllabus_hours and weekly availability is set.",
       ].join(" "),
       inputSchema: {
         type: "object",
         properties: {
+          goals: {
+            type: "array",
+            description: "The learner's learning goals and their ordered course paths.",
+            items: goalSchema,
+          },
           goal: {
             type: "object",
+            description: "Shorthand for updating the primary/active goal.",
             properties: {
-              text: { type: "string", description: "The learner's goal in their words, tidied." },
+              id: { type: "string" },
+              text: { type: "string" },
               breadth: { type: "string", enum: ["broad", "focused", "specific"] },
-              summary: { type: "string", description: "What reaching the goal means, in one line." },
+              summary: { type: "string" },
             },
           },
           knowledge: {
             type: "object",
-            description: "What the learner already knows, from the interview and placement quiz.",
+            description: "What the learner already knows, from interviews and placement quizzes.",
             properties: {
               summary: { type: "string" },
               strengths: { type: "array", items: { type: "string" } },
@@ -102,7 +127,11 @@ export function createOfficeHoursTools(client) {
               evidence: { type: "string", description: "Where this comes from, e.g. 'placement quiz 5/7'." },
             },
           },
-          path: { type: "array", items: courseSchema },
+          path: {
+            type: "array",
+            description: "Shorthand for updating the primary/active goal's course path.",
+            items: courseSchema,
+          },
           materials: {
             type: "array",
             items: {
@@ -119,14 +148,15 @@ export function createOfficeHoursTools(client) {
           },
           stage: {
             type: "string",
-            enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching"],
+            enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching", "completed"],
+            description: "Shorthand for updating the primary/active goal's stage.",
           },
-          projection: {
-            type: "object",
-            properties: {
-              finish_on: { type: "string", description: "YYYY-MM-DD" },
-              basis: { type: "string", description: "One line on how you got there." },
-            },
+          pace: {
+            type: "number",
+            minimum: 0.5,
+            maximum: 2.0,
+            description:
+              "Study-hours multiplier (1.0 = normal, <1.0 = faster learner needing fewer hours, >1.0 = slower pace needing more hours).",
           },
         },
       },

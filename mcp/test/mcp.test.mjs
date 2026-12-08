@@ -638,3 +638,105 @@ test("office hours tools post widgets and plan updates to the Dean's API", async
     await mock.close();
   }
 });
+
+test("role-based MCP filtering isolates dean, course, and consult tool surfaces", async () => {
+  const client = new OpenLMSClient({ baseUrl: "http://127.0.0.1:1", token: "tok" });
+
+  const deanServer = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+  registerFacultyCapabilities(deanServer, client);
+  const deanTools = deanServer.listTools().map((t) => t.name);
+  assert.ok(deanTools.includes("office_hours_ask"));
+  assert.ok(deanTools.includes("office_hours_update_plan"));
+  assert.ok(deanTools.includes("faculty_roster"));
+  assert.ok(deanTools.includes("faculty_open_course"));
+  assert.ok(deanTools.includes("faculty_coordinate"));
+  assert.ok(deanTools.includes("list_courses"));
+  assert.equal(deanTools.includes("create_course"), false);
+  assert.equal(deanTools.includes("delete_course"), false);
+  assert.equal(deanTools.includes("create_module"), false);
+  assert.equal(deanTools.includes("faculty_course_update"), false);
+  assert.equal(deanTools.includes("list_quiz_questions"), false);
+
+  const courseServer = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "42" });
+  registerFacultyCapabilities(courseServer, client);
+  const courseToolList = courseServer.listTools();
+  const courseTools = courseToolList.map((t) => t.name);
+  assert.ok(courseTools.includes("create_module"));
+  assert.ok(courseTools.includes("faculty_roster"));
+  assert.ok(courseTools.includes("faculty_coordinate"));
+  assert.ok(courseTools.includes("faculty_course_update"));
+  assert.equal(courseTools.includes("office_hours_ask"), false);
+  assert.equal(courseTools.includes("faculty_open_course"), false);
+  assert.equal(courseTools.includes("create_course"), false);
+  const coordTool = courseToolList.find((t) => t.name === "faculty_coordinate");
+  assert.deepEqual(coordTool.inputSchema.properties.mode.enum, ["consult"]);
+
+  const consultServer = new MCPServer({ name: "openlms", version: "0.1.0", role: "consult", scopedCourseId: "42" });
+  registerFacultyCapabilities(consultServer, client);
+  const consultTools = consultServer.listTools().map((t) => t.name);
+  assert.ok(consultTools.includes("faculty_roster"));
+  assert.ok(consultTools.includes("get_course"));
+  assert.equal(consultTools.includes("faculty_coordinate"), false);
+  assert.equal(consultTools.includes("faculty_course_update"), false);
+  assert.equal(consultTools.includes("create_module"), false);
+  assert.equal(consultTools.includes("office_hours_ask"), false);
+
+  const denied = await deanServer.handleMessage({
+    jsonrpc: "2.0",
+    id: 99,
+    method: "tools/call",
+    params: { name: "create_course", arguments: { name: "Bypass" } },
+  });
+  assert.equal(denied.result.isError, true);
+  assert.match(denied.result.content[0].text, /unavailable for role/);
+});
+
+test("faculty_open_course creates Canvas course, enrolls learner, and provisions faculty workspace", async () => {
+  const mockCanvas = await startMockCanvas({
+    "POST /api/v1/accounts/1/courses": { id: 88, name: "MATH 201: Linear Algebra", course_code: "MATH 201", workflow_state: "available" },
+    "GET /api/v1/users/self": { id: 1, name: "AI Professor" },
+    "GET /api/v1/accounts/1/users": [{ id: 2, name: "Student", login_id: "student@openlms.local" }],
+    "POST /api/v1/courses/88/enrollments": { id: 501, user_id: 2, type: "StudentEnrollment", enrollment_state: "active" },
+  });
+  const mockRuntime = await startMockCanvas({
+    "POST /faculty/courses": {
+      status: 201,
+      data: { course_id: 88, bot: "course-88", code: "MATH 201", title: "Linear Algebra", department: { slug: "mathematics", name: "Mathematics" } },
+    },
+  });
+
+  const prevUrl = process.env.OPENLMS_AGENTS_URL;
+  const prevToken = process.env.OPENLMS_RUN_TOKEN;
+  process.env.OPENLMS_AGENTS_URL = mockRuntime.baseUrl;
+  process.env.OPENLMS_RUN_TOKEN = "rt_test_dean_token";
+
+  try {
+    const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(server, client);
+
+    const res = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 100,
+      method: "tools/call",
+      params: {
+        name: "faculty_open_course",
+        arguments: { code: "MATH 201", title: "Linear Algebra", department: "Mathematics", syllabus_hours: 45 },
+      },
+    });
+    assert.equal(res.result.isError, false);
+    const body = JSON.parse(res.result.content[0].text);
+    assert.equal(body.course_id, 88);
+    assert.equal(body.bot, "course-88");
+    assert.equal(mockRuntime.requests[0].headers.authorization, "Bearer rt_test_dean_token");
+    assert.equal(mockRuntime.requests[0].body.course_id, 88);
+    assert.equal(mockRuntime.requests[0].body.department, "Mathematics");
+  } finally {
+    if (prevUrl === undefined) delete process.env.OPENLMS_AGENTS_URL;
+    else process.env.OPENLMS_AGENTS_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.OPENLMS_RUN_TOKEN;
+    else process.env.OPENLMS_RUN_TOKEN = prevToken;
+    await mockCanvas.close();
+    await mockRuntime.close();
+  }
+});

@@ -1,129 +1,131 @@
 # frozen_string_literal: true
 
-#
-# Copyright (C) 2026 - present Instructure, Inc.
-#
-# This file is part of Canvas.
-#
-# Canvas is free software: you can redistribute it and/or modify it under
-# the terms of the GNU Affero General Public License as published by the Free
-# Software Foundation, version 3 of the License.
-#
-# Canvas is distributed in the hope that it will be useful, but WITHOUT ANY
-# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
-# A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
-# details.
-#
-# You should have received a copy of the GNU Affero General Public License along
-# with this program. If not, see <http://www.gnu.org/licenses/>.
+require "spec_helper"
+require "tmpdir"
 
-describe OpenLms::Dean do
-  subject(:dean) { described_class.new(store:, runtime:) }
-
-  let(:store) { OpenLms::OfficeHours.new(dir:) }
-  let(:runtime) { instance_double(OpenLms::AgentRuntime) }
-
-  attr_reader :dir
+RSpec.describe OpenLms::Dean do
+  let(:store) { OpenLms::OfficeHours.new(dir: @dir, migrate_legacy: false) }
 
   around do |example|
-    Dir.mktmpdir("office-hours") do |tmp|
-      @dir = tmp
+    Dir.mktmpdir("openlms-dean-") do |dir|
+      @dir = dir
       example.run
     end
   end
 
-  before do
-    allow(runtime).to receive(:get).with("/settings", timeout: 10).and_return({ "selection" => { "provider" => "anthropic" } })
-  end
+  def build_runtime(runs: {}, assignments: [], roster: { "departments" => [], "courses" => [], "assignments" => [], "digest" => "" })
+    calls = []
+    reported = []
+    rt = Object.new
+    rt.define_singleton_method(:calls) { calls }
+    rt.define_singleton_method(:reported) { reported }
+    rt.define_singleton_method(:get) do |path, timeout: 10| # rubocop:disable Lint/UnusedBlockArgument
+      calls << [:get, path]
+      return { "selection" => { "provider" => "anthropic", "model" => "claude-opus-5-5" } } if path == "/settings"
+      return roster if path == "/faculty/roster"
+      return { "assignments" => assignments.reject { |a| reported.include?(a["id"]) } } if path.start_with?("/faculty/assignments")
 
-  it "starts a run of the Dean in the office-hours lane with the learner's words" do
-    expect(runtime).to receive(:post) do |path, body, **|
-      expect(path).to eql("/runs")
-      expect(body[:prompt]).to include("The learner says:\nTeach me maths")
-      expect(body[:systemPrompt]).to include("Never ask for a deadline")
-      expect(body[:lane]).to eql("office-hours")
-      expect(body[:workspace]).to eql(dir)
-      expect(body[:sessionId]).to be_nil
-      { "id" => "run_1", "status" => "queued", "provider" => "anthropic" }
+      run_id = path[%r{/runs/([^?]+)}, 1]
+      runs[run_id] || raise(OpenLms::AgentRuntime::Error.new("not found", 404))
     end
-    state = dean.submit(text: "Teach me maths")
-    expect(state["run"]).to include("id" => "run_1", "status" => "queued")
-    expect(state["messages"].last).to include("role" => "learner", "text" => "Teach me maths")
+    rt.define_singleton_method(:post) do |path, body = {}, timeout: 30| # rubocop:disable Lint/UnusedBlockArgument
+      calls << [:post, path, body]
+      if path =~ %r{/faculty/assignments/([^/]+)/reported}
+        reported << Regexp.last_match(1)
+        return { "ok" => true }
+      end
+      if path == "/runs"
+        id = "run_#{calls.length}"
+        runs[id] ||= { "id" => id, "status" => "running", "provider" => "anthropic", "model" => "claude-opus-5-5", "events" => [] }
+        return runs[id]
+      end
+      { "ok" => true }
+    end
+    rt
   end
 
-  it "refuses a second turn while the Dean is answering" do
-    allow(runtime).to receive(:post).and_return({ "id" => "run_1", "status" => "running" })
-    dean.submit(text: "hi")
-    expect { dean.submit(text: "again") }.to raise_error(described_class::Busy)
+  it "sends agent:{kind:'dean'} instead of raw workspace and blocks concurrent submits" do
+    rt = build_runtime
+    dean = described_class.new(store:, runtime: rt)
+
+    state = dean.submit(text: "How am I doing in my classes?")
+    expect(state["run"]["status"]).to eq("running")
+    post_call = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }
+    expect(post_call[2][:agent]).to eq({ kind: "dean" })
+    expect(post_call[2]).not_to have_key(:workspace)
+
+    expect { dean.submit(text: "Second tab") }.to raise_error(OpenLms::Dean::Busy)
   end
 
-  it "attaches the widgets the Dean asked for to its reply when the run ends" do
-    allow(runtime).to receive(:post).and_return({ "id" => "run_1", "status" => "running", "provider" => "anthropic" })
-    dean.submit(text: "Teach me maths")
-    widget = OpenLms::OfficeHours.build_widget({ kind: "availability" })
-    store.update { |s| s["pending_widgets"] << widget }
-    allow(runtime).to receive(:get).with("/runs/run_1?events=1", timeout: 10).and_return(
-      "status" => "completed",
-      "sessionId" => "sess_1",
-      "provider" => "anthropic",
-      "events" => [{ "type" => "message", "text" => "Which days can you study?" }]
-    )
+  it "clears reserved starting state if runtime fails during POST /runs" do
+    rt = Object.new
+    rt.define_singleton_method(:get) do |path, timeout: 10| # rubocop:disable Lint/UnusedBlockArgument
+      return { "selection" => { "provider" => "anthropic" } } if path == "/settings"
+
+      raise OpenLms::AgentRuntime::Unavailable, "down"
+    end
+    rt.define_singleton_method(:post) { |_p, _b = {}, timeout: 30| raise OpenLms::AgentRuntime::Unavailable, "down" } # rubocop:disable Lint/UnusedBlockArgument
+
+    dean = described_class.new(store:, runtime: rt)
+    expect { dean.submit(text: "Hello") }.to raise_error(OpenLms::AgentRuntime::Unavailable)
+    expect(dean.active?(store.read)).to be(false)
+  end
+
+  it "starts a batched report-resume turn when course professors finish work" do
+    runs = {}
+    assignments = [
+      {
+        "id" => "as_1",
+        "bot" => "course-10",
+        "mode" => "work",
+        "status" => "completed",
+        "envelope" => "[From MATH 101 Professor (bot) · report on work as_1: done · information only]\nWeek 1 built."
+      }
+    ]
+    rt = build_runtime(runs:, assignments:)
+    dean = described_class.new(store:, runtime: rt)
 
     state = dean.sync
-    reply = state["messages"].last
-    expect(reply).to include("role" => "dean", "text" => "Which days can you study?")
-    expect(reply["widgets"].pluck("id")).to eql([widget["id"]])
-    expect(state["session"]).to eql({ "id" => "sess_1", "provider" => "anthropic" })
-    expect(state["pending_widgets"]).to eql([])
-  end
+    expect(state["run"]["kind"]).to eq("report")
+    # Not marked reported until the Dean's report turn actually completes.
+    expect(rt.reported).to eq([])
+    post_call = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }
+    expect(post_call[2][:prompt]).to include("Week 1 built.")
 
-  it "applies a finished run only once" do
-    allow(runtime).to receive(:post).and_return({ "id" => "run_1", "status" => "running" })
-    dean.submit(text: "hi")
-    allow(runtime).to receive(:get).with("/runs/run_1?events=1", timeout: 10)
-                                   .and_return("status" => "completed", "events" => [{ "type" => "message", "text" => "Hello" }])
-    stale = store.read
+    runs[state["run"]["id"]] = {
+      "id" => state["run"]["id"],
+      "status" => "completed",
+      "provider" => "anthropic",
+      "events" => [{ "type" => "message", "text" => "MATH 101 is ready." }]
+    }
     dean.sync
-    allow(store).to receive(:read).and_return(stale) # a second tab that read the state before the first sync wrote it
-    expect(dean.sync["messages"].count { |m| m["role"] == "dean" }).to be(1)
+    expect(rt.reported).to eq(["as_1"])
   end
 
-  it "records an answered widget, puts availability in the plan and resumes the session" do
-    widget = OpenLms::OfficeHours.build_widget({ kind: "availability" })
+  it "runs automatic compaction when conversation exceeds threshold and resets provider session" do
     store.update do |s|
-      s["messages"] << OpenLms::OfficeHours.message("dean", "When can you study?", "widgets" => [widget])
-      s["session"] = { "id" => "sess_1", "provider" => "anthropic" }
+      s["session"] = { "id" => "old_sess", "provider" => "anthropic" }
+      40.times { |i| s["messages"] << OpenLms::OfficeHours.message(i.even? ? "learner" : "dean", "Turn #{i}") }
       s
     end
-    expect(runtime).to receive(:post) do |_path, body, **|
-      expect(body[:sessionId]).to eql("sess_1")
-      expect(body[:prompt]).to include("answered your availability question")
-      { "id" => "run_2", "status" => "queued" }
-    end
-    state = dean.submit(widget_id: widget["id"], response: { days: { tue: 3, sun: 6 } })
-    expect(state["plan"]["availability"]).to eql({ "days" => { "tue" => 3.0, "sun" => 6.0 }, "weekly_hours" => 9.0 })
-    expect(OpenLms::OfficeHours.find_widget(state, widget["id"])["response"]).to be_present
-  end
+    runs = {}
+    rt = build_runtime(runs:)
+    dean = described_class.new(store:, runtime: rt)
 
-  it "replays the conversation when the provider changed" do
-    store.update do |s|
-      s["messages"] << OpenLms::OfficeHours.message("learner", "Teach me maths")
-      s["messages"] << OpenLms::OfficeHours.message("dean", "What is your goal?")
-      s["session"] = { "id" => "codex_thread", "provider" => "openai" }
-      s
-    end
-    expect(runtime).to receive(:post) do |_path, body, **|
-      expect(body[:sessionId]).to be_nil
-      expect(body[:prompt]).to start_with("Conversation so far")
-      expect(body[:prompt]).to include("Dean: What is your goal?")
-      { "id" => "run_3", "status" => "queued" }
-    end
-    dean.submit(text: "Deep understanding")
-  end
+    state = dean.sync
+    expect(state["run"]["kind"]).to eq("compaction")
+    run_id = state["run"]["id"]
+    runs[run_id] = {
+      "id" => run_id,
+      "status" => "completed",
+      "provider" => "anthropic",
+      "events" => [{ "type" => "message", "text" => "## Goals and decisions\nStudying maths." }]
+    }
 
-  it "notes a runtime that is down in the conversation" do
-    allow(runtime).to receive(:get).with("/settings", timeout: 10).and_raise(OpenLms::AgentRuntime::Unavailable, "not running")
-    expect { dean.submit(text: "hi") }.to raise_error(OpenLms::AgentRuntime::Unavailable)
-    expect(store.read["messages"].last).to include("role" => "system", "error" => true, "text" => "not running")
+    done = dean.sync
+    expect(done["compaction"]["count"]).to eq(1)
+    expect(done["messages"].last["kind"]).to eq("compaction")
+    expect(done["messages"].last["text"]).to eq("Earlier conversation summarized")
+    expect(store.read["session"]).to be_nil
   end
 end

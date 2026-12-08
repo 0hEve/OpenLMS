@@ -21,37 +21,42 @@ require "fileutils"
 require "securerandom"
 
 module OpenLms
-  # Office hours: the learner's conversation with the Dean of Faculty, the agent
-  # that turns a goal into a learning path. Nothing here decides what to teach.
-  # The Dean runs in the agent runtime (Codex or Claude) and, through the
-  # `openlms` MCP server, posts the structured questions the learner answers
-  # (widgets) and writes the learning plan shown beside the chat.
+  # Office hours state store: the learner's single persistent conversation with
+  # the Dean of Faculty (Chief of Staff).
   #
-  # One conversation per learner, kept as JSON in
-  # $OPENLMS_HOME/faculty/office-hours/session.json and guarded by a file lock,
-  # because Rails (learner side) and the MCP server (agent side, through the
-  # API) write it concurrently.
+  # State lives outside the Dean's writable workspace in host-owned
+  # $OPENLMS_HOME/faculty/state/office-hours/session.json (guarded by flock,
+  # 0600, atomic rename), so the Dean can never bypass validation by editing
+  # session.json with its file tools.
   class OfficeHours
     class Invalid < StandardError; end
 
     WIDGET_KINDS = %w[choice quiz availability material proposal].freeze
     DAYS = %w[mon tue wed thu fri sat sun].freeze
+    WDAY_KEYS = %w[sun mon tue wed thu fri sat].freeze
     COURSE_STATUSES = %w[placed review full].freeze
-    MAX_MESSAGES = 400
+    GOAL_STAGES = %w[intake placement planning proposed approved building teaching completed].freeze
+    MAX_MESSAGES = 1500
     MAX_TEXT = 20_000
+    MAX_GOALS = 12
 
     def self.home
       ENV["OPENLMS_HOME"].presence || File.join(Dir.home, "Library", "Application Support", "OpenLMS")
     end
 
-    def self.workspace
-      File.join(home, "faculty", "office-hours")
+    def self.state_dir
+      File.join(home, "faculty", "state", "office-hours")
+    end
+
+    def self.legacy_file
+      File.join(home, "faculty", "office-hours", "session.json")
     end
 
     attr_reader :dir
 
-    def initialize(dir: self.class.workspace)
+    def initialize(dir: self.class.state_dir, migrate_legacy: dir == self.class.state_dir)
       @dir = dir
+      @migrate_legacy = migrate_legacy
     end
 
     def file
@@ -72,22 +77,12 @@ module OpenLms
       end
     end
 
-    def reset!
-      with_lock(File::LOCK_EX) do
-        if File.exist?(file)
-          archive = File.join(dir, "archive")
-          FileUtils.mkdir_p(archive, mode: 0o700)
-          FileUtils.mv(file, File.join(archive, "session-#{Time.now.utc.strftime("%Y%m%dT%H%M%S")}.json"))
-        end
-        blank
-      end
-    end
-
     def blank
       {
-        "version" => 1,
+        "version" => 2,
         "session" => nil,
         "run" => nil,
+        "compaction" => blank_compaction,
         "messages" => [],
         "pending_widgets" => [],
         "plan" => blank_plan,
@@ -95,15 +90,25 @@ module OpenLms
       }
     end
 
+    def blank_compaction
+      {
+        "summary" => nil,
+        "through" => nil,
+        "at" => nil,
+        "count" => 0,
+        "last_attempt_at" => nil,
+        "attempts" => 0,
+        "last_outcome" => nil
+      }
+    end
+
     def blank_plan
       {
-        "goal" => nil,
+        "goals" => [],
         "knowledge" => nil,
         "availability" => nil,
         "materials" => [],
-        "path" => [],
-        "projection" => nil,
-        "stage" => "intake"
+        "pace" => 1.0
       }
     end
 
@@ -208,8 +213,6 @@ module OpenLms
 
     # --- agent side (MCP) ---------------------------------------------------
 
-    # A structured question from the Dean. It is queued and attached to the
-    # Dean's reply when the run that asked it finishes.
     def self.build_widget(raw)
       raw = stringify(raw)
       kind = raw["kind"].to_s
@@ -235,66 +238,232 @@ module OpenLms
       widget.compact.merge("response" => nil)
     end
 
-    # Merge the Dean's update into the plan. A finish date is only accepted
-    # once every course the learner still has to take carries hours from a
-    # drafted syllabus: before that there is nothing to estimate from.
+    # Merge the Dean's update into the plan. Supports both multi-goal `goals`
+    # and shorthand `goal` / `path` / `stage`. Projection is never stored—it is
+    # derived dynamically from availability, pace, and syllabus_hours.
     def self.merge_plan(plan, raw)
       raw = stringify(raw)
-      if raw.key?("goal")
-        g = raw["goal"] || {}
-        plan["goal"] = g.blank? ? nil : { "text" => short!(g["text"], 1000, "goal text"), "breadth" => enum(g["breadth"], %w[broad focused specific]), "summary" => short(g["summary"], 1000) }.compact
+      plan = normalize_plan(plan)
+
+      if raw.key?("goals")
+        plan["goals"] = Array(raw["goals"]).first(MAX_GOALS).map.with_index { |g, i| normalize_goal(g, i) }
       end
+
+      if raw.key?("goal") || raw.key?("path") || raw.key?("stage")
+        target = active_goal(plan)
+        if raw.key?("goal")
+          g = raw["goal"] || {}
+          if g.blank?
+            plan["goals"].delete(target) if target
+            target = nil
+          else
+            if target.nil?
+              target = { "id" => short(g["id"], 60) || "goal_#{plan["goals"].length + 1}", "stage" => "intake", "path" => [] }
+              plan["goals"] << target
+            end
+            target["id"] = short(g["id"], 60) || target["id"]
+            target["text"] = short!(g["text"], 1000, "goal text")
+            target["breadth"] = enum(g["breadth"], %w[broad focused specific]) if g.key?("breadth")
+            target["summary"] = short(g["summary"], 1000) if g.key?("summary")
+            target.compact!
+          end
+        end
+        if raw.key?("path")
+          target ||= begin
+            g = { "id" => "goal_#{plan["goals"].length + 1}", "text" => "Learning plan", "stage" => "planning", "path" => [] }
+            plan["goals"] << g
+            g
+          end
+          target["path"] = Array(raw["path"]).first(30).map { |c| course(c) }
+        end
+        if raw.key?("stage") && target
+          target["stage"] = enum(raw["stage"], GOAL_STAGES) || target["stage"]
+        end
+      end
+
       if raw.key?("knowledge")
         k = raw["knowledge"] || {}
         plan["knowledge"] = k.blank? ? nil : { "summary" => short(k["summary"], 1000), "strengths" => strings(k["strengths"]), "gaps" => strings(k["gaps"]), "evidence" => short(k["evidence"], 500) }.compact
       end
-      plan["path"] = Array(raw["path"]).first(30).map { |c| course(c) } if raw.key?("path")
+
       if raw.key?("materials")
         plan["materials"] = Array(raw["materials"]).first(20).map do |m|
           ref = short!(m["ref"], 2000, "material ref")
           { "kind" => enum(m["kind"], %w[folder url library]) || material_kind(ref) || "library", "ref" => ref, "label" => short(m["label"], 200), "status" => enum(m["status"], %w[linked reading read refused]) || "linked", "note" => short(m["note"], 500) }.compact
         end
       end
-      plan["stage"] = enum(raw["stage"], %w[intake placement planning proposed approved building teaching]) || plan["stage"] if raw.key?("stage")
-      if raw.key?("projection")
-        projection = raw["projection"]
-        if projection.blank?
-          plan["projection"] = nil
-        else
-          error = projection_error(plan)
-          raise Invalid, error if error
 
-          plan["projection"] = {
-            "finish_on" => Date.iso8601(projection["finish_on"].to_s).iso8601,
-            "total_hours" => syllabus_total(plan),
-            "basis" => short(projection["basis"], 1000)
-          }.compact
-        end
-      elsif plan["projection"] && raw.key?("path")
-        # A changed path keeps its finish date only while every course still has syllabus hours.
-        plan["projection"] = projection_error(plan) ? nil : plan["projection"].merge("total_hours" => syllabus_total(plan))
+      if raw.key?("pace")
+        pace = raw["pace"].to_f
+        raise Invalid, "pace must be between 0.5 and 2.0" unless pace.between?(0.5, 2.0)
+
+        plan["pace"] = pace.round(2)
       end
+
+      plan.delete("projection")
       plan
-    rescue Date::Error
-      raise Invalid, "projection.finish_on must be an ISO date (YYYY-MM-DD)."
     end
 
-    def self.open_courses(plan)
-      plan["path"].reject { |c| c["status"] == "placed" }
+    # Lift legacy v1 single-goal plans into the v2 multi-goal shape.
+    def self.normalize_plan(raw)
+      plan = (raw || {}).deep_dup
+      goals = Array(plan["goals"])
+      if goals.empty? && (plan["goal"].present? || Array(plan["path"]).any?)
+        g = plan["goal"] || {}
+        goals = [{
+          "id" => short(g["id"], 60) || "goal_1",
+          "text" => short(g["text"], 1000) || "Learning plan",
+          "breadth" => enum(g["breadth"], %w[broad focused specific]),
+          "summary" => short(g["summary"], 1000),
+          "stage" => enum(plan["stage"], GOAL_STAGES) || "intake",
+          "path" => Array(plan["path"]).map { |c| course(c) }
+        }.compact]
+      end
+      {
+        "goals" => goals,
+        "knowledge" => plan["knowledge"],
+        "availability" => plan["availability"],
+        "materials" => Array(plan["materials"]),
+        "pace" => (plan["pace"].to_f.positive? ? plan["pace"].to_f.clamp(0.5, 2.0).round(2) : 1.0)
+      }
     end
 
-    def self.syllabus_total(plan)
-      open_courses(plan).sum { |c| c["syllabus_hours"].to_f }.round(1)
+    def self.active_goal(plan)
+      goals = Array(plan["goals"])
+      goals.reverse.find { |g| g["stage"] != "completed" } || goals.last
     end
 
-    # Why a finish date cannot be projected yet, or nil when it can.
-    def self.projection_error(plan)
-      open = open_courses(plan)
-      missing = open.reject { |c| c["syllabus_hours"].to_f.positive? }
-      return "Set the path and draft its syllabi first: a finish date needs syllabus hours for every course still to take." if open.empty?
-      return "Draft the syllabus for #{missing.pluck("code").join(", ")} first: a finish date needs syllabus hours for every course still to take." if missing.any?
+    # Derived projection: computed on read from syllabus_hours (preferring live
+    # course state from the faculty roster when course_id exists), weekly
+    # availability, and pace. Never persisted, so availability/hours changes
+    # never leave a stale finish date.
+    def self.today
+      (defined?(Time.zone) && Time.zone) ? Time.zone.today : Time.now.utc.to_date
+    end
 
-      "Ask for the learner's weekly availability before projecting a finish date." if plan.dig("availability", "weekly_hours").to_f <= 0
+    def self.compute_projection(plan, roster: nil, today: self.today)
+      plan = normalize_plan(plan)
+      roster_hours = {}
+      Array(roster && roster["courses"]).each do |c|
+        cid = c["course_id"].to_i
+        hrs = c["syllabus_hours"].to_f
+        roster_hours[cid] = hrs if cid.positive? && hrs.positive?
+      end
+
+      open_courses = plan["goals"]
+                     .reject { |g| g["stage"] == "completed" }
+                     .flat_map { |g| Array(g["path"]) }
+                     .reject { |c| c["status"] == "placed" }
+
+      effective_hours = open_courses.map do |c|
+        cid = c["course_id"].to_i
+        (cid.positive? && roster_hours[cid]) || c["syllabus_hours"].to_f
+      end
+
+      open_count = open_courses.length
+      drafted = effective_hours.count(&:positive?)
+      total_hours = effective_hours.sum.round(1)
+      pace = (plan["pace"] || 1.0).to_f.clamp(0.5, 2.0)
+
+      if open_count.zero?
+        return {
+          "finish_on" => nil,
+          "total_hours" => 0.0,
+          "pace" => pace,
+          "drafted" => 0,
+          "open_count" => 0,
+          "pending_reason" => "Appears once the faculty has drafted your syllabi."
+        }
+      end
+
+      if drafted < open_count
+        return {
+          "finish_on" => nil,
+          "total_hours" => total_hours,
+          "pace" => pace,
+          "drafted" => drafted,
+          "open_count" => open_count,
+          "pending_reason" => "Appears once the faculty has drafted every syllabus (#{drafted} of #{open_count} so far)."
+        }
+      end
+
+      avail = plan["availability"]
+      days_map = (avail && avail["days"]).is_a?(Hash) ? avail["days"] : {}
+      weekly = days_map.values.sum(&:to_f).round(2)
+      if weekly <= 0
+        return {
+          "finish_on" => nil,
+          "total_hours" => total_hours,
+          "pace" => pace,
+          "drafted" => drafted,
+          "open_count" => open_count,
+          "pending_reason" => "Share your weekly study hours to project a finish date."
+        }
+      end
+
+      remaining = (total_hours * pace).round(2)
+      full_weeks = (remaining / weekly).floor
+      # Keep at least one week to walk day-by-day so the final study day is exact.
+      skip_weeks = [full_weeks - 1, 0].max
+      remaining -= skip_weeks * weekly
+      cursor = today + (skip_weeks * 7)
+
+      # Walk forward from tomorrow (or end of skipped weeks) to find exact finish day.
+      366.times do
+        cursor += 1
+        hours_today = days_map[WDAY_KEYS[cursor.wday]].to_f
+        next unless hours_today.positive?
+
+        remaining -= hours_today
+        break if remaining <= 1e-6
+      end
+
+      {
+        "finish_on" => cursor.iso8601,
+        "total_hours" => total_hours,
+        "effective_hours" => (total_hours * pace).round(1),
+        "pace" => pace,
+        "drafted" => drafted,
+        "open_count" => open_count,
+        "pending_reason" => nil
+      }
+    end
+
+    # Decorate plan for API/UI/prompt with derived projection + live roster hours.
+    def self.present_plan(plan, roster: nil, today: self.today)
+      normalized = normalize_plan(plan)
+      roster_by_id = Array(roster && roster["courses"]).index_by { |c| c["course_id"].to_i }
+      enriched_goals = normalized["goals"].map do |g|
+        path = Array(g["path"]).map do |c|
+          cid = c["course_id"].to_i
+          live = cid.positive? ? roster_by_id[cid] : nil
+          next c unless live
+
+          c.merge(
+            "syllabus_hours" => live["syllabus_hours"] || c["syllabus_hours"],
+            "department" => live["department_name"] || c["department"],
+            "runtime_state" => live["state"],
+            "status_note" => live["status_note"]
+          ).compact
+        end
+        g.merge("path" => path)
+      end
+      normalized.merge(
+        "goals" => enriched_goals,
+        "projection" => compute_projection(normalized, roster:, today:)
+      )
+    end
+
+    def self.normalize_goal(raw, index = 0)
+      raw = stringify(raw)
+      {
+        "id" => short(raw["id"], 60) || "goal_#{index + 1}",
+        "text" => short!(raw["text"], 1000, "goal text"),
+        "breadth" => enum(raw["breadth"], %w[broad focused specific]),
+        "summary" => short(raw["summary"], 1000),
+        "stage" => enum(raw["stage"], GOAL_STAGES) || "intake",
+        "path" => Array(raw["path"]).first(30).map { |c| course(c) }
+      }.compact
     end
 
     def self.course(raw)
@@ -302,6 +471,7 @@ module OpenLms
       {
         "code" => short!(raw["code"], 40, "course code"),
         "title" => short!(raw["title"], 200, "course title"),
+        "department" => short(raw["department"], 100),
         "status" => enum(raw["status"], COURSE_STATUSES) || "full",
         "why" => short(raw["why"], 500),
         "syllabus_hours" => raw["syllabus_hours"].presence && raw["syllabus_hours"].to_f.clamp(0, 2000).round(1),
@@ -340,16 +510,62 @@ module OpenLms
     private
 
     def load
+      maybe_migrate_legacy!
       return blank unless File.exist?(file)
 
       state = JSON.parse(File.read(file))
-      blank.merge(state).tap { |s| s["plan"] = blank_plan.merge(s["plan"] || {}) }
+      merged = blank.merge(state)
+      merged["plan"] = self.class.normalize_plan(merged["plan"])
+      merged["compaction"] = blank_compaction.merge(merged["compaction"] || {})
+      merged
     rescue JSON::ParserError
       blank
     end
 
+    def maybe_migrate_legacy!
+      return unless @migrate_legacy && !File.exist?(file)
+
+      legacy = self.class.legacy_file
+      return unless File.exist?(legacy)
+
+      FileUtils.mkdir_p(dir, mode: 0o700)
+      raw = JSON.parse(File.read(legacy))
+      # Old provider sessions belong to faculty/office-hours/ cwd; clear so the
+      # Dean starts cleanly in faculty/dean/ with transcript context.
+      raw["session"] = nil
+      raw["run"] = nil if raw["run"].is_a?(Hash) && %w[starting queued running].include?(raw["run"]["status"])
+      File.write(file, JSON.generate(raw), perm: 0o600)
+
+      # Copy legacy workspace files (placement/answers*.md, syllabi/, etc.) into
+      # faculty/dean/ without overwriting existing files.
+      legacy_dir = File.dirname(legacy)
+      dean_dir = File.join(self.class.home, "faculty", "dean")
+      FileUtils.mkdir_p(dean_dir, mode: 0o700)
+      Dir.children(legacy_dir).each do |entry|
+        next if %w[session.json .lock archive].include?(entry)
+
+        src = File.join(legacy_dir, entry)
+        dst = File.join(dean_dir, entry)
+        next if File.exist?(dst)
+
+        FileUtils.cp_r(src, dst)
+      end
+    rescue JSON::ParserError, SystemCallError
+      nil
+    end
+
     def write(state)
-      state["messages"] = state["messages"].last(MAX_MESSAGES)
+      if state["messages"].length > MAX_MESSAGES
+        overflow = state["messages"].shift(state["messages"].length - MAX_MESSAGES)
+        archive_dir = File.join(dir, "archive")
+        FileUtils.mkdir_p(archive_dir, mode: 0o700)
+        archive_file = File.join(archive_dir, "messages-#{Time.now.utc.strftime("%Y%m%dT%H%M%S")}.jsonl")
+        File.open(archive_file, "a", 0o600) do |f|
+          overflow.each { |m| f.puts(JSON.generate(m)) }
+        end
+      end
+      state["version"] = 2
+      state["plan"] = self.class.normalize_plan(state["plan"])
       state["updated_at"] = Time.now.utc.iso8601
       tmp = "#{file}.#{Process.pid}.tmp"
       File.write(tmp, JSON.generate(state), perm: 0o600)

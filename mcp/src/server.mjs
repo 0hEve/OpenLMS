@@ -7,6 +7,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 ];
 
 const ACCOUNT_OR_GLOBAL_TOOLS = new Set([
+  "create_course",
   "delete_course",
   "enroll_user",
   "delete_file",
@@ -14,9 +15,46 @@ const ACCOUNT_OR_GLOBAL_TOOLS = new Set([
   "delete_calendar_event",
 ]);
 
+const VALID_ROLES = new Set(["dean", "course", "consult"]);
+
+// Tools that expose private quiz answer keys/weights and must never be called
+// by roles whose replies go directly to the learner or back to the Dean.
+const ANSWER_KEY_TOOLS = new Set(["list_quiz_questions"]);
+
 function isCourseTool(tool) {
   return !ACCOUNT_OR_GLOBAL_TOOLS.has(tool.name) &&
+    !tool.roles &&
     (tool.name === "list_calendar_events" || Boolean(tool.inputSchema?.properties?.course_id));
+}
+
+function isToolAllowed(tool, role, scopedCourseId) {
+  if (!role) {
+    return !scopedCourseId || isCourseTool(tool);
+  }
+  if (tool.roles) {
+    return tool.roles.includes(role);
+  }
+  if (role === "dean") {
+    return (
+      tool.annotations?.readOnlyHint === true &&
+      !ACCOUNT_OR_GLOBAL_TOOLS.has(tool.name) &&
+      !ANSWER_KEY_TOOLS.has(tool.name)
+    );
+  }
+  if (role === "course") {
+    return Boolean(scopedCourseId) && isCourseTool(tool);
+  }
+  if (role === "consult") {
+    if (
+      tool.annotations?.readOnlyHint !== true ||
+      ACCOUNT_OR_GLOBAL_TOOLS.has(tool.name) ||
+      ANSWER_KEY_TOOLS.has(tool.name)
+    ) {
+      return false;
+    }
+    return !scopedCourseId || isCourseTool(tool);
+  }
+  return false;
 }
 
 function scopedArguments(courseId, tool, args) {
@@ -51,13 +89,21 @@ function scopedArguments(courseId, tool, args) {
  * Lightweight, zero-dependency MCP JSON-RPC 2.0 server over stdio.
  */
 export class MCPServer {
-  constructor({ name, version, instructions = "", scopedCourseId = undefined }) {
+  constructor({ name, version, instructions = "", scopedCourseId = undefined, role = undefined }) {
     this.serverInfo = { name, version };
     this.instructions = instructions;
     const rawScope = scopedCourseId === undefined ? process.env.OPENLMS_SCOPED_COURSE_ID : scopedCourseId;
     this.scopedCourseId = rawScope == null ? null : String(rawScope);
     if (this.scopedCourseId !== null && !/^[1-9]\d*$/.test(this.scopedCourseId)) {
       throw new Error("OPENLMS_SCOPED_COURSE_ID must be a positive Canvas course ID");
+    }
+    const rawRole = role === undefined ? process.env.OPENLMS_MCP_ROLE : role;
+    this.role = rawRole == null || rawRole === "" ? null : String(rawRole).trim().toLowerCase();
+    if (this.role !== null && !VALID_ROLES.has(this.role)) {
+      throw new Error(`OPENLMS_MCP_ROLE must be one of ${[...VALID_ROLES].join(", ")}`);
+    }
+    if (this.role === "course" && !this.scopedCourseId) {
+      throw new Error("OPENLMS_MCP_ROLE=course requires OPENLMS_SCOPED_COURSE_ID");
     }
     this.tools = new Map();
     this.resources = new Map();
@@ -86,22 +132,33 @@ export class MCPServer {
   }
 
   listTools() {
-    return Array.from(this.tools.values()).filter((t) => !this.scopedCourseId || isCourseTool(t)).map((t) => {
-      const def = {
-        name: t.name,
-        description: t.description,
-        inputSchema: t.inputSchema || { type: "object", properties: {} },
-      };
-      if (this.scopedCourseId && t.name === "upload_file") {
-        const { file_path, ...properties } = def.inputSchema.properties;
-        def.inputSchema = { ...def.inputSchema, properties };
-        def.description = "Upload inline UTF-8 or base64 content to this course.";
-      }
-      if (t.annotations) {
-        def.annotations = t.annotations;
-      }
-      return def;
-    });
+    return Array.from(this.tools.values())
+      .filter((t) => isToolAllowed(t, this.role, this.scopedCourseId))
+      .map((t) => {
+        const def = {
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema || { type: "object", properties: {} },
+        };
+        if (this.scopedCourseId && t.name === "upload_file") {
+          const { file_path, ...properties } = def.inputSchema.properties;
+          def.inputSchema = { ...def.inputSchema, properties };
+          def.description = "Upload inline UTF-8 or base64 content to this course.";
+        }
+        if (this.role === "course" && t.name === "faculty_coordinate" && def.inputSchema?.properties?.mode) {
+          def.inputSchema = {
+            ...def.inputSchema,
+            properties: {
+              ...def.inputSchema.properties,
+              mode: { type: "string", enum: ["consult"], description: "Course professors may only consult colleagues (read-only)." },
+            },
+          };
+        }
+        if (t.annotations) {
+          def.annotations = t.annotations;
+        }
+        return def;
+      });
   }
 
   listResources() {
@@ -186,8 +243,15 @@ export class MCPServer {
           }
 
           try {
-            const effectiveArgs = this.scopedCourseId ? scopedArguments(this.scopedCourseId, tool, args) : args;
-            const output = await tool.handler(effectiveArgs, { scopedCourseId: this.scopedCourseId });
+            if (!isToolAllowed(tool, this.role, this.scopedCourseId)) {
+              throw new Error(`Tool "${tool.name}" is unavailable for role "${this.role || "course"}"`);
+            }
+            const needsCourseScope = Boolean(this.scopedCourseId) && !tool.roles;
+            const effectiveArgs = needsCourseScope ? scopedArguments(this.scopedCourseId, tool, args) : args;
+            const output = await tool.handler(effectiveArgs, {
+              scopedCourseId: this.scopedCourseId,
+              role: this.role,
+            });
             const text =
               typeof output === "string"
                 ? output

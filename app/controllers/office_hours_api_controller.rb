@@ -37,9 +37,9 @@ class OfficeHoursApiController < ApplicationController
 
   def update_plan
     plan = store.update do |state|
-      OpenLms::OfficeHours.merge_plan(state["plan"], params.require(:plan))
+      state["plan"] = OpenLms::OfficeHours.merge_plan(state["plan"], params.require(:plan))
     end
-    render json: { plan: }
+    render json: { plan: OpenLms::OfficeHours.present_plan(plan) }
   rescue OpenLms::OfficeHours::Invalid => e
     render json: { errors: [{ message: e.message }] }, status: :unprocessable_content
   end
