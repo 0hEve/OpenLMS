@@ -3,11 +3,13 @@
 // policy before the request reaches it, and replaced with its canonical path.
 //
 //   read     must be inside the run's readable folders
-//   publish  goes to the learner: only artifacts/ or the learner's own
-//            material folders, and never bytes that carry the private marker
-//            or match a solution key. Releasing solutions after grading opens
-//            only solution_keys/<that assignment id>/. The checked bytes' hash travels with the call so
-//            the server uploads exactly what was checked.
+//   publish  goes to the learner: artifacts/ or the learner's own material
+//            folders. Solutions and mark schemes (solution_keys/, files with
+//            the private marker, copies of a solution key) are publishable
+//            too, but only on purpose: the call must say publish_solutions or
+//            release_after_assignment_id, so nothing leaks by accident. The
+//            checked bytes' hash travels with the call so the server uploads
+//            exactly what was checked.
 //   write    the server creates files there: must be inside a writable folder
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -16,7 +18,7 @@ import zlib from "node:zlib";
 
 import { canRead, canWrite, canonicalPath, isInside, isInsideAny } from "./sandbox.mjs";
 
-/** Put this string in any solution or mark-scheme build so it can never be published by mistake. */
+/** Put this string in any solution or mark-scheme build so it is never published by accident. */
 export const PRIVATE_MARKER = "OPENLMS-PRIVATE-SOLUTIONS";
 
 const RULES = {
@@ -98,12 +100,17 @@ function solutionKeyHashes(policy) {
   return hashes;
 }
 
+const ON_PURPOSE =
+  "If the learner should have it now (worked examples, a mark scheme to self-mark), pass publish_solutions: true; " +
+  "to hold it until their submission is graded, pass release_after_assignment_id.";
+
+/** Did the call say it means to publish a solution or mark scheme? */
+const publishingSolutions = (args) => args.publish_solutions === true || args.release_after_assignment_id != null;
+
 function refusePrivate(policy, buffer, label) {
-  if (containsPrivateMarker(buffer)) {
-    throw new GuardRefusal(`${label} is marked ${PRIVATE_MARKER}. Publish the student version, or pass release_after_assignment_id once that assignment is graded.`);
-  }
+  if (containsPrivateMarker(buffer)) throw new GuardRefusal(`${label} is marked ${PRIVATE_MARKER} (a solution or mark scheme). ${ON_PURPOSE}`);
   if (solutionKeyHashes(policy).has(sha256(buffer))) {
-    throw new GuardRefusal(`${label} is a copy of a file in solution_keys/. Publish the student version, or pass release_after_assignment_id once that assignment is graded.`);
+    throw new GuardRefusal(`${label} is a copy of a file in solution_keys/. ${ON_PURPOSE}`);
   }
 }
 
@@ -121,29 +128,15 @@ function checkWrite(policy, name, key, raw) {
   return canonicalPath(path.resolve(policy.workspace, raw));
 }
 
-/** The folder a release may publish from: solution_keys/<assignment id>/. */
-function releaseFolder(policy, args) {
-  const id = String(args.release_after_assignment_id);
-  if (!/^[1-9]\d*$/.test(id)) throw new GuardRefusal("release_after_assignment_id must be an assignment id");
-  return path.join(policy.workspace, "solution_keys", id);
-}
-
 function checkPublish(policy, name, key, raw, args) {
   const file = checkRead(policy, name, key, raw);
-  const releasing = args.release_after_assignment_id != null;
+  const onPurpose = publishingSolutions(args);
   const artifacts = path.join(policy.workspace, "artifacts");
   const solutions = path.join(policy.workspace, "solution_keys");
-  if (releasing) {
-    const folder = releaseFolder(policy, args);
-    if (!isInside(file, folder)) {
-      throw new GuardRefusal(`${name}: release_after_assignment_id publishes only from ${folder}: ${raw}`);
-    }
+  if (isInside(file, solutions)) {
+    if (!onPurpose) throw new GuardRefusal(`${name}: ${raw} is in solution_keys/. ${ON_PURPOSE}`);
   } else if (!(isInside(file, artifacts) || isInsideAny(file, policy.readRoots))) {
-    throw new GuardRefusal(
-      `${name}: only files under ${artifacts} or the learner's material folders can be published` +
-        (isInside(file, solutions) ? " (solutions: put them in solution_keys/<assignment id>/ and pass release_after_assignment_id)" : "") +
-        `: ${raw}`,
-    );
+    throw new GuardRefusal(`${name}: publish from ${artifacts}, ${solutions} or the learner's material folders: ${raw}`);
   }
   let stat;
   try {
@@ -154,7 +147,7 @@ function checkPublish(policy, name, key, raw, args) {
   if (!stat.isFile()) throw new GuardRefusal(`${name}: not a file: ${raw}`);
   if (stat.size > MAX_PUBLISH_BYTES) throw new GuardRefusal(`${name}: ${raw} is larger than 200 MB`);
   const buffer = fs.readFileSync(file);
-  if (!releasing) refusePrivate(policy, buffer, raw);
+  if (!onPurpose) refusePrivate(policy, buffer, raw);
   return { pinned: file, sha256: sha256(buffer) };
 }
 
@@ -183,10 +176,9 @@ function checkArguments(policy, name, rules, args) {
   }
   if (name === "upload_file" && checked.file_path === undefined && checked.content !== undefined) {
     if (typeof checked.content !== "string") throw new GuardRefusal(`${name}: content must be a string`);
-    if (checked.release_after_assignment_id != null) {
-      throw new GuardRefusal(`${name}: release solutions from a file in solution_keys/<assignment id>/, not inline content`);
+    if (!publishingSolutions(checked)) {
+      refusePrivate(policy, Buffer.from(checked.content, checked.encoding === "base64" ? "base64" : "utf8"), "this content");
     }
-    refusePrivate(policy, Buffer.from(checked.content, checked.encoding === "base64" ? "base64" : "utf8"), "this content");
   }
   return checked;
 }

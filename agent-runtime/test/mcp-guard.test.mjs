@@ -119,8 +119,8 @@ test("only artifacts/ and material files can be published, pinned to the checked
   assert.equal(ok.forward.params.arguments.file_sha256, crypto.createHash("sha256").update("problem set 1").digest("hex"));
 
   assert.ok(callTool(policy, "upload_file", { course_id: 1, file_path: path.join(materials, "reading.pdf") }).forward);
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "MEMORY.md" })), /only files under/);
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/build/ps1-solutions.pdf" })), /release_after_assignment_id/);
+  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "MEMORY.md" })), /publish from/);
+  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/build/ps1-solutions.pdf" })), /publish_solutions/);
   assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/copied.pdf" })), /copy of a file in solution_keys/);
   assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/marked.tex" })), /OPENLMS-PRIVATE-SOLUTIONS/);
   assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, filename: "k.txt", content: "worked solutions" })), /copy of a file/);
@@ -129,13 +129,16 @@ test("only artifacts/ and material files can be published, pinned to the checked
     /OPENLMS-PRIVATE-SOLUTIONS/,
   );
 
-  // Releasing after grading opens only solution_keys/<that assignment>/ (the server checks the grade).
-  const release = callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/3/ps1-solutions.pdf", release_after_assignment_id: 3 });
-  assert.equal(release.forward.params.arguments.file_path, path.join(workspace, "solution_keys/3/ps1-solutions.pdf"));
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/build/ps1-solutions.pdf", release_after_assignment_id: 3 })), /publishes only from/);
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/3/ps1-solutions.pdf", release_after_assignment_id: 4 })), /publishes only from/);
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/marked.tex", release_after_assignment_id: 3 })), /publishes only from/);
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, filename: "k.txt", content: "x", release_after_assignment_id: 3 })), /not inline content/);
+  // Mark schemes are course material when the faculty publishes them on purpose.
+  for (const intent of [{ publish_solutions: true }, { release_after_assignment_id: 3 }]) {
+    const key = callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/3/ps1-solutions.pdf", ...intent });
+    assert.equal(key.forward.params.arguments.file_path, path.join(workspace, "solution_keys/3/ps1-solutions.pdf"));
+    assert.ok(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/marked.tex", ...intent }).forward);
+    assert.ok(callTool(policy, "upload_file", { course_id: 1, filename: "k.txt", content: "worked solutions", ...intent }).forward);
+  }
+  // publish_solutions must be literally true, and it never opens other folders.
+  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "solution_keys/3/ps1-solutions.pdf", publish_solutions: "yes" })), /publish_solutions/);
+  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "MEMORY.md", publish_solutions: true })), /publish from/);
 });
 
 test("inline content cannot dodge the private checks with an empty path or a non-string body", () => {
@@ -148,7 +151,7 @@ test("inline content cannot dodge the private checks with an empty path or a non
 test("a symlink in artifacts/ is judged by where it points", () => {
   const { workspace, policy } = guardFixture();
   fs.symlinkSync(path.join(workspace, "solution_keys/build/ps1-solutions.pdf"), path.join(workspace, "artifacts/build/link.pdf"));
-  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/link.pdf" })), /only files under/);
+  assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/link.pdf" })), /is in solution_keys/);
 });
 
 test("download and fetch targets default into the workspace and stay inside writable folders", () => {

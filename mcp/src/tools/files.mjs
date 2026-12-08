@@ -152,7 +152,8 @@ export function createFileTools(client) {
       description:
         "Publish a file to a course: a build output from your workspace's artifacts/ folder (PDF notes, problem sets, slides, worksheets), a file from the learner's material folders, or inline content. " +
         "Uploading the same filename again replaces the file in place: module links, assignment links and annotations follow the new version. " +
-        "Solutions (solution_keys/, or files marked OPENLMS-PRIVATE-SOLUTIONS) are refused; to release them after grading, put them in solution_keys/<assignment id>/ and pass release_after_assignment_id.",
+        "Solutions and mark schemes (solution_keys/, or files marked OPENLMS-PRIVATE-SOLUTIONS) are course material too, but publish them on purpose: " +
+        "publish_solutions for now (worked examples, self-marking), or release_after_assignment_id to hold them until the learner's work is graded.",
       inputSchema: {
         type: "object",
         required: ["course_id"],
@@ -195,9 +196,13 @@ export function createFileTools(client) {
             },
           },
           ...VISIBILITY,
+          publish_solutions: {
+            type: "boolean",
+            description: "This is a solution or mark scheme and the learner should have it now (worked examples, self-marking, revision).",
+          },
           release_after_assignment_id: {
             type: "integer",
-            description: "Release a solution file from solution_keys/<this id>/ once the learner's submission to this assignment is graded and posted.",
+            description: "This is a solution or mark scheme: publish it only once the learner's submission to this assignment is graded and posted.",
           },
         },
       },

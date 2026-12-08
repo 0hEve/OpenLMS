@@ -102,7 +102,7 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 
 ### Files
 - `list_files` / `list_folders` / `update_file` (rename, move, hide, lock, `unlock_at`) / `delete_file`
-- `upload_file`: publish from `artifacts/` or the learner's material folders (or inline `content`). Same filename replaces the file in place; `module_id` and `attach_to` link it once; solutions are refused unless released from `solution_keys/<assignment id>/` with `release_after_assignment_id` after grading.
+- `upload_file`: publish from `artifacts/` or the learner's material folders (or inline `content`). Same filename replaces the file in place; `module_id` and `attach_to` link it once; solutions and mark schemes publish only on purpose, with `publish_solutions` (now) or `release_after_assignment_id` (after grading).
 - `download_file`: copy a course file or the learner's submission into the workspace (`inbox/`)
 - `fetch_url`: save a public page or PDF into the workspace (`research/<host>/`); private and loopback addresses are refused
 - In agent runs, every local path is checked and pinned by `agent-runtime/bin/openlms-mcp-guard` first; without it, course-scoped servers refuse `file_path` and `dest_dir`.
