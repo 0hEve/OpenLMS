@@ -17,6 +17,7 @@
  */
 
 import {type ReactNode, useState} from 'react'
+import {shuffle} from 'es-toolkit'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
@@ -145,7 +146,13 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
   const [answers, setAnswers] = useState<Record<string, number | string>>({})
   const [picked, setPicked] = useState('')
   const [text, setText] = useState('')
+  // Agents tend to write the correct answer first, so shuffle once per widget.
+  // Values stay the original indices, so the Dean's answer key still matches.
+  const [orders] = useState(() =>
+    widget.questions.map(x => shuffle(x.options?.map((_, i) => i) ?? [])),
+  )
   const q = widget.questions[index]
+  const order = orders[index]
   const total = widget.questions.length
   const nextLabel = index + 1 >= total ? I18n.t('Submit') : I18n.t('Next')
 
@@ -184,11 +191,11 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
           disabled={disabled}
           onChange={(_e, val) => setPicked(String(val))}
         >
-          {q.options.map((opt, i) => (
+          {order.map((orig, i) => (
             <RadioInput
-              key={`${q.id}-${i}`}
-              value={String(i)}
-              label={`${String.fromCharCode(65 + i)}. ${opt}`}
+              key={`${q.id}-${orig}`}
+              value={String(orig)}
+              label={`${String.fromCharCode(65 + i)}. ${q.options?.[orig]}`}
             />
           ))}
         </RadioInputGroup>

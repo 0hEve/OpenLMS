@@ -13,6 +13,7 @@ import { fetchPublic } from "../src/tools/web.mjs";
 import { MCPServer } from "../src/server.mjs";
 import { registerFacultyCapabilities } from "../src/tools/index.mjs";
 import { CREDIT_HOURS } from "../src/helpers.mjs";
+import { planPools } from "../src/tools/quizzes.mjs";
 
 function startMockCanvas(routes) {
   const requests = [];
@@ -285,9 +286,11 @@ test("create_quiz creates quiz with questions and publishes", async () => {
       title: body.quiz.title,
       published: body.quiz.published,
     }),
+    "POST /api/v1/courses/10/quizzes/55/groups": ({ body }) => ({ quiz_groups: [{ id: 7, ...body.quiz_groups[0] }] }),
     "POST /api/v1/courses/10/quizzes/55/questions": ({ body }) => ({
       id: 88,
       quiz_id: 55,
+      quiz_group_id: body.question.quiz_group_id,
       question_text: body.question.question_text,
       points_possible: body.question.points_possible,
     }),
@@ -330,9 +333,20 @@ test("create_quiz creates quiz with questions and publishes", async () => {
     assert.equal(parsed.quiz.published, true);
     assert.equal(parsed.questions.length, 1);
     assert.equal(parsed.questions[0].points_possible, 5);
+    assert.equal(mock.requests[0].body.quiz.shuffle_answers, true);
+    assert.deepEqual(mock.requests[1].body.quiz_groups[0], { name: "Questions", pick_count: 1, question_points: 5 });
+    assert.equal(mock.requests[2].body.question.quiz_group_id, 7);
   } finally {
     await mock.close();
   }
+});
+
+test("planPools: retakes need pools at least twice what they draw", () => {
+  const six = [1, 2, 3, 4, 5, 6].map((n) => ({ question_text: `q${n}` }));
+  assert.throws(() => planPools({ questions: six, allowed_attempts: -1 }), /allows retakes/);
+  assert.throws(() => planPools({ question_pools: [{ name: "U1", pick_count: 4, questions: six }], allowed_attempts: 2 }), /draws 4 of 6/);
+  assert.equal(planPools({ question_pools: [{ name: "U1", pick_count: 3, questions: six }], allowed_attempts: -1 })[0].pick_count, 3);
+  assert.equal(planPools({ questions: six })[0].pick_count, 6);
 });
 
 test("grade_submission sends grade, comment, and rubric_assessment", async () => {

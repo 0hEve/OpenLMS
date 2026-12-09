@@ -756,11 +756,11 @@ class Quizzes::Quiz < ApplicationRecord
     submission = nil
 
     transaction do
-      builder = Quizzes::QuizQuestionBuilder.new({
-                                                   shuffle_answers:
-                                                 })
-
       submission = Quizzes::SubmissionManager.new(self).find_or_create_submission(user, temporary: preview)
+      builder = Quizzes::QuizQuestionBuilder.new({
+                                                   shuffle_answers:,
+                                                   seen: preview ? {} : seen_question_counts(submission)
+                                                 })
       submission.retake
       submission.attempt ||= 0
       submission.attempt += 1
@@ -790,6 +790,13 @@ class Quizzes::Quiz < ApplicationRecord
     end
     submission.record_creation_event unless preview
     submission
+  end
+
+  # OpenLMS: how often the learner saw each question, so a retake draws the least-seen ones.
+  def seen_question_counts(submission)
+    return {} unless submission.persisted?
+
+    ([submission] + submission.submitted_attempts).uniq(&:attempt).flat_map { |a| Array(a.quiz_data) }.pluck("id").tally
   end
 
   def generate_submission_for_participant(quiz_participant)

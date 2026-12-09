@@ -16,8 +16,9 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {cleanup, render, screen} from '@testing-library/react'
+import {cleanup, fireEvent, render, screen} from '@testing-library/react'
 import {activityLabel, OfficeHours} from '../OfficeHours'
+import {WidgetView} from '../Widgets'
 import type {OfficeHoursHook} from '../useOfficeHours'
 import type {OfficeHoursState} from '../types'
 
@@ -163,5 +164,20 @@ describe('OfficeHours', () => {
     expect(activityLabel([{type: 'status', label: 'Catching up on the conversation…'}])).toBe(
       'Catching up on the conversation…',
     )
+  })
+
+  it('answers a shuffled placement quiz with the original option index', () => {
+    const onAnswer = vi.fn()
+    const options = ['right', 'wrong-a', 'wrong-b', 'wrong-c']
+    const widget = {
+      id: 'w1',
+      kind: 'quiz' as const,
+      response: null,
+      questions: [{id: 'q1', prompt: 'Pick', options}],
+    }
+    render(<WidgetView widget={widget} disabled={false} onAnswer={onAnswer} />)
+    fireEvent.click(screen.getByLabelText(/\. right$/))
+    fireEvent.click(screen.getByText('Submit'))
+    expect(onAnswer).toHaveBeenCalledWith({answers: {q1: 0}})
   })
 })
