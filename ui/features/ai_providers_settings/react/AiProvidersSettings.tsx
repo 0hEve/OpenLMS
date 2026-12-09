@@ -27,6 +27,7 @@ import {Spinner} from '@instructure/ui-spinner'
 import {View} from '@instructure/ui-view'
 import {IconRefreshLine} from '@instructure/ui-icons'
 import {useProvidersOverview} from '@canvas/ai-providers'
+import {DreamingCard} from './DreamingCard'
 import {ProviderCard} from './ProviderCard'
 
 const I18n = createI18nScope('ai_providers')
@@ -82,6 +83,7 @@ export function AiProvidersSettings() {
               onSettings={applySettings}
             />
           ))}
+          <DreamingCard overview={overview} onSettings={applySettings} />
         </View>
       )}
     </View>

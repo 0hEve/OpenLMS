@@ -1,13 +1,18 @@
 // The faculty/ course bots (PR #12), driven by this runtime. A bot turns a course
-// event into a wake prompt (event, memory, dreamed mastery, rolling buffer),
-// journals it, and consolidates memory ("dreaming") every few events. Each of
-// those turns runs here as an ordinary course-professor run: same lane, sandbox,
-// scoped MCP tools and saved session as the work the Dean assigns.
+// event into a wake prompt (event, memory index, rolling buffer) and journals it.
+// Each turn runs here as an ordinary course-professor run: same lane, sandbox,
+// scoped MCP tools and saved session as the work the Dean assigns. Dreams (for
+// courses and the Dean) run through the same bots on the dreaming model, in fresh
+// sessions; the memory keeper decides when.
 import {
   createProviderAdapter,
   FacultyOrchestrator,
+  listCourseWorkspaces,
   loadCourseWorkspace,
 } from "../../../faculty/src/index.mjs";
+
+// The Dean's main office-hours lane. Its memory upkeep holds it like a course event.
+export const DEAN_LANE = "office-hours";
 
 export class ProfessorError extends Error {
   constructor(status, message) {
@@ -28,27 +33,33 @@ const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolv
  * @param {object} deps.config   resolveConfig() output
  * @param {(body: object) => Promise<import("../runs.mjs").Run>} deps.startRun  the runtime's POST /runs
  */
-export function createProfessors({ config, runs, startRun, log = () => {} }) {
+export function createProfessors({ config, runs, startRun, cancelRun = async () => {}, log = () => {} }) {
   let orchestrator = null;
 
   const savedSessions = (courseId) => load(courseId)?.metadata.sessions || {};
 
   async function executor({ phase, spec, policy, metadata }) {
-    // Dean dreams use a different sandbox; they do not run through course professors.
-    if (policy.role !== "course") throw new Error("Only course professors run through the agent runtime");
+    const memory = Boolean(metadata?.memory);
+    const dean = policy.role === "dean";
+    if (policy.role !== "course" && !dean) throw new Error(`Unsupported faculty role: ${policy.role}`);
+    if (dean && !memory) throw new Error("The Dean's live turns come from office hours, not the faculty bots");
+    const label = memory ? "Dreaming" : [phase, metadata?.eventType].filter(Boolean).join(" ");
     const start = () =>
       startRun({
-        agent: { kind: "course", courseId: policy.courseId, mode: "work" },
+        agent: dean ? { kind: "dean", mode: "work" } : { kind: "course", courseId: policy.courseId, mode: "work" },
         prompt: spec.prompt,
-        // The course's AGENTS.md (Claude does not load it from the workspace by itself).
+        // The workspace's AGENTS.md (Claude does not load it from the workspace by itself).
         systemPrompt: spec.systemPrompt,
-        label: [phase, metadata?.eventType].filter(Boolean).join(" "),
-        // The event holds the course lane (see dispatch); its turns run beside it.
-        lane: `course-${policy.courseId}:events`,
+        label,
+        // The caller holds the lane (see dispatch and dream); its turns run beside it.
+        lane: dean ? `${DEAN_LANE}:events` : `course-${policy.courseId}:events`,
+        memory,
       });
-    const before = savedSessions(policy.courseId);
+    const before = dean ? {} : savedSessions(policy.courseId);
     let run = await start();
     await settled(run);
+    // Memory runs start fresh and save no session, so there is nothing to retry.
+    if (dean || memory) return { status: run.status, error: run.error, output: run.result || "", sessionId: null };
     // A saved session that no longer resumes fails the turn before it does anything, and is
     // forgotten (network.mjs). Run the event once more on a fresh session so it is not lost.
     const didWork = run.events.some((e) => WORK_EVENTS.has(e.type));
@@ -88,7 +99,54 @@ export function createProfessors({ config, runs, startRun, log = () => {} }) {
     return faculty().registerCourse({ courseId });
   }
 
+  const listCourses = () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome });
+
+  /**
+   * Dream for a course or the Dean, holding its lane so no other turn edits the
+   * same memory meanwhile. Live work comes first: a turn queued on the lane (or
+   * a Dean side thread) cancels the dream run, waits while memory is put back,
+   * then starts; the memory keeper dreams again once the agent is quiet.
+   */
+  function dream({ kind, courseId = null }) {
+    const b = kind === "dean" ? null : bot(String(courseId));
+    if (kind !== "dean" && !b) return Promise.reject(new ProfessorError(404, `course ${courseId} has no professor yet`));
+    const lane = b ? b.botId : DEAN_LANE;
+    return runs.hold(
+      lane,
+      async () => {
+        const stopYielding = runs.yieldTo(lane, () => {
+          log(`[professors] ${lane}: live work arrived, pausing the dream`);
+          for (const r of runs.list()) {
+            if (r.memory && !r.finishedAt && r.lane === `${lane}:events`) cancelRun(r.id).catch((error) => log(`[professors] cancel ${r.id} failed: ${error.message}`));
+          }
+        });
+        try {
+          if (!b) {
+            // The Dean's dream reads every course's index, as saved now.
+            for (const { courseId: id } of listCourses()) {
+              try {
+                const course = bot(id);
+                if (course) course.workspace = load(id) || course.workspace;
+              } catch (error) {
+                log(`[professors] course ${id}: ${error.message}`);
+              }
+            }
+            return await faculty().runDeanDream();
+          }
+          b.workspace = load(b.courseId) || b.workspace;
+          return await b.handleEvent({ type: "dream.requested" });
+        } finally {
+          stopYielding();
+        }
+      },
+      { memory: true },
+    );
+  }
+
   return {
+    dream,
+    listCourses,
+    load,
     /** Wake a course's professor with an event (submission, finished quiz, module progress...). */
     dispatch(courseId, body) {
       if (!/^[1-9]\d*$/.test(String(courseId))) throw new ProfessorError(422, "course id must be a Canvas course ID");

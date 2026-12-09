@@ -39,20 +39,28 @@ export {
 export {
   MAX_MEMORY_BYTES,
   MAX_MEMORY_LINES,
+  MEMORY_DIRNAME,
   appendStudentJournal,
+  archiveStudentJournals,
   commitMemorySnapshot,
   enforceMemoryCap,
   listStudentJournals,
+  memoryStatus,
+  newestMarkdownChange,
   readWorkingMemoryBundle,
   writeTranscript,
 } from "./memory.mjs";
 
 export {
+  DEFAULT_DREAM_HOUR,
+  dreamSlot,
   DreamEngine,
-  buildClassDreamPrompt,
-  buildDeanCrossCheckPrompt,
-  buildStudentDreamPrompt,
-  evaluateDreamTrigger,
+  buildCourseDreamPrompt,
+  buildDeanDreamPrompt,
+  evaluateCourseDreamDue,
+  evaluateDeanDreamDue,
+  evaluateDreamDue,
+  memoryConventions,
 } from "./dreaming.mjs";
 
 export {

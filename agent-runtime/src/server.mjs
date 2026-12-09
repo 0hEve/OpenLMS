@@ -6,8 +6,10 @@ import http from "node:http";
 
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
-import { effectiveEnabledModels, PROVIDER_IDS, resolveSelection } from "./settings-store.mjs";
+import { findModel } from "./models.mjs";
+import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
+import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
 import { CoordinationError } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
@@ -60,7 +62,7 @@ function tokenMatches(expected, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createAgentServer({ config, token, providers, settings, runs, log = () => {} }) {
+export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, log = () => {} }) {
   const statusCache = new Map();
   let server;
   const getAgentsUrl = () => {
@@ -75,7 +77,8 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     getAgentsUrl,
     log,
   });
-  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), log });
+  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log });
+  const memoryKeeper = createMemoryKeeper({ config, runs, professors, dreamHour: () => settings.read().dreaming.hour, log, ...memoryOptions });
 
   function provider(id) {
     const found = providers[id];
@@ -111,6 +114,9 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
   async function overview({ fresh = false } = {}) {
     const current = settings.read();
     const list = await Promise.all(PROVIDER_IDS.map((id) => describe(providers[id], { fresh })));
+    // The saved dreaming model as its provider lists it ("claude-opus-5-5" is listed as "opus").
+    const dreamer = findModel(list.find((p) => p.id === current.dreaming.provider)?.models, current.dreaming.model);
+    if (dreamer) current.dreaming.model = dreamer.id;
     return {
       providers: list.map((p) => ({ ...p, enabledModels: effectiveEnabledModels(current, p.id, p.models) })),
       settings: current,
@@ -124,10 +130,12 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
   async function startRun(body) {
     if (typeof body.prompt !== "string" || !body.prompt.trim()) throw new HttpError(422, "prompt is required");
     const current = settings.read();
-    const p = provider(body.provider || current.selection.provider);
+    // Dreams run on the dreaming model, in a fresh session.
+    const memory = body.memory === true;
+    const p = provider(memory ? current.dreaming.provider : body.provider || current.selection.provider);
     // The model list lets the run honour Settings; without it (signed out) the selection stands.
     const models = await p.listModels().catch(() => null);
-    const selection = resolveSelection(current, body, models);
+    const selection = memory ? resolveDreamSelection(current, models) : resolveSelection(current, body, models);
 
     let policy;
     let systemPrompt;
@@ -151,6 +159,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
           lane: typeof body.lane === "string" ? body.lane.slice(0, 120) : null,
           sessionId,
           providerId: p.id,
+          memory,
         });
       } catch (error) {
         if (error instanceof SandboxError || error instanceof CoordinationError) {
@@ -214,6 +223,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
         lane,
         pool,
         label,
+        memory,
         workspace: policy.workspace,
       },
       (r) =>
@@ -481,5 +491,6 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       else res.end();
     });
   });
+  server.memoryKeeper = memoryKeeper;
   return server;
 }

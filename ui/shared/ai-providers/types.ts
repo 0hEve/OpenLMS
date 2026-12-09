@@ -63,7 +63,11 @@ export type AgentSettings = {
   version: number
   providers: Record<ProviderId, {enabledModels: string[] | null}>
   selection: Selection
+  /** The model that dreams over the faculty's memory, and the local hour it dreams. */
+  dreaming: Dreaming
 }
+
+export type Dreaming = Selection & {hour: number}
 
 export type ProvidersOverview = {
   providers: ProviderSummary[]

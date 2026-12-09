@@ -98,6 +98,7 @@ test("lists providers with models and the default enabled model", async () => {
   assert.deepEqual(openai.enabledModels, ["gpt-a"], "the provider's default model starts enabled");
   assert.deepEqual(anthropic.enabledModels, ["opus"], "otherwise the first model");
   assert.equal(body.settings.selection.provider, "anthropic");
+  assert.equal(body.settings.dreaming.model, "opus", "the default claude-opus-5-5 as the harness lists it");
 });
 
 test("saves enabled models and the selection", async () => {

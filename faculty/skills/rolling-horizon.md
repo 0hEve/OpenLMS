@@ -24,5 +24,5 @@ Build every unit to the Course Design Standard in your instructions, and run its
    - Set a helpful course front page / overview (`create_page` + `update_course(default_view: "modules")`).
 3. **Update host metadata & memory:**
    - Call `faculty_course_update({ authored_through: "<ISO date>", status_note: "Modules 1-N published" })`.
-   - Log concise observations in `MEMORY.md` (<= 150 lines) and `class-memory.md`.
+   - Log concise observations in a `memory/` note and link it from `MEMORY.md`.
 4. **Report concisely:** End your turn with what you created, what `syllabus_hours` / `authored_through` you recorded, and any missing materials the learner should supply.

@@ -13,7 +13,7 @@ const MAX_EVENTS_IN_MEMORY = 2_000;
 const MAX_FINISHED_RUNS = 50;
 
 export class Run extends EventEmitter {
-  constructor({ provider, model, effort, lane, label, workspace, transcriptDir }) {
+  constructor({ provider, model, effort, lane, label, workspace, memory = false, transcriptDir }) {
     super();
     this.id = `run_${crypto.randomUUID()}`;
     this.provider = provider;
@@ -21,6 +21,8 @@ export class Run extends EventEmitter {
     this.effort = effort;
     this.lane = lane || null;
     this.label = label || null;
+    // A dream: it gives way to live work.
+    this.memory = Boolean(memory);
     this.workspace = workspace;
     this.status = "queued";
     this.sessionId = null;
@@ -66,6 +68,7 @@ export class Run extends EventEmitter {
       effort: this.effort,
       lane: this.lane,
       label: this.label,
+      memory: this.memory,
       workspace: this.workspace,
       status: this.status,
       sessionId: this.sessionId,
@@ -112,7 +115,42 @@ export class RunRegistry {
     this.lanes = new Map();
     this.workPool = new Pool(maxConcurrent);
     this.consultPool = new Pool(maxConsultConcurrent);
+    this.yielding = new Set();
     this.log = log;
+  }
+
+  /**
+   * A dream holding `lane` gives way to live work: the first live run or hold
+   * on the lane, or on a sub-lane such as a Dean side thread, calls `onPreempt`
+   * and waits until the dream has stopped and put memory back. Dream runs
+   * started after that are cancelled before they begin. Returns a function that
+   * ends the yield.
+   */
+  yieldTo(lane, onPreempt) {
+    let end;
+    const done = new Promise((resolve) => {
+      end = resolve;
+    });
+    const entry = { lane, onPreempt, preempted: false, done };
+    this.yielding.add(entry);
+    return () => {
+      this.yielding.delete(entry);
+      end();
+    };
+  }
+
+  gate(lane, memory) {
+    const hits = lane ? [...this.yielding].filter((e) => lane === e.lane || lane.startsWith(`${e.lane}:`)) : [];
+    if (memory) return { cancel: hits.some((e) => e.preempted), waits: [] };
+    for (const e of hits.filter((h) => !h.preempted)) {
+      e.preempted = true;
+      try {
+        e.onPreempt();
+      } catch (error) {
+        this.log(`[runs] preempting ${e.lane} failed: ${error.message}`);
+      }
+    }
+    return { cancel: false, waits: hits.map((e) => e.done) };
   }
 
   /**
@@ -125,11 +163,12 @@ export class RunRegistry {
    */
   start(meta, execute) {
     const run = new Run({ ...meta, transcriptDir: this.runsDir });
+    const { cancel, waits } = this.gate(run.lane, run.memory);
+    if (cancel) run.cancelRequested = true;
     const pool = meta.pool === "consult" ? this.consultPool : this.workPool;
     this.runs.set(run.id, run);
-    const previous = (run.lane && this.lanes.get(run.lane)) || Promise.resolve();
+    const previous = Promise.all([((run.lane && this.lanes.get(run.lane)) || Promise.resolve()).catch(() => {}), ...waits]);
     const job = previous
-      .catch(() => {})
       .then(async () => {
         if (run.cancelRequested) {
           this.finish(run, { status: "cancelled" });
@@ -169,11 +208,13 @@ export class RunRegistry {
    * Hold a lane for work that spans several runs (a course event: its turn, its
    * dreams and the memory writes between them). Runs queued on the lane meanwhile
    * start once `fn` settles. `fn` must queue its own runs on another lane, such
-   * as `<lane>:events`, or it would wait for itself.
+   * as `<lane>:events`, or it would wait for itself. A live hold interrupts a
+   * dream on the lane (see yieldTo); `memory` marks the dream's own hold.
    */
-  hold(lane, fn) {
-    const previous = this.lanes.get(lane) || Promise.resolve();
-    const job = previous.catch(() => {}).then(fn);
+  hold(lane, fn, { memory = false } = {}) {
+    const { waits } = this.gate(lane, memory);
+    const previous = Promise.all([(this.lanes.get(lane) || Promise.resolve()).catch(() => {}), ...waits]);
+    const job = previous.then(fn);
     const tail = job.catch(() => {});
     this.lanes.set(lane, tail);
     tail.finally(() => {

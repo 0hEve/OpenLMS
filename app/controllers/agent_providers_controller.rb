@@ -69,12 +69,23 @@ class AgentProvidersController < ApplicationController
         { enabledModels: Array(value["enabled_models"] || value["enabledModels"]).map(&:to_s) }
       end
     end
-    if params[:selection].respond_to?(:to_unsafe_h)
-      selection = params[:selection].to_unsafe_h.slice("provider", "model", "effort")
-      return render_error(t("Unknown provider."), :unprocessable_content) if selection.key?("provider") && OpenLms::AgentRuntime::PROVIDERS.exclude?(selection["provider"])
-      return render_error(t("Unknown effort."), :unprocessable_content) if selection["effort"].present? && EFFORTS.exclude?(selection["effort"])
+    # selection: the faculty's model. dreaming: the model and hour for nightly dreams.
+    %i[selection dreaming].each do |key|
+      next unless params[key].respond_to?(:to_unsafe_h)
 
-      patch[:selection] = selection
+      choice = params[key].to_unsafe_h.slice("provider", "model", "effort")
+      return render_error(t("Unknown provider."), :unprocessable_content) if choice.key?("provider") && OpenLms::AgentRuntime::PROVIDERS.exclude?(choice["provider"])
+      return render_error(t("Unknown effort."), :unprocessable_content) if choice["effort"].present? && EFFORTS.exclude?(choice["effort"])
+
+      # The local hour the nightly dream starts.
+      if key == :dreaming && params[key].key?(:hour)
+        hour = Integer(params[key][:hour].to_s, exception: false)
+        return render_error(t("Pick an hour from 0 to 23."), :unprocessable_content) unless hour&.between?(0, 23)
+
+        choice["hour"] = hour
+      end
+
+      patch[key] = choice
     end
     relay { runtime.patch("/settings", patch) }
   end

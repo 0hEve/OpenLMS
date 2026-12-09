@@ -52,7 +52,8 @@ class FacultyProviderAdapter {
       : null;
 
     if (this.executor && (!result || ["failed", "cancelled", "interrupted"].includes(result.status))) {
-      throw new Error(result?.error || `${this.name} executor did not complete the turn`);
+      // `status` tells a turn cut short for live work ("cancelled") from one that failed.
+      throw Object.assign(new Error(result?.error || `${this.name} executor did not complete the turn`), { status: result?.status || "failed" });
     }
 
     return {

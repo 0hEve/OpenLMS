@@ -24,6 +24,7 @@ import type {
   ProviderId,
   ProvidersOverview,
   Selection,
+  Dreaming,
 } from './types'
 
 const BASE = '/faculty/agents'
@@ -110,4 +111,8 @@ export function saveEnabledModels(provider: ProviderId, enabledModels: string[])
 
 export function saveSelection(selection: Partial<Selection>) {
   return call<AgentSettings>({path: '/settings', method: 'PATCH', body: {selection}})
+}
+
+export function saveDreaming(dreaming: Dreaming) {
+  return call<AgentSettings>({path: '/settings', method: 'PATCH', body: {dreaming}})
 }

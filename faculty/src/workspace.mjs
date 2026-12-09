@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { memoryConventions } from "./dreaming.mjs";
+import { MAX_MEMORY_LINES, MEMORY_DIRNAME } from "./memory.mjs";
 import {
   DEFAULT_OPENLMS_HOME,
   assertPathAccess,
@@ -141,11 +143,9 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 - **Isolation:** Never access sibling courses under \`../\`, OpenLMS tokens, or DB files. Use \`openlms\` MCP scoped to \`course_id=${courseId}\`.
 
 ## Workspace Layout (Single Source of Truth)
-- \`MEMORY.md\` — Always-loaded index (**<= 150 lines**); pointers only, updated during dreaming.
-- \`class-memory.md\` — Course memory **above** students; cross-checked against \`students/*/dreamed/*.md\`.
+- \`MEMORY.md\` + \`memory/\` — Your memory (see below).
 - \`resource-map.md\` — Index of mounted sources, URLs, and missing books to request.
-- \`students/<id>/journal/\` — Awake-phase episodic notes (one short note per event).
-- \`students/<id>/dreamed/\` — Consolidated \`mastery.md\` and \`pacing.md\`.
+- \`students/<id>/journal/\` — One short note per learner event. A nightly dream folds them into \`memory/\` and archives them.
 - \`artifacts/\` — Single editable source (\`.tex\`, or \`.md\` for Word worksheets) per student-facing deliverable. Build with \`openlms-doc build\` and upload to Canvas; never duplicate into a second format by hand.
 - \`solution_keys/\` — Private mark schemes and worked solutions.
 - \`transcripts/\` — Ephemeral run logs (gitignored).
@@ -154,6 +154,10 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 - Weekly commitment: **${formatAvailability(weeklyAvailability, weeklyHours)}**. Do not enforce hard deadlines—maintain an adaptive **projected completion date**.
 - Assess prior knowledge first (diagnostic quiz/interview), pick the best format per topic, and let **mastery** decide progression.
 - Author linearly ~${bufferDays} days ahead on a rolling horizon; if the learner moves faster, keep material coming.
+
+## Memory
+${memoryConventions()}
+- Grep \`memory/\` before you decide something the learner's history bears on. A nightly dream verifies and reorganizes it.
 `;
 }
 
@@ -218,12 +222,12 @@ export function provisionFacultyRoot(options = {}) {
   const coursesRoot = path.join(facultyRoot, "courses");
   const stateDir = path.join(facultyRoot, "state");
 
-  for (const dir of [facultyRoot, deanDir, path.join(deanDir, "students"), departmentsDir, coursesRoot, stateDir]) ensureDir(dir);
+  for (const dir of [facultyRoot, deanDir, path.join(deanDir, "students"), path.join(deanDir, MEMORY_DIRNAME), departmentsDir, coursesRoot, stateDir]) ensureDir(dir);
 
   writeIfMissing(path.join(facultyRoot, ".gitignore"), FACULTY_GITIGNORE);
   writeIfMissing(
     path.join(deanDir, "MEMORY.md"),
-    `# Faculty Dean — Working Memory\n\n> Keep <= 150 lines. Updated by the Dean and cross-course dreaming.\n\n## Learner Profile & Goals\n- _(Updated as the Dean learns about the learner.)_\n\n## Cross-Course Load & Signals\n- _(Pending first course check-in.)_\n`,
+    `# Faculty Dean — Working Memory\n\n> Master index (<= ${MAX_MEMORY_LINES} lines). Details live in notes under \`memory/\`.\n\n## Learner Profile & Goals\n- _(Updated as the Dean learns about the learner.)_\n\n## Cross-Course Load & Signals\n- _(Pending first course check-in.)_\n`,
   );
 
   const git = options.initGit === false ? { initialized: false, created: false } : tryInitGitRepo(facultyRoot);
@@ -231,7 +235,7 @@ export function provisionFacultyRoot(options = {}) {
 
   writeAtomic(
     path.join(deanDir, "AGENTS.md"),
-    `# OpenLMS Faculty Dean Workspace\n\n- **Writable:** \`${deanPolicy.workingDirectory}\` and \`departments/\`\n- Keep \`MEMORY.md\` <= 150 lines and maintain cross-course profiles in \`students/<student_id>.md\`.\n`,
+    `# OpenLMS Faculty Dean Workspace\n\n- **Writable:** \`${deanPolicy.workingDirectory}\` and \`departments/\`\n- Maintain the learner's cross-course profile in \`students/<student_id>.md\`.\n\n## Memory\n${memoryConventions()}\n`,
   );
 
   return {
@@ -247,31 +251,14 @@ export function provisionFacultyRoot(options = {}) {
 
 function studentPaths(courseDir, sid) {
   const studentDir = path.join(courseDir, "students", sid);
-  const dreamedDir = path.join(studentDir, "dreamed");
-  return {
-    studentId: sid,
-    studentDir,
-    dreamedDir,
-    journalDir: path.join(studentDir, "journal"),
-    masteryPath: path.join(dreamedDir, "mastery.md"),
-    pacingPath: path.join(dreamedDir, "pacing.md"),
-  };
+  return { studentId: sid, studentDir, journalDir: path.join(studentDir, "journal") };
 }
 
 export function ensureStudentWorkspace(workspace, studentId) {
   const sid = sanitizeId(studentId, "studentId");
   const student = studentPaths(workspace.courseDir, sid);
   assertPathAccess(workspace.policy, student.studentDir, "write");
-  for (const dir of [student.studentDir, student.journalDir, student.dreamedDir]) ensureDir(dir);
-
-  writeIfMissing(
-    student.masteryPath,
-    `# Dreamed Mastery — ${sid}\n\n## Active Gaps & Misconceptions\n- _(None recorded yet.)_\n\n## Mastered (Retired)\n- _(None recorded yet.)_\n`,
-  );
-  writeIfMissing(
-    student.pacingPath,
-    `# Dreamed Pacing & Preferences — ${sid}\n\n## Observed Velocity vs. Weekly Availability\n- _(Pending.)_\n\n## Learning & Format Preferences\n- _(Pending.)_\n`,
-  );
+  for (const dir of [student.studentDir, student.journalDir]) ensureDir(dir);
   if (workspace.deanDir) {
     writeIfMissing(
       path.join(workspace.deanDir, "students", `${sid}.md`),
@@ -362,7 +349,7 @@ function buildWorkspaceHandle(root, policy, mountedSources, metadata, metaPath) 
     solutionKeysDir: path.join(policy.workingDirectory, "solution_keys"),
     transcriptsDir: path.join(policy.workingDirectory, "transcripts"),
     memoryPath: path.join(policy.workingDirectory, "MEMORY.md"),
-    classMemoryPath: path.join(policy.workingDirectory, "class-memory.md"),
+    memoryDir: path.join(policy.workingDirectory, MEMORY_DIRNAME),
     resourceMapPath: path.join(policy.workingDirectory, "resource-map.md"),
     metaPath,
     mountedSources,
@@ -442,7 +429,7 @@ export function provisionCourseWorkspace({
 
   const { courseDir, metaPath } = saved;
   ensureDir(courseDir);
-  for (const sub of ["students", "artifacts", "solution_keys", "sources", "transcripts"]) {
+  for (const sub of ["students", "artifacts", "solution_keys", "sources", "transcripts", MEMORY_DIRNAME]) {
     ensureDir(path.join(courseDir, sub));
   }
 
@@ -484,11 +471,7 @@ export function provisionCourseWorkspace({
   const header = resolvedCode ? `${resolvedCode} — ${resolvedTitle}` : resolvedTitle;
   writeIfMissing(
     path.join(courseDir, "MEMORY.md"),
-    `# ${header} — Working Memory\n\n> Keep <= 150 lines; pointers only (never duplicate PDFs/syllabi from \`artifacts/\`).\n\n## Active Priorities\n- Run diagnostic placement, inspect \`sources/\`, and author the first rolling horizon.\n`,
-  );
-  writeIfMissing(
-    path.join(courseDir, "class-memory.md"),
-    `# Class Memory — ${header}\n\n> Course-level memory above individual students.\n\n## Material Effectiveness & Bottlenecks\n- _(Pending first assessment cycle.)_\n\n## Next Rolling Window Adjustments\n- _(Pending.)_\n`,
+    `# ${header} — Working Memory\n\n> Master index (<= ${MAX_MEMORY_LINES} lines). Details live in notes under \`memory/\`; never copy PDFs or syllabi from \`artifacts/\`.\n\n## Active Priorities\n- Run diagnostic placement, inspect \`sources/\`, and author the first rolling horizon.\n`,
   );
   writeIfMissing(path.join(courseDir, "resource-map.md"), renderResourceMap(mountedSources, resolvedUrls));
 

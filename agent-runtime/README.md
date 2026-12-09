@@ -75,11 +75,30 @@ event to continue a Codex thread or Claude session.
 
 `POST /faculty/courses/242/events {"type": "quiz.completed", "summary": "Scored 4/10 on integration by parts"}`
 wakes the professor of course 242 (a course the Dean opened with `faculty_open_course`). Its
-`faculty/` course bot writes the wake prompt (the event, course memory, dreamed mastery,
-weekly availability and rolling-buffer status), journals the event, and every few events
-consolidates memory ("dreaming"). Each of those turns is an ordinary course-professor run in lane
-`course-242`: the same sandbox, scoped MCP tools and saved session as work the Dean assigns.
-Only the admin token may send events; answers `202` once queued.
+`faculty/` course bot writes the wake prompt (the event, the course's `MEMORY.md` index,
+weekly availability and rolling-buffer status) and journals the event. The turn is an ordinary
+course-professor run in lane `course-242`: the same sandbox, scoped MCP tools and saved session as
+work the Dean assigns. Only the admin token may send events; answers `202` once queued.
+
+### Memory upkeep
+
+Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 200 lines / 25 KB)
+over a `memory/` tree of notes the agent organizes itself. After every faculty run, whatever is over
+the cap moves to `memory/_overflow/`, never deleted. The memory keeper checks every 5 minutes whether
+an agent should dream:
+
+- **When.** Once a night, from the hour set in Settings (`settings.dreaming.hour`, default 3 AM
+  local time), for each course whose memory or event journals changed since its last dream, then the
+  Dean. Sooner when the cap moved something into `memory/_overflow/`. A night missed while the Mac
+  slept is caught up on the next check; a failed dream waits for the next night.
+- **What.** The agent verifies its notes against the evidence, merges duplicates, supersedes stale
+  facts, folds the overflow back into notes and rewrites the index. Course journals it folded in move
+  to `journal/archive/`. The Dean's dream gets each course's index inline. Dreams run in fresh
+  sessions on the dreaming model (`settings.dreaming`, default Claude Opus 5.5 at medium effort) and
+  commit a git snapshot of the faculty root.
+- **Live work first.** An agent only dreams after 10 quiet minutes. A turn that arrives mid-dream
+  (an event, an assignment, a Dean chat or side thread) cancels the dream run, memory goes back to
+  how it was before the dream, and the turn runs. The dream starts over once the agent is quiet again.
 
 Events: `session`, `status`, `text.delta`, `reasoning.delta`, `message`, `reasoning`,
 `tool.started`, `tool.completed`, `files.changed`, `sandbox.denied`, `usage`, `error`,

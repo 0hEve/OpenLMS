@@ -1,8 +1,10 @@
-// Which models the learner has enabled per provider, and which one the
-// faculty uses right now. Stored as JSON in OPENLMS_HOME/agents/settings.json.
+// Which models the learner has enabled per provider, which one the faculty
+// uses right now, and which one dreams (memory upkeep). Stored as JSON in
+// OPENLMS_HOME/agents/settings.json.
 import fs from "node:fs";
 
 import { writePrivateFile } from "./config.mjs";
+import { findModel } from "./models.mjs";
 
 export const PROVIDER_IDS = ["openai", "anthropic"];
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
@@ -15,7 +17,28 @@ export function defaultSettings() {
       anthropic: { enabledModels: null },
     },
     selection: { provider: "anthropic", model: null, effort: "high" },
+    // Dreams run in the background, so they can use a stronger
+    // model than the live faculty. Opus 5.5 is what Anthropic's dreaming docs use.
+    // `hour`: the local hour the nightly dream starts.
+    dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", hour: 3 },
   };
+}
+
+function cleanSelection(current, patch, { allowNullModel = true } = {}) {
+  const next = { ...current, ...patch };
+  if (!PROVIDER_IDS.includes(next.provider)) throw Object.assign(new Error("unknown provider"), { status: 422 });
+  if ((next.model !== null || !allowNullModel) && (typeof next.model !== "string" || !next.model)) {
+    throw Object.assign(new Error("model must be a model id"), { status: 422 });
+  }
+  if (next.effort !== null && !EFFORTS.includes(next.effort)) {
+    throw Object.assign(new Error(`effort must be one of ${EFFORTS.join(", ")}`), { status: 422 });
+  }
+  return { provider: next.provider, model: next.model, effort: next.effort };
+}
+
+function cleanHour(hour) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw Object.assign(new Error("hour must be 0-23"), { status: 422 });
+  return hour;
 }
 
 function cleanIds(list) {
@@ -47,6 +70,7 @@ export class SettingsStore {
         ...parsed,
         providers: { ...settings.providers, ...(parsed.providers || {}) },
         selection: { ...settings.selection, ...(parsed.selection || {}) },
+        dreaming: { ...settings.dreaming, ...(parsed.dreaming || {}) },
       };
     } catch {
       // first run or unreadable: defaults
@@ -70,16 +94,13 @@ export class SettingsStore {
         if (value && "enabledModels" in value) settings.providers[id].enabledModels = cleanIds(value.enabledModels);
       }
     }
-    if (patch.selection) {
-      const next = { ...settings.selection, ...patch.selection };
-      if (!PROVIDER_IDS.includes(next.provider)) throw Object.assign(new Error("unknown provider"), { status: 422 });
-      if (next.model !== null && (typeof next.model !== "string" || !next.model)) {
-        throw Object.assign(new Error("model must be a model id"), { status: 422 });
-      }
-      if (next.effort !== null && !EFFORTS.includes(next.effort)) {
-        throw Object.assign(new Error(`effort must be one of ${EFFORTS.join(", ")}`), { status: 422 });
-      }
-      settings.selection = { provider: next.provider, model: next.model, effort: next.effort };
+    if (patch.selection) settings.selection = cleanSelection(settings.selection, patch.selection);
+    if (patch.dreaming) {
+      const { hour, ...choice } = patch.dreaming;
+      settings.dreaming = {
+        ...cleanSelection(settings.dreaming, choice, { allowNullModel: false }),
+        hour: hour === undefined ? settings.dreaming.hour : cleanHour(hour),
+      };
     }
     return this.write(settings);
   }
@@ -122,4 +143,28 @@ export function resolveSelection(settings, request = {}, models = null) {
     }
   }
   return { provider, model, effort };
+}
+
+function pickEffort(info, wanted) {
+  const efforts = info?.efforts || [];
+  if (!efforts.length) return info ? null : wanted;
+  if (efforts.includes(wanted)) return wanted;
+  if (efforts.includes("medium")) return "medium";
+  return efforts.includes(info.defaultEffort) ? info.defaultEffort : efforts[0];
+}
+
+/**
+ * Resolve the model + effort for a dream run. Any model the
+ * provider lists may dream, enabled for the faculty or not. A model the
+ * provider no longer lists falls back to the faculty's model for it.
+ */
+export function resolveDreamSelection(settings, models = null) {
+  const { provider, model, effort } = settings.dreaming;
+  if (!Array.isArray(models) || !models.length) return { provider, model, effort };
+  const info = findModel(models, model);
+  if (!info) {
+    const fallback = resolveSelection(settings, { provider }, models);
+    return { ...fallback, effort: pickEffort(models.find((m) => m.id === fallback.model), effort) };
+  }
+  return { provider, model: info.id, effort: pickEffort(info, effort) };
 }
