@@ -6,7 +6,7 @@
  *     sidebar on desktop widths, a drawer behind the mobile header's menu button.
  *   - Search (Cmd/Ctrl+K) over pages, courses and upcoming or recent work.
  *   - Dashboard right rail: streak, notifications and GPA.
- *   - Settings: dark mode, GPA credits and grade scale.
+ *   - Settings: dark mode and the GPA grade scale.
  *
  * Everything reads the learner's own data from the Canvas REST API. Loaded
  * synchronously in <head> so the layout and theme are set before first paint;
@@ -19,7 +19,7 @@
   var root = document.documentElement
   var COLLAPSED_KEY = 'openlms.campus.collapsed'
   var SECTIONS_KEY = 'openlms.campus.sections'
-  var COURSES_KEY = 'openlms.campus.courses.v1'
+  var COURSES_KEY = 'openlms.campus.courses.v2'
 
   function load(key, storage) {
     try {
@@ -200,6 +200,7 @@
             color: courseColor(course, colors, index),
             score: typeof score === 'number' ? score : null,
             grade: enrollment ? enrollment.computed_current_grade : null,
+            credits: course.credit_hours,
             student: !!enrollment,
           }
         })
@@ -1185,7 +1186,7 @@
     return credits ? {gpa: points / credits, credits: credits} : null
   }
 
-  // Grade settings in Canvas user custom data: {goals, credits, scale}. Each
+  // Grade settings in Canvas user custom data: {goals, scale}. Each
   // part is saved under its own scope so the Grades page and Settings never
   // overwrite each other.
   var GRADE_DATA = '/api/v1/users/self/custom_data/grades'
@@ -1201,9 +1202,11 @@
   function saveGradeSettings(part, data) {
     return api(GRADE_DATA + '/' + part, {method: 'PUT', body: {ns: 'edu.openlms', data: data}})
   }
-  function creditsFor(settings, id) {
-    var value = (settings.credits || {})[id]
-    return value == null || value === '' ? 1 : Number(value)
+  // US credit hours the AI faculty set on the course (0 keeps it out of the
+  // GPA); a standard 3 until it has.
+  function creditsFor(course) {
+    var value = course && course.credits
+    return value == null || value === '' || !(Number(value) >= 0) ? 3 : Number(value)
   }
 
   function gpaCard() {
@@ -1225,11 +1228,11 @@
           var settings = results[1]
           var scale = gpaScale(settings.scale)
           var courses = results[0].filter(function (c) {
-            return c.student && typeof c.score === 'number' && creditsFor(settings, c.id) > 0
+            return c.student && typeof c.score === 'number' && creditsFor(c) > 0
           })
           var result = weightedGpa(
             courses.map(function (c) {
-              return {score: c.score, credits: creditsFor(settings, c.id)}
+              return {score: c.score, credits: creditsFor(c)}
             }),
             scale,
           )
@@ -1278,9 +1281,8 @@
   // ---- settings -----------------------------------------------------------
 
   // The one place for OpenLMS settings: dark mode (the dashboard theme
-  // preference, used on every page), and per-course credits and the grade
-  // scale for GPA (the dashboard rail and the Grades page). Changes save as
-  // they are made.
+  // preference, used on every page), and the grade scale for GPA (the
+  // dashboard rail and the Grades page). Changes save as they are made.
   var settingsPanel = null
 
   function closeSettings() {
@@ -1352,9 +1354,6 @@
       },
     })
 
-    var credits = h('div', {class: 'olc-set-list'}, [
-      h('p', {class: 'olc-set-muted', text: 'Loading…'}),
-    ])
     var scale = h('div', {class: 'olc-set-list'})
 
     var panel = h(
@@ -1382,7 +1381,6 @@
             h('h3', {text: 'Appearance'}),
             settingsRow('Dark mode', darkToggle),
           ]),
-          h('section', {class: 'olc-set-section'}, [h('h3', {text: 'Credits'}), credits]),
           h('section', {class: 'olc-set-section'}, [h('h3', {text: 'Grade scale'}), scale]),
         ]),
       ],
@@ -1395,44 +1393,8 @@
     document.body.appendChild(settingsPanel)
     darkToggle.focus()
 
-    Promise.all([
-      api(
-        '/api/v1/courses?enrollment_type=student&state[]=available&state[]=completed&include[]=term&per_page=100',
-      ),
-      gradeSettings(),
-    ])
-      .then(function (results) {
-        var settings = results[1]
-        // Newest term first.
-        var courses = results[0].sort(function (a, b) {
-          var ta = Date.parse((a.term && a.term.start_at) || a.start_at || '') || 0
-          var tb = Date.parse((b.term && b.term.start_at) || b.start_at || '') || 0
-          return tb - ta || String(a.course_code).localeCompare(String(b.course_code))
-        })
-        var creditInputs = {}
-        credits.textContent = ''
-        courses.forEach(function (course) {
-          var id = String(course.id)
-          var code = course.course_code || course.name
-          var input = numberInput(creditsFor(settings, id), 'Credits for ' + code, '0.5')
-          creditInputs[id] = input
-          var row = settingsRow(code, input)
-          var term = course.term && !/default term/i.test(course.term.name) ? course.term.name : ''
-          if (term) row.insertBefore(h('span', {class: 'olc-set-muted', text: term}), input)
-          credits.appendChild(row)
-        })
-        if (!courses.length) {
-          credits.appendChild(h('p', {class: 'olc-set-muted', text: 'No courses yet.'}))
-        }
-        credits.addEventListener('change', function () {
-          var data = {}
-          Object.keys(creditInputs).forEach(function (id) {
-            var value = creditInputs[id].value
-            if (value !== '' && Number(value) >= 0) data[id] = Number(value)
-          })
-          persist(saveGradeSettings('credits', data))
-        })
-
+    gradeSettings()
+      .then(function (settings) {
         var bounds = gpaScale(settings.scale).bounds
         var scaleInputs = {}
         scale.appendChild(

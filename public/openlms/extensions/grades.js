@@ -3,9 +3,10 @@
  * goals, and each course's score over the term with a what-if projection.
  *
  * Course and term names come from the page (users#grades); grades come from
- * the Canvas REST API, so only posted grades show. Credits and the grade
- * scale are set in Settings and shared with the dashboard rail (campus.js);
- * goals are saved next to them in Canvas user custom data.
+ * the Canvas REST API, so only posted grades show. Credits are the US credit
+ * hours the AI faculty set on each course. The grade scale is set in Settings
+ * and shared with the dashboard rail (campus.js); goals are saved next to it in
+ * Canvas user custom data.
  */
 ;(function () {
   'use strict'
@@ -150,7 +151,6 @@
     mode: readMode(),
     whatIf: {},
     goals: {termGoal: null, classGoals: {}},
-    settings: {},
     scale: campus.gpaScale(),
     courses: [],
     terms: {},
@@ -170,11 +170,10 @@
     })
   }
 
-  // Credits, scale and goals (Settings and this page).
+  // Scale and goals (Settings and this page).
   function loadSettings() {
     return campus.gradeSettings().then(function (data) {
       var goals = data.goals || {}
-      state.settings = data
       state.scale = campus.gpaScale(data.scale)
       state.goals = {
         termGoal: typeof goals.termGoal === 'number' ? goals.termGoal : null,
@@ -184,7 +183,7 @@
   }
 
   function creditsFor(course) {
-    return campus.creditsFor(state.settings, course.id)
+    return campus.creditsFor(course)
   }
 
   function termFor(course) {
@@ -227,6 +226,7 @@
             start_at: c.start_at,
             end_at: c.end_at,
             weighted: !!c.weighted,
+            credits: c.credits,
             color: c.color || COLORS[i % COLORS.length],
             past: past,
             score: typeof score === 'number' && !isNaN(score) ? score : null,

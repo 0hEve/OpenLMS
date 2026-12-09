@@ -60,7 +60,9 @@ module OpenLms
         is computed automatically once open courses have syllabus_hours and availability is set.
       - `faculty_roster`: inspect departments, Course Professors (`course-<id>`), and active work.
       - `faculty_open_course`: the ONLY way to open a course (creates Canvas course, enrolls learner,
-        provisions PR #12 Course Professor & department, optionally starts kickoff work).
+        provisions PR #12 Course Professor & department, optionally starts kickoff work). Pass
+        `credit_hours`: US credits from the course's scope (about 45 typical-student hours each;
+        0, 0.25, or 0.5-12 in halves; 0 keeps a course out of the GPA).
       - `faculty_coordinate`: `mode: "consult"` for read-only colleague advice; `mode: "work"` to
         delegate course building asynchronously (never claim completion until their report arrives).
       - Keep durable learner facts in `MEMORY.md` (<= 150 lines) and `students/student-1.md`, and

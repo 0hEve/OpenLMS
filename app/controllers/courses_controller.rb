@@ -1865,6 +1865,11 @@ class CoursesController < ApplicationController
   # @argument conditional_release [Boolean]
   #   Enable or disable individual learning paths for students based on assessment
   #
+  # @argument credit_hours [Number]
+  #   OpenLMS: the course's US credit hours, which weight it in the learner's GPA: 0 (keeps the
+  #   course out of the GPA), 0.25 (a very short course), or 0.5 to 12 in steps of 0.5. Pass an
+  #   empty value to clear it.
+  #
   # @example_request
   #   curl https://<canvas>/api/v1/courses/<course_id>/settings \
   #     -X PUT \
@@ -1880,6 +1885,15 @@ class CoursesController < ApplicationController
 
     if (default_due_time = params.delete(:default_due_time))
       @course.default_due_time = normalize_due_time(default_due_time)
+    end
+
+    if params.key?(:credit_hours)
+      credit_hours = Float(params[:credit_hours].presence || "nan", exception: false)
+      if params[:credit_hours].present? && !Course::CREDIT_HOURS.include?(credit_hours)
+        return render json: { errors: { credit_hours: "must be 0, 0.25, or 0.5 to 12 in steps of 0.5" } }, status: :bad_request
+      end
+
+      @course.credit_hours = credit_hours
     end
 
     # Remove the conditional release param if the account is locking the feature

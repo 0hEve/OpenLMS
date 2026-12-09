@@ -132,6 +132,7 @@ class UsersController < ApplicationController
                  start_at: course.start_at,
                  end_at: course.conclude_at,
                  weighted: course.apply_group_weights?,
+                 credits: course.credit_hours,
                  color: colors[course.asset_string],
                  concluded: course.concluded?
                }

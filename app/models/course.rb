@@ -4105,6 +4105,12 @@ class Course < ApplicationRecord
   add_setting :conditional_release, default: false, boolean: true, inherited: true
   add_setting :search_embedding_version, arbitrary: true
 
+  # OpenLMS: US credit hours the AI faculty assigns from the course's scope.
+  # The learner's GPA weights courses by them; 0 keeps a course out of it.
+  # Allowed: 0, 0.25 for a very short course, then 0.5 to 12 in halves.
+  add_setting :credit_hours, arbitrary: true
+  CREDIT_HOURS = [0.0, 0.25, *(1..24).map { |half| half / 2.0 }].freeze
+
   add_setting :show_student_only_module_id
   add_setting :show_teacher_only_module_id
 

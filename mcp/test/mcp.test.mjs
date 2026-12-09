@@ -12,6 +12,7 @@ import { writeNewFile } from "../src/local-files.mjs";
 import { fetchPublic } from "../src/tools/web.mjs";
 import { MCPServer } from "../src/server.mjs";
 import { registerFacultyCapabilities } from "../src/tools/index.mjs";
+import { CREDIT_HOURS } from "../src/helpers.mjs";
 
 function startMockCanvas(routes) {
   const requests = [];
@@ -551,6 +552,38 @@ test("course scope keeps document tools on the assigned course's files", async (
   }
 });
 
+test("a course professor sets its course's credit hours with update_course", async () => {
+  const mock = await startMockCanvas({
+    "PUT /api/v1/courses/10/settings": { credit_hours: 3.5 },
+    "GET /api/v1/courses/10": { id: 10, name: "Linear Algebra", credit_hours: 3.5 },
+  });
+
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "test-token-123" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_course", arguments: args } });
+
+    const res = await call({ course_id: 10, credit_hours: 3.5 });
+    assert.equal(res.result.isError, false);
+    assert.equal(JSON.parse(res.result.content[0].text).credit_hours, 3.5);
+    assert.deepEqual(mock.requests[0].body, { credit_hours: 3.5 });
+    assert.ok(!mock.requests.some((r) => r.method === "PUT" && r.path === "/api/v1/courses/10"), "no empty course update");
+
+    assert.equal((await call({ course_id: 99, credit_hours: 3 })).result.isError, true, "other course");
+
+    const before = mock.requests.length;
+    for (const credit_hours of [-1, 0.1, 0.75, 1.25, 1.75, 12.5, "3"]) {
+      const bad = await call({ course_id: 10, credit_hours });
+      assert.equal(bad.result.isError, true, `credit_hours ${credit_hours}`);
+      assert.match(bad.result.content[0].text, /0, 0\.25, or 0\.5 to 12/);
+    }
+    assert.equal(mock.requests.length, before, "invalid credits never reach Canvas");
+  } finally {
+    await mock.close();
+  }
+});
+
 test("course scope limits MCP discovery and calls before contacting Canvas", async () => {
   const mock = await startMockCanvas({
     "GET /api/v1/courses/10/modules": { data: [{ id: 1, name: "Week 1" }] },
@@ -699,12 +732,39 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.match(denied.result.content[0].text, /unavailable for role/);
 });
 
+test("credit_hours allows 0, 0.25, and 0.5 to 12 in halves", () => {
+  assert.deepEqual(CREDIT_HOURS.slice(0, 5), [0, 0.25, 0.5, 1, 1.5]);
+  assert.equal(CREDIT_HOURS.at(-1), 12);
+  assert.equal(CREDIT_HOURS.length, 26);
+  assert.ok(![0.75, 1.25, 1.75].some((v) => CREDIT_HOURS.includes(v)));
+});
+
+test("faculty_open_course refuses invalid credit_hours before creating a course", async () => {
+  const mockCanvas = await startMockCanvas({});
+  try {
+    const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(server, client);
+    const res = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "faculty_open_course", arguments: { code: "MATH 1", title: "Refresher", department: "Mathematics", credit_hours: 0.75 } },
+    });
+    assert.equal(res.result.isError, true);
+    assert.equal(mockCanvas.requests.length, 0);
+  } finally {
+    await mockCanvas.close();
+  }
+});
+
 test("faculty_open_course creates Canvas course, enrolls learner, and provisions faculty workspace", async () => {
   const mockCanvas = await startMockCanvas({
     "POST /api/v1/accounts/1/courses": { id: 88, name: "MATH 201: Linear Algebra", course_code: "MATH 201", workflow_state: "available" },
     "GET /api/v1/users/self": { id: 1, name: "AI Professor" },
     "GET /api/v1/accounts/1/users": [{ id: 2, name: "Student", login_id: "student@openlms.local" }],
     "POST /api/v1/courses/88/enrollments": { id: 501, user_id: 2, type: "StudentEnrollment", enrollment_state: "active" },
+    "PUT /api/v1/courses/88/settings": { credit_hours: 4 },
   });
   const mockRuntime = await startMockCanvas({
     "POST /faculty/courses": {
@@ -729,7 +789,7 @@ test("faculty_open_course creates Canvas course, enrolls learner, and provisions
       method: "tools/call",
       params: {
         name: "faculty_open_course",
-        arguments: { code: "MATH 201", title: "Linear Algebra", department: "Mathematics", syllabus_hours: 45 },
+        arguments: { code: "MATH 201", title: "Linear Algebra", department: "Mathematics", syllabus_hours: 45, credit_hours: 4 },
       },
     });
     assert.equal(res.result.isError, false);
@@ -739,6 +799,8 @@ test("faculty_open_course creates Canvas course, enrolls learner, and provisions
     assert.equal(mockRuntime.requests[0].headers.authorization, "Bearer rt_test_dean_token");
     assert.equal(mockRuntime.requests[0].body.course_id, 88);
     assert.equal(mockRuntime.requests[0].body.department, "Mathematics");
+    const settings = mockCanvas.requests.find((r) => r.method === "PUT" && r.path === "/api/v1/courses/88/settings");
+    assert.equal(settings.body.credit_hours, 4);
   } finally {
     if (prevUrl === undefined) delete process.env.OPENLMS_AGENTS_URL;
     else process.env.OPENLMS_AGENTS_URL = prevUrl;
