@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { listCourseWorkspaces, listDepartments, normalizeDepartment } from "../../../faculty/src/index.mjs";
+import { listCourseWorkspaces, listDepartments, normalizeDepartment, openBuildTasks } from "../../../faculty/src/index.mjs";
 import { escapeEnvelope } from "./envelope.mjs";
 
 const singleLine = (s) => String(s ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -41,6 +41,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
     const bot = `course-${ws.courseId}`;
     const state = runs ? runs.laneState(bot) : "idle";
     const includeExcerpts = role === "dean" || (callerBot && callerBot === bot);
+    const openTasks = openBuildTasks(ws).length;
     const entry = {
       course_id: Number.isFinite(Number(ws.courseId)) ? Number(ws.courseId) : ws.courseId,
       code: singleLine(ws.courseCode || `COURSE-${ws.courseId}`),
@@ -54,6 +55,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
       authored_through: ws.authoredThroughAt || null,
       projected_completion: ws.projectedCompletionAt || null,
       completed_at: ws.completedAt || null,
+      build: { open: openTasks, closed: (ws.buildTasks || []).length - openTasks },
       status_note: ws.statusNote ? singleLine(ws.statusNote) : null,
       weekly_hours: ws.weeklyHours ?? null,
       ...(includeExcerpts
@@ -84,6 +86,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
                 `state=${c.state}`,
                 full?.syllabus_hours && `syllabus=${full.syllabus_hours}h`,
                 full?.authored_through && `authored_through=${full.authored_through}`,
+                full?.build.open + full?.build.closed > 0 && `build=${full.build.closed}/${full.build.open + full.build.closed} tasks`,
                 full?.completed_at && "complete",
                 full?.status_note && `note=${full.status_note}`,
               ]

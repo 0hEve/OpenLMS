@@ -27,6 +27,8 @@ server.listen(config.port, config.host, () => {
   server.memoryKeeper.start();
   // Course events a failed turn or the last quit left unhandled.
   server.professors.replayInbox();
+  // Build plans the last quit cut short.
+  server.professors.resumeBuilds();
 });
 
 let stopping = false;

@@ -12,8 +12,12 @@ import {
   FacultyOrchestrator,
   listCourseWorkspaces,
   loadCourseWorkspace,
+  openBuildTasks,
 } from "../../../faculty/src/index.mjs";
 import { createInbox } from "./inbox.mjs";
+
+// A runaway guard: build turns in a row before the build waits for the next trigger.
+const MAX_BUILD_TURNS = 40;
 
 // The Dean's main office-hours lane. Its memory upkeep holds it like a course event.
 export const DEAN_LANE = "office-hours";
@@ -205,7 +209,10 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         return b.handleEvent(event);
       })
       .then(
-        () => inbox.done(entry),
+        (result) => {
+          inbox.done(entry);
+          if (result) afterTurn(entry.courseId, entry.event);
+        },
         (error) => {
           // Runtime is shutting down: leave the event in the inbox for the next start.
           if (stopped) return;
@@ -232,10 +239,54 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
       .catch((error) => log(`[professors] course ${courseId} inbox: ${error.message}`));
   }
 
+  /**
+   * Build the course's plan (the tasks the professor laid out after its syllabus) one
+   * turn at a time, each a `course.build` event in the inbox, so a failed turn retries
+   * and a quit app carries on. Learner events run between build turns. Starts only
+   * when no build turn is already waiting.
+   */
+  function continueBuild(courseId, turn = 0) {
+    const id = String(courseId);
+    const ws = load(id);
+    const open = openBuildTasks(ws?.metadata);
+    if (!ws || ws.metadata.closedAt || ws.metadata.completedAt || !open.length) return null;
+    if (inbox.pending().some((e) => e.courseId === id && e.event.type === "course.build")) return null;
+    if (turn >= MAX_BUILD_TURNS) {
+      log(`[professors] course ${id}: build paused after ${MAX_BUILD_TURNS} turns in a row`);
+      return null;
+    }
+    const entry = inbox.add(id, `build_${crypto.randomUUID()}`, {
+      type: "course.build",
+      summary: `${open.length} task(s) left in the build plan.`,
+      payload: { open: open.map((task) => task.id), turn },
+      recordJournal: false,
+    });
+    if (entry) deliver(entry);
+    return entry;
+  }
+
+  // After a turn: a learner event may have added tasks (a top-up), and a build turn
+  // goes on while it closes tasks. One that closed none pauses until the next trigger.
+  function afterTurn(courseId, event) {
+    if (event.type !== "course.build") return continueBuild(courseId);
+    const left = new Set(openBuildTasks(load(courseId)?.metadata).map((task) => task.id));
+    const closed = (event.payload.open || []).filter((id) => !left.has(id)).length;
+    if (!closed) {
+      log(`[professors] course ${courseId}: build paused, a turn closed no task (${left.size} open)`);
+      return null;
+    }
+    return continueBuild(courseId, (event.payload.turn || 0) + 1);
+  }
+
   return {
     dream,
     listCourses,
     load,
+    continueBuild: (courseId) => continueBuild(courseId),
+    /** At startup, after the inbox replays: carry on build plans the last quit cut short. */
+    resumeBuilds() {
+      for (const { courseId } of listCourses()) continueBuild(courseId);
+    },
     /** Wake a course's professor with an event (submission, finished quiz, module progress...). */
     dispatch(courseId, body) {
       if (!/^[1-9]\d*$/.test(String(courseId))) throw new ProfessorError(422, "course id must be a Canvas course ID");

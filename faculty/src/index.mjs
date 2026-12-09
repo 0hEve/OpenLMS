@@ -19,6 +19,7 @@ export {
   loadCourseWorkspace,
   normalizeDepartment,
   normalizeWeeklyAvailability,
+  openBuildTasks,
   provisionCourseWorkspace,
   provisionDepartment,
   provisionFacultyRoot,

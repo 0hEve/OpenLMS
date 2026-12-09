@@ -10,6 +10,7 @@ import { PermissionBroker } from "./sandbox.mjs";
 import {
   DEFAULT_MCP_BINARY,
   ensureStudentWorkspace,
+  openBuildTasks,
   provisionCourseWorkspace,
   provisionFacultyRoot,
   sanitizeId,
@@ -17,6 +18,8 @@ import {
 } from "./workspace.mjs";
 
 const MS_PER_DAY = 86400000;
+// Open tasks listed in a wake prompt; the rest are counted.
+const MAX_PROMPT_TASKS = 25;
 
 /**
  * Evaluate the course's rolling authoring buffer: how much unfinished work sits
@@ -84,7 +87,7 @@ function bufferDirective(s) {
   }
   const ahead = s.unfinishedItems === null ? "" : ` Only ${s.remainingBufferDays}d of unfinished work is ahead of the learner.`;
   return [
-    `Rolling buffer is below target (${s.reason}).${ahead} Author and publish the next item(s) now, each with a due date in the learner's study slots after the last one, until about ${s.bufferDays}d of unfinished work is ahead. Adapt to what \`memory/\` says about the learner's mastery and update projected completion.`,
+    `Rolling buffer is below target (${s.reason}).${ahead} Lay out the next item(s) in your build plan with \`faculty_course_update({ add_tasks })\`, in the order the learner should do them, until they cover about ${s.bufferDays}d of unfinished work; OpenLMS wakes you to build them right after this turn. Adapt to what \`memory/\` says about the learner's mastery and update projected completion.`,
     "Author only what the learner still needs: skip practice on what they have already shown they have mastered. If the syllabus is covered and they have shown mastery, author nothing and mark the course done with `faculty_course_update({ course_complete: true })`.",
   ].join(" ");
 }
@@ -101,6 +104,12 @@ function actionDirective(eventType, bufferStatus) {
       return `Grade against your rubric and private \`solution_keys/\` via \`openlms\` MCP, add inline PDF annotations where helpful, and update mastery/projected pace. Then: ${bufferDirective(bufferStatus)}`;
     case "quiz.completed":
       return `Inspect question-level misses via \`openlms\` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong. Then: ${bufferDirective(bufferStatus)}`;
+    case "course.build":
+      return [
+        "Build the next open task(s) in your build plan, in order, to the Course Design Standard: author, self-review and publish each one (with a due date in the learner's study slots), and mark it done with `faculty_course_update({ done_tasks: [...] })` as soon as it is published.",
+        "Finish as many as you can do well in this turn; OpenLMS wakes you again for the rest. Drop a task that is no longer needed (`drop_tasks`) and add any the plan is missing (`add_tasks`).",
+        "When the last task is done, record `authored_through` and the projected completion date.",
+      ].join(" ");
     case "module.progress_updated":
     case "module.completed":
       return bufferDirective(bufferStatus);
@@ -147,6 +156,14 @@ function buildWakePrompt(workspace, event, memoryBundle, bufferStatus) {
 
   if (memoryBundle.deanStudentProfile) {
     lines.push("", "## Faculty Dean Context (Read-Only)", memoryBundle.deanStudentProfile.trim());
+  }
+  const tasks = workspace.metadata.buildTasks || [];
+  const open = openBuildTasks(workspace.metadata);
+  if (tasks.length) {
+    lines.push("", `## Build Plan (${tasks.length - open.length} of ${tasks.length} closed)`);
+    if (open.length) lines.push(...open.slice(0, MAX_PROMPT_TASKS).map((t) => `- [ ] \`${t.id}\` ${t.title}`));
+    if (open.length > MAX_PROMPT_TASKS) lines.push(`- …and ${open.length - MAX_PROMPT_TASKS} more open task(s)`);
+    if (!open.length) lines.push("Every task is built.");
   }
   lines.push("", "## Required Action", actionDirective(event.type, bufferStatus));
   return lines.join("\n");

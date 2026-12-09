@@ -77,6 +77,7 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     runs,
     startRunCallback: (body) => startRun(body),
     getAgentsUrl,
+    continueBuild: (courseId) => professors.continueBuild(courseId),
     log,
   });
   const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log, ...professorOptions });

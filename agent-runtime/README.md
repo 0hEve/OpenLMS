@@ -87,6 +87,16 @@ fails three times after doing work is parked in `failed/`. Events left there whe
 when the runtime starts. Rails sends each event with an `id`: a resent id answers
 `{"duplicate": true}` and runs nothing.
 
+### Build plans
+
+A professor plans before it builds. Its first turn (the Dean's kickoff) writes and publishes the
+syllabus, then lays out the authoring tasks for the first rolling horizon with
+`faculty_course_update({ add_tasks })`; later turns add tasks when the learner's buffer runs low.
+While tasks are open, the runtime queues `course.build` events in the inbox, one turn at a time:
+each builds the next tasks and closes them with `done_tasks`. Learner events run in between, a
+failed build turn retries like any event, and a turn that closes no task pauses the build until
+the next event, Dean assignment or start. The roster shows progress as `build=<closed>/<total> tasks`.
+
 ### Memory upkeep
 
 Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 200 lines / 25 KB)

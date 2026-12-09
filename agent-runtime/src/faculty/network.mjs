@@ -11,6 +11,7 @@ import {
   listFacultySkills,
   loadCourseWorkspace,
   normalizeDepartment,
+  openBuildTasks,
   provisionCourseWorkspace,
   provisionDepartment,
   provisionFacultyRoot,
@@ -23,6 +24,14 @@ import { assignmentEnvelope, consultationEnvelope, consultationReplyEnvelope, es
 import { buildFacultyRoster } from "./roster.mjs";
 
 const cleanLine = (s, max = 300) => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
+
+// A new course's first turn: the syllabus, then the plan. Building the plan comes after.
+const KICKOFF_PLAN = [
+  "How to start: this turn, (1) study the sources and write and publish the syllabus (`set_syllabus`, `faculty_course_update({ syllabus_hours })`),",
+  "then (2) lay out every authoring task for the first rolling horizon, in the order the learner will meet them, with `faculty_course_update({ add_tasks })`:",
+  "one task per page, problem set, quiz or week of calendar sessions, plus the course setup (front page, assignment groups, modules).",
+  "Author no module content in this turn. Once you report, OpenLMS wakes you to build the plan a few tasks at a time.",
+].join(" ");
 
 function readCapped(filePath, maxBytes = 2500) {
   if (!filePath || !fs.existsSync(filePath)) return "";
@@ -37,10 +46,11 @@ function readCapped(filePath, maxBytes = 2500) {
 }
 
 export class FacultyNetwork {
-  constructor({ config, runs, startRunCallback, getAgentsUrl, log = () => {} }) {
+  constructor({ config, runs, startRunCallback, getAgentsUrl, continueBuild = () => {}, log = () => {} }) {
     this.config = config;
     this.runs = runs;
     this.startRunCallback = startRunCallback;
+    this.continueBuild = continueBuild;
     this.getAgentsUrl = getAgentsUrl;
     this.log = log;
     this.ledger = new AssignmentLedger({ file: config.assignmentsFile, log });
@@ -291,8 +301,10 @@ export class FacultyNetwork {
     let assignment = null;
     if (typeof body.kickoff === "string" && body.kickoff.trim()) {
       const uniqueRoot = `rails_${crypto.randomUUID()}`;
+      const target = cleanLine(body.done_when || "", 1000);
+      const message = [body.kickoff.trim(), target && `The Dean's target for the whole build: ${target}`, KICKOFF_PLAN].filter(Boolean).join("\n\n");
       const coord = await this.coordinate(
-        { bot, mode: "work", message: body.kickoff.trim(), done_when: body.done_when || "Initial syllabus and rolling 4-week modules published." },
+        { bot, mode: "work", message, done_when: "Syllabus published and the first horizon's authoring tasks laid out in your build plan." },
         callerCtx || { role: "dean", botId: "dean", botLabel: "Dean of Faculty", runId: uniqueRoot, rootRunId: uniqueRoot, rootLane: "office-hours", depth: 0, ancestors: ["dean"] },
       );
       assignment = coord.assignment || null;
@@ -332,19 +344,26 @@ export class FacultyNetwork {
           ? consultationEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message })
           : assignmentEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message, doneWhen });
 
-      const childRun = await this.startRunCallback({
-        agent: agentSpec,
-        prompt,
-        label: mode === "consult" ? `Consult ${botLabel}` : `Work: ${botLabel}`,
-        _coordination: {
-          rootRunId: assignment.rootRunId,
-          rootLane: assignment.rootLane,
-          parentRunId: assignment.parentRunId,
-          depth: assignment.depth,
-          ancestors: assignment.ancestors,
-          assignmentId: assignment.id,
-        },
-      });
+      let childRun;
+      try {
+        childRun = await this.startRunCallback({
+          agent: agentSpec,
+          prompt,
+          label: mode === "consult" ? `Consult ${botLabel}` : `Work: ${botLabel}`,
+          _coordination: {
+            rootRunId: assignment.rootRunId,
+            rootLane: assignment.rootLane,
+            parentRunId: assignment.parentRunId,
+            depth: assignment.depth,
+            ancestors: assignment.ancestors,
+            assignmentId: assignment.id,
+          },
+        });
+      } catch (error) {
+        // A run that never started must not stay queued: a retry would be deduped onto it.
+        this.ledger.complete(assignment.id, { status: "failed", error: error.message });
+        throw error;
+      }
       this.ledger.attachRun(assignment.id, childRun.id);
 
       const finishAssignment = () => {
@@ -353,6 +372,8 @@ export class FacultyNetwork {
           childRun.result ||
           "";
         this.ledger.complete(assignment.id, { status: childRun.status, summary: text, error: childRun.error });
+        // Finished course work (the kickoff above all) leaves a plan: keep building it.
+        if (agentSpec.kind === "course" && mode === "work" && childRun.status === "completed") this.continueBuild(agentSpec.courseId);
       };
       if (childRun.finished) finishAssignment();
       else childRun.once("finished", finishAssignment);
@@ -428,9 +449,56 @@ export class FacultyNetwork {
       if (typeof body.course_complete !== "boolean") throw new CoordinationError(422, "course_complete must be true or false.");
       patch.completedAt = body.course_complete ? ws.metadata.completedAt || new Date().toISOString() : null;
     }
-    if (!Object.keys(patch).length) throw new CoordinationError(422, "Provide syllabus_hours, authored_through, projected_completion, status_note, or course_complete.");
+    if (["add_tasks", "done_tasks", "drop_tasks"].some((key) => body[key] !== undefined)) {
+      patch.buildTasks = applyTaskChanges(ws.metadata.buildTasks || [], body);
+    }
+    if (!Object.keys(patch).length) {
+      throw new CoordinationError(422, "Provide syllabus_hours, authored_through, projected_completion, status_note, course_complete, add_tasks, done_tasks, or drop_tasks.");
+    }
 
     const u = updateCourseMetadata(ws, patch);
-    return { course_id: Number(u.courseId), syllabus_hours: u.syllabusHours ?? null, authored_through: u.authoredThroughAt ?? null, projected_completion: u.projectedCompletionAt ?? null, status_note: u.statusNote ?? null, completed_at: u.completedAt ?? null };
+    return {
+      course_id: Number(u.courseId),
+      syllabus_hours: u.syllabusHours ?? null,
+      authored_through: u.authoredThroughAt ?? null,
+      projected_completion: u.projectedCompletionAt ?? null,
+      status_note: u.statusNote ?? null,
+      completed_at: u.completedAt ?? null,
+      open_tasks: openBuildTasks(u).map(({ id, title }) => ({ id, title })),
+    };
   }
+}
+
+const MAX_TASKS = 300;
+const MAX_NEW_TASKS = 40;
+
+/** Add tasks to a build plan, or close them as done or dropped. Ids (t1, t2...) are never reused. */
+export function applyTaskChanges(tasks, body) {
+  const list = (key) => {
+    if (body[key] === undefined) return [];
+    if (!Array.isArray(body[key])) throw new CoordinationError(422, `${key} must be an array.`);
+    return body[key];
+  };
+  const added = list("add_tasks").map((title) => cleanLine(title, 200)).filter(Boolean);
+  if (added.length > MAX_NEW_TASKS) throw new CoordinationError(422, `Add at most ${MAX_NEW_TASKS} tasks at a time.`);
+
+  const now = new Date().toISOString();
+  const next = tasks.map((task) => ({ ...task }));
+  const byId = new Map(next.map((task) => [task.id, task]));
+  for (const [key, status] of [["done_tasks", "done"], ["drop_tasks", "dropped"]]) {
+    for (const id of list(key)) {
+      const task = byId.get(String(id));
+      if (!task) throw new CoordinationError(422, `Your build plan has no task ${id}.`);
+      if (task.status === "open") Object.assign(task, { status, closedAt: now });
+    }
+  }
+  let seq = next.reduce((max, task) => Math.max(max, Number(String(task.id).slice(1)) || 0), 0);
+  for (const title of added) next.push({ id: `t${(seq += 1)}`, title, status: "open", addedAt: now });
+  // Keep the plan bounded: forget the oldest finished tasks first.
+  while (next.length > MAX_TASKS) {
+    const finished = next.findIndex((task) => task.status !== "open");
+    if (finished < 0) throw new CoordinationError(422, `A build plan holds at most ${MAX_TASKS} open tasks.`);
+    next.splice(finished, 1);
+  }
+  return next;
 }
