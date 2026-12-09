@@ -34,6 +34,8 @@ import {
   createProviderAdapter,
   DEFAULT_DREAM_HOUR,
   dreamSlot,
+  lostFacts,
+  memoryFacts,
 } from "../src/index.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -328,6 +330,79 @@ test("a dream cut short for live work puts memory back and is due again right aw
   assert.equal(state.pausedAt, undefined);
   assert.ok(state.checkedAt);
   assert.equal(evaluateCourseDreamDue(ws).reason, "not_yet");
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("a fact check notes every figure in memory, ignoring addresses and bookkeeping", () => {
+  const facts = memoryFacts(
+    [
+      "---",
+      "updated: 2026-12-09",
+      "---",
+      "# Index 2026",
+      "> Master index (<= 200 lines).",
+      "- Quiz 4 (Gram-Schmidt): 5/10 on 2026-11-20, see [placement](memory/learner/placement-2026-12-08.md)",
+      "- Prefers worked examples.",
+      "- Source: `students/kevin/journal/2026-12-09.md`",
+    ].join("\n"),
+  );
+  assert.deepEqual(facts.map((f) => f.figures), [["5/10", "2026-11-20"]]);
+  assert.deepEqual(lostFacts(facts, "## Superseded\n- 2026-12-09: Gram-Schmidt 5/10 (2026-11-20), now 9/10"), []);
+  assert.deepEqual(lostFacts(facts, "Gram-Schmidt 5/10")[0].missing, ["2026-11-20"]);
+});
+
+test("a dream that loses a fact gets one repair turn, and is undone if the fact is still lost", async () => {
+  const tmp = makeTempDir();
+  const prompts = [];
+  let repairs = true;
+  const orchestrator = new FacultyOrchestrator({
+    facultyRoot: path.join(tmp, "faculty"),
+    openlmsHome: tmp,
+    initGit: false,
+    commitSnapshots: false,
+    defaultProvider: "runtime",
+    providerFactory: (name) =>
+      createProviderAdapter(name, {
+        executor: async ({ phase, spec, workspace }) => {
+          if (phase !== "dream") return { status: "completed", output: "ok" };
+          prompts.push(spec.prompt);
+          const note = path.join(workspace.courseDir, "memory", "topics", "gram-schmidt.md");
+          if (spec.prompt.startsWith("# Repair your memory")) {
+            if (repairs) fs.appendFileSync(note, "- Quiz 4: 5/10 on 2026-11-20.\n");
+            return { status: "completed", output: "restored" };
+          }
+          // The dream merges the notes but drops the quiz score.
+          fs.mkdirSync(path.dirname(note), { recursive: true });
+          fs.writeFileSync(note, "---\nupdated: today\n---\n- Gram-Schmidt: weak on projections.\n");
+          fs.writeFileSync(workspace.memoryPath, "# Index\n- [Gram-Schmidt](memory/topics/gram-schmidt.md)\n");
+          return { status: "completed", output: "merged" };
+        },
+      }),
+  });
+  const ws = orchestrator.registerCourse({ courseId: "6", title: "Linear Algebra", studentIds: ["kevin"] }).workspace;
+  const before = "# Index\n- Gram-Schmidt: weak on projections.\n- Quiz 4 (Gram-Schmidt): 5/10 on 2026-11-20.\n";
+  fs.writeFileSync(ws.memoryPath, before);
+  await orchestrator.dispatchEvent({ courseId: "6", studentId: "kevin", type: "quiz.completed", title: "Quiz 5" });
+
+  const repaired = await orchestrator.dispatchEvent({ courseId: "6", type: "dream.requested" });
+  assert.match(prompts[0], /A check after the dream looks for every score, date and ID/);
+  assert.match(prompts[1], /- Quiz 4 \(Gram-Schmidt\): 5\/10 on 2026-11-20\.\n {2}\(missing: 5\/10, 2026-11-20\)/);
+  assert.equal(repaired.dreamResult.factCheck.repaired, true);
+  assert.deepEqual(repaired.dreamResult.factCheck.lost, []);
+  assert.equal(repaired.dreamResult.consolidatedJournals, 1);
+
+  // The next dream drops the score again and the repair does not bring it back: the dream is undone.
+  repairs = false;
+  fs.writeFileSync(ws.memoryPath, before);
+  fs.rmSync(path.join(ws.courseDir, "memory", "topics"), { recursive: true });
+  await orchestrator.dispatchEvent({ courseId: "6", studentId: "kevin", type: "quiz.completed", title: "Quiz 6" });
+  const undone = await orchestrator.dispatchEvent({ courseId: "6", type: "dream.requested" });
+  assert.equal(undone.dreamResult.rejected, true);
+  assert.deepEqual(undone.dreamResult.factCheck.lost[0].missing, ["5/10", "2026-11-20"]);
+  assert.equal(fs.readFileSync(ws.memoryPath, "utf8"), before, "memory is back as it was");
+  assert.equal(fs.existsSync(path.join(ws.courseDir, "memory", "topics")), false);
+  assert.equal(evaluateCourseDreamDue(ws).pendingCount, 1, "the journal stays pending");
+  assert.equal(evaluateCourseDreamDue(ws).reason, "not_yet", "tonight is let go");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

@@ -51,6 +51,8 @@ export {
   writeTranscript,
 } from "./memory.mjs";
 
+export { buildRepairPrompt, lostFacts, memoryFacts, memoryText } from "./fact-check.mjs";
+
 export {
   DEFAULT_DREAM_HOUR,
   dreamSlot,
