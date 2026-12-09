@@ -27,6 +27,10 @@ function makeTempConfig() {
     path.join(skillsRoot, "check-in.md"),
     "---\nname: check-in\ndescription: Check on student status\naudience: dean\n---\n# Check in\n",
   );
+  fs.writeFileSync(
+    path.join(skillsRoot, "quality-bar.md"),
+    "---\nname: quality-bar\ndescription: The authoring standard\naudience: course\ninline: true\n---\n# Quality Bar\nWrite two worked examples.\n",
+  );
   return {
     dir,
     config: {
@@ -201,7 +205,7 @@ test("FacultyNetwork server: provisioning, solution_keys isolation, run tokens, 
   const observedMcpEnvs = [];
   const providers = {
     anthropic: fakeProvider("anthropic", async (run, opts) => {
-      observedMcpEnvs.push({ label: run.label, env: opts.mcpServer.env, policyMode: opts.policy.mode });
+      observedMcpEnvs.push({ label: run.label, env: opts.mcpServer.env, policyMode: opts.policy.mode, systemPrompt: opts.systemPrompt });
       // Verify course professor can update its own state via its run token.
       if (opts.mcpServer.env.OPENLMS_MCP_ROLE === "course") {
         const res = await fetch(`${opts.mcpServer.env.OPENLMS_AGENTS_URL}/faculty/course`, {
@@ -324,6 +328,8 @@ test("FacultyNetwork server: provisioning, solution_keys isolation, run tokens, 
     assert.equal(courseEnv.env.OPENLMS_SCOPED_COURSE_ID, "101");
     assert.notEqual(courseEnv.env.OPENLMS_RUN_TOKEN, adminToken);
     assert.equal(courseEnv.policyMode, "work");
+    // The authoring standard is in the professor's prompt, not only indexed.
+    assert.match(courseEnv.systemPrompt, /# Quality Bar\nWrite two worked examples\./);
 
     // Verify run token was revoked after run finished.
     const revokedRes = await fetch(`${base}/faculty/roster`, {
@@ -334,6 +340,8 @@ test("FacultyNetwork server: provisioning, solution_keys isolation, run tokens, 
     const consultEnv = observedMcpEnvs.find((e) => e.env.OPENLMS_MCP_ROLE === "consult");
     assert.ok(consultEnv);
     assert.equal(consultEnv.policyMode, "consult");
+    assert.doesNotMatch(consultEnv.systemPrompt, /# Quality Bar/);
+    assert.match(consultEnv.systemPrompt, /\*\*quality-bar\*\*: The authoring standard/);
   } finally {
     await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });

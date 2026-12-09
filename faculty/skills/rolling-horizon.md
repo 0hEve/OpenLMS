@@ -8,6 +8,8 @@ audience: course
 
 Use this playbook when building initial course units or extending the rolling ~4-week buffer.
 
+Build every unit to the Course Design Standard in your instructions, and run its self-review before you publish.
+
 ## Steps
 1. **Pick teaching methods that fit the subject and learner:**
    - Combine rich Canvas pages (worked examples, derivations, visual notes), problem sets/code labs (`create_assignment` + `create_rubric`), Classic Quizzes (`create_quiz` + `create_quiz_question`), and Socratic/reflection prompts.

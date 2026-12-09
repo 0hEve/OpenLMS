@@ -23,6 +23,7 @@ import {
   evaluatePathAccess,
   listCourseWorkspaces,
   listDepartments,
+  formatSkillsIndex,
   listFacultySkills,
   loadCourseWorkspace,
   normalizeWeeklyAvailability,
@@ -450,6 +451,20 @@ test("provisions departments, parses bundled faculty skills frontmatter, and ski
   assert.ok(courseSkills.some((s) => s.name === "syllabus-drafting"));
   assert.ok(courseSkills.some((s) => s.name === "rolling-horizon"));
   assert.equal(courseSkills.some((s) => s.name === "intake-and-placement"), false);
+
+  // A quality-bar playbook marked `inline: true` goes into the prompt whole; procedures stay indexed by path.
+  const standard = courseSkills.find((s) => s.name === "course-design-standard");
+  assert.equal(standard.inline, true);
+  assert.doesNotMatch(standard.body, /^---/);
+  const coursePrompt = formatSkillsIndex(courseSkills);
+  assert.match(coursePrompt, /# Course Design Standard/);
+  assert.match(coursePrompt, /Self-review before you publish/);
+  assert.doesNotMatch(coursePrompt, /\*\*course-design-standard\*\*/);
+  assert.match(coursePrompt, /\*\*rolling-horizon\*\*: .*rolling-horizon\.md/);
+  const consultPrompt = formatSkillsIndex(courseSkills, { inline: false });
+  assert.doesNotMatch(consultPrompt, /# Course Design Standard/);
+  assert.match(consultPrompt, /\*\*course-design-standard\*\*: .*course-design-standard\.md/);
+  assert.equal(deanSkills.some((s) => s.inline), false);
 
   provisionDepartment(facultyRoot, "Physics");
   assert.equal(listDepartments({ facultyRoot }).length, 2);
