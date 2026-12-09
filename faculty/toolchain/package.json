@@ -1,0 +1,5 @@
+{
+  "name": "openlms-faculty-toolchain",
+  "private": true,
+  "type": "module"
+}

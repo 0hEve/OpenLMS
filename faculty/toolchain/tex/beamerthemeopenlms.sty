@@ -1,0 +1,31 @@
+% OpenLMS slide theme: \documentclass[aspectratio=169]{beamer} \usetheme{openlms}
+% Add the `handout` class option for a one-frame-per-page handout.
+\mode<presentation>
+
+\definecolor{openlms}{HTML}{1F5FAD}
+\definecolor{openlmsdark}{HTML}{1B2433}
+
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{blocks}[rounded][shadow=false]
+
+\setbeamercolor{normal text}{fg=openlmsdark,bg=white}
+\setbeamercolor{structure}{fg=openlms}
+\setbeamercolor{frametitle}{fg=openlmsdark,bg=white}
+\setbeamercolor{title}{fg=openlmsdark}
+\setbeamercolor{block title}{fg=white,bg=openlms}
+\setbeamercolor{block body}{bg=openlms!6}
+\setbeamercolor{alerted text}{fg=red!70!black}
+
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamerfont{title}{series=\bfseries,size=\LARGE}
+
+\setbeamertemplate{frametitle}{%
+  \vskip0.6em\insertframetitle\par\vskip0.1em
+  {\color{openlms}\rule{2.5em}{2pt}}\vskip0.2em}
+
+\setbeamertemplate{footline}{%
+  \hfill{\scriptsize\color{gray}\insertshorttitle\quad\insertframenumber/\inserttotalframenumber}\hspace*{1em}\vskip0.6em}
+
+\mode<all>

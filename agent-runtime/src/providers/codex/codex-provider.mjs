@@ -14,6 +14,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { ensureDir } from "../../config.mjs";
+import { docToolchainRoots, withDocToolchain, workspaceCacheEnv } from "../../doc-toolchain.mjs";
 import { latestPerFamily, MODEL_FAMILIES } from "../../models.mjs";
 import { harnessEnv } from "../../harness-env.mjs";
 import { canonicalPath, isInside } from "../../sandbox.mjs";
@@ -116,6 +117,7 @@ export function codexRunConfig({ policy, mcpServer, toolchain, network = false }
       },
     },
     web_search: "live",
+    shell_environment_policy: { set: workspaceCacheEnv(policy) },
   };
 }
 
@@ -139,7 +141,7 @@ export class CodexProvider {
 
   env() {
     ensureDir(this.config.codexHome);
-    return { ...harnessEnv(), CODEX_HOME: this.config.codexHome };
+    return { ...withDocToolchain(harnessEnv(), this.config), CODEX_HOME: this.config.codexHome };
   }
 
   /** Start (or reuse) the shared app-server and finish the initialize handshake. */
@@ -356,7 +358,10 @@ export class CodexProvider {
     const config = codexRunConfig({
       policy,
       mcpServer,
-      toolchain: toolchainReadRoots([this.which(this.config.codexBinary), this.config.nodeBinary]),
+      toolchain: [
+        ...toolchainReadRoots([this.which(this.config.codexBinary), this.config.nodeBinary]),
+        ...docToolchainRoots(this.config),
+      ],
     });
     const threadParams = {
       cwd: policy.workspace,

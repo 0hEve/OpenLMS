@@ -8,6 +8,7 @@
 #   script/openlms/setup identities # student + AI professor logins and tokens only
 #   script/openlms/setup assets     # compile optimized js/css (and the extensions)
 #   script/openlms/setup extensions # build the built-in Better Canvas only
+#   script/openlms/setup toolchain  # AI faculty document tools: offline TeX cache + Python
 #
 # Safe to re-run: every step checks whether it is already done.
 set -euo pipefail
@@ -18,7 +19,7 @@ source script/openlms/env.sh
 step="${1:-all}"
 say() { printf '\n\033[1;34m[openlms]\033[0m %s\n' "$*"; }
 
-BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq node poppler)
+BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq node poppler tectonic pandoc ripgrep uv)
 
 setup_deps() {
   say "Homebrew packages"
@@ -140,6 +141,23 @@ setup_extensions() {
   script/openlms/build-extensions
 }
 
+# Faculty agents build PDFs, Word files and slides inside a sandbox with no
+# network, so everything they compile with is installed here, once, online.
+setup_toolchain() {
+  local tc="$OPENLMS_HOME/toolchain"
+  mkdir -p "$tc" "$OPENLMS_HOME/logs"
+  say "Python for figures and answer checks ($tc/py)"
+  [ -x "$tc/py/bin/python" ] ||
+    UV_PYTHON_INSTALL_DIR="$tc/python" uv venv --quiet --managed-python --python 3.13 "$tc/py"
+  # Byte-compile now: site-packages is read only inside the sandbox.
+  UV_PYTHON_INSTALL_DIR="$tc/python" uv pip install --quiet --compile-bytecode --python "$tc/py/bin/python" \
+    numpy scipy sympy matplotlib
+
+  say "TeX packages for offline builds ($tc/tectonic)"
+  TECTONIC_CACHE_DIR="$tc/tectonic" faculty/toolchain/bin/openlms-doc warmup >"$OPENLMS_HOME/logs/toolchain-warmup.json" ||
+    { echo "TeX warm-up failed; see $OPENLMS_HOME/logs/toolchain-warmup.json" >&2; return 1; }
+}
+
 case "$step" in
   deps) setup_deps ;;
   config) write_config ;;
@@ -152,11 +170,13 @@ case "$step" in
     ;;
   assets) setup_assets ;;
   extensions) setup_extensions ;;
+  toolchain) setup_toolchain ;;
   all)
     setup_deps
     setup_db
     setup_assets
+    setup_toolchain
     say "Done. Open OpenLMS from your Dock (or install it with desktop/scripts/install-app.sh)."
     ;;
-  *) echo "usage: script/openlms/setup [deps|config|db|identities|assets|extensions|all]" >&2; exit 64 ;;
+  *) echo "usage: script/openlms/setup [deps|config|db|identities|assets|extensions|toolchain|all]" >&2; exit 64 ;;
 esac
