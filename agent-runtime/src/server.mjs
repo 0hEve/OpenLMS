@@ -64,7 +64,7 @@ function tokenMatches(expected, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, canvas = null, log = () => {} }) {
+export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
   let server;
   const getAgentsUrl = () => {
@@ -77,9 +77,10 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     runs,
     startRunCallback: (body) => startRun(body),
     getAgentsUrl,
+    continueBuild: (courseId) => professors.continueBuild(courseId),
     log,
   });
-  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log });
+  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log, ...professorOptions });
   const dreamHour = () => settings.read().dreaming.hour;
   const missedWork = createMissedWorkCheck({
     professors,
@@ -524,5 +525,6 @@ export function createAgentServer({ config, token, providers, settings, runs, me
   });
   server.memoryKeeper = memoryKeeper;
   server.missedWork = missedWork;
+  server.professors = professors;
   return server;
 }

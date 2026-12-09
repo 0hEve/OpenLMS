@@ -63,7 +63,7 @@ let base;
 before(async () => {
   const settings = new SettingsStore(path.join(root, "settings.json"));
   const runs = new RunRegistry({ runsDir: path.join(root, "runs") });
-  const config = { host: "127.0.0.1", facultyRoot, nodeBinary: process.execPath, mcpEntrypoint: "/repo/mcp/bin/openlms-mcp", webUrl: "http://127.0.0.1:3939", openlmsHome: root };
+  const config = { host: "127.0.0.1", facultyRoot, nodeBinary: process.execPath, mcpEntrypoint: "/repo/mcp/bin/openlms-mcp", webUrl: "http://127.0.0.1:3939", openlmsHome: root, agentsHome: path.join(root, "agents") };
   server = createAgentServer({ config, token: TOKEN, providers, settings, runs });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;

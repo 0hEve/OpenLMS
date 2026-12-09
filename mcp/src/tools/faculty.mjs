@@ -237,7 +237,10 @@ export function createFacultyNetworkTools(client) {
     {
       name: "faculty_course_update",
       roles: ["course"],
-      description: "Update your course's authoritative host state (syllabus_hours, authored_through ISO date, projected_completion, status_note). Set course_complete: true once the syllabus is covered and the learner has shown mastery, which stops new authoring; false reopens it.",
+      description:
+        "Update your course's authoritative host state (syllabus_hours, authored_through ISO date, projected_completion, status_note) and its build plan. " +
+        "add_tasks appends authoring tasks in build order; done_tasks closes built ones and drop_tasks unneeded ones, by id. OpenLMS wakes you to build open tasks until none is left. " +
+        "Set course_complete: true once the syllabus is covered and the learner has shown mastery, which stops new authoring; false reopens it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -246,13 +249,25 @@ export function createFacultyNetworkTools(client) {
           projected_completion: { type: "string" },
           status_note: { type: "string" },
           course_complete: { type: "boolean" },
+          add_tasks: { type: "array", items: { type: "string" }, maxItems: 40, description: "Task titles, one deliverable each." },
+          done_tasks: { type: "array", items: { type: "string" }, description: "Ids of tasks now published." },
+          drop_tasks: { type: "array", items: { type: "string" }, description: "Ids of tasks no longer needed." },
         },
       },
       handler: (args) =>
         callRuntime(
           "PATCH",
           "/faculty/course",
-          omitUndefined({ syllabus_hours: args.syllabus_hours, authored_through: args.authored_through, projected_completion: args.projected_completion, status_note: args.status_note, course_complete: args.course_complete }),
+          omitUndefined({
+            syllabus_hours: args.syllabus_hours,
+            authored_through: args.authored_through,
+            projected_completion: args.projected_completion,
+            status_note: args.status_note,
+            course_complete: args.course_complete,
+            add_tasks: args.add_tasks,
+            done_tasks: args.done_tasks,
+            drop_tasks: args.drop_tasks,
+          }),
           15_000,
         ),
     },

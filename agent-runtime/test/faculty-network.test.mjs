@@ -4,16 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { buildSandboxPolicy, canRead, canWrite } from "../src/sandbox.mjs";
+import { buildSandboxPolicy, canRead, canWrite, SandboxError } from "../src/sandbox.mjs";
 import { guardMessage } from "../src/mcp-guard.mjs";
 import { claudeSandboxSettings } from "../src/providers/claude/claude-provider.mjs";
 import { codexRunConfig } from "../src/providers/codex/codex-provider.mjs";
 import { AssignmentLedger, CoordinationError } from "../src/faculty/assignments.mjs";
 import { assignmentEnvelope, escapeEnvelope, formatEnvelope } from "../src/faculty/envelope.mjs";
+import { applyTaskChanges, FacultyNetwork } from "../src/faculty/network.mjs";
 import { RunRegistry } from "../src/runs.mjs";
 import { SettingsStore } from "../src/settings-store.mjs";
 import { createAgentServer } from "../src/server.mjs";
-import { FacultyNetwork } from "../src/faculty/network.mjs";
 
 function makeTempConfig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-network-test-"));
@@ -534,6 +534,99 @@ test("a professor may only complete its own course, and its own turn keeps runni
     await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a new course's professor writes the syllabus and lays out tasks first, then builds them a turn at a time", async () => {
+  const { dir, config } = makeTempConfig();
+  const turns = [];
+  const providers = {
+    anthropic: fakeProvider("anthropic", async (run, opts) => {
+      turns.push({ label: run.label, lane: run.lane, prompt: opts.prompt });
+      const env = opts.mcpServer.env;
+      const update = (body) =>
+        fetch(`${env.OPENLMS_AGENTS_URL}/faculty/course`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${env.OPENLMS_RUN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      if (opts.prompt.includes("How to start")) {
+        assert.equal((await update({ syllabus_hours: 120, add_tasks: ["Front page, assignment groups and modules", "Unit 1 notes on stress"] })).status, 200);
+      } else if (opts.prompt.includes("`course.build`")) {
+        // Build the first open task each turn.
+        assert.equal((await update({ done_tasks: [/- \[ \] `(t\d+)`/.exec(opts.prompt)[1]] })).status, 200);
+      }
+      run.emit({ type: "message", text: `Finished ${run.label}` });
+      return { status: "completed" };
+    }),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "e".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings: new SettingsStore(config.settingsFile), runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+
+  try {
+    const opened = await fetch(`${base}/faculty/courses`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ course_id: 501, code: "MIT 1.050", title: "Engineering Mechanics I", department: "Civil Engineering", kickoff: "Teach 1.050 to mastery.", done_when: "Units 1-2 published" }),
+    });
+    assert.equal(opened.status, 201, await opened.text());
+    for (let i = 0; i < 100 && turns.filter((t) => t.label === "awake course.build").length < 2; i += 1) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 100 && !runs.list().every((r) => r.finishedAt); i += 1) await new Promise((r) => setTimeout(r, 20));
+
+    const [kickoff, ...builds] = turns;
+    assert.match(kickoff.prompt, /Teach 1\.050 to mastery\./);
+    assert.match(kickoff.prompt, /The Dean's target for the whole build: Units 1-2 published/);
+    assert.match(kickoff.prompt, /write and publish the syllabus[\s\S]*lay out every authoring task[\s\S]*Author no module content in this turn/);
+    assert.match(kickoff.prompt, /Done when: Syllabus published and the first horizon's authoring tasks laid out/);
+    assert.deepEqual(builds.map((t) => [t.label, t.lane]), [["awake course.build", "course-501:events"], ["awake course.build", "course-501:events"]], "one turn per open task, then it stops");
+    assert.match(builds[0].prompt, /## Build Plan \(0 of 2 closed\)\n- \[ \] `t1` Front page, assignment groups and modules\n- \[ \] `t2` Unit 1 notes on stress/);
+    assert.match(builds[1].prompt, /## Build Plan \(1 of 2 closed\)\n- \[ \] `t2` Unit 1 notes on stress/);
+
+    const roster = await (await fetch(`${base}/faculty/roster`, { headers })).json();
+    assert.deepEqual(roster.courses[0].build, { open: 0, closed: 2 });
+    assert.match(roster.digest, /build=2\/2 tasks/);
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a course run that cannot start fails its assignment, so a retry starts again", async () => {
+  const { dir, config } = makeTempConfig();
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const network = new FacultyNetwork({
+    config,
+    runs,
+    startRunCallback: async () => {
+      throw new SandboxError("internal read root is not permitted");
+    },
+    getAgentsUrl: () => "http://127.0.0.1:0",
+  });
+  const dean = { role: "dean", botId: "dean", botLabel: "Dean of Faculty", runId: "run_dean", rootRunId: "run_dean", rootLane: "office-hours", depth: 0, ancestors: ["dean"] };
+  try {
+    await network.openCourse({ course_id: 601, code: "CS 1", title: "Programming", department: "Computer Science" }, null);
+    for (const attempt of ["first", "retry"]) {
+      await assert.rejects(network.coordinate({ bot: "course-601", mode: "work", message: "Build Unit 1" }, dean), /not permitted/, attempt);
+    }
+    assert.deepEqual(network.ledger.list().map((a) => a.status), ["failed", "failed"], "nothing is left queued, and the retry was not deduped");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("build plan tasks get ids that are never reused, close once, and must exist", () => {
+  let tasks = applyTaskChanges([], { add_tasks: ["Unit 1 notes", "  ", "PS1 and key"] });
+  assert.deepEqual(tasks.map((t) => [t.id, t.title, t.status]), [["t1", "Unit 1 notes", "open"], ["t2", "PS1 and key", "open"]]);
+  tasks = applyTaskChanges(tasks, { done_tasks: ["t1"], drop_tasks: ["t2"], add_tasks: ["Quiz 1"] });
+  assert.deepEqual(tasks.map((t) => [t.id, t.status]), [["t1", "done"], ["t2", "dropped"], ["t3", "open"]]);
+  assert.deepEqual(applyTaskChanges(tasks, { drop_tasks: ["t1"] })[0].status, "done", "a closed task stays as it closed");
+  assert.throws(() => applyTaskChanges(tasks, { done_tasks: ["t9"] }), /no task t9/);
+  assert.throws(() => applyTaskChanges(tasks, { add_tasks: "Quiz 2" }), /must be an array/);
+  assert.throws(() => applyTaskChanges([], { add_tasks: Array.from({ length: 41 }, (_, i) => `Task ${i}`) }), /at most 40/);
 });
 
 test("a professor renames only its own course; the roster and its AGENTS.md follow", async () => {

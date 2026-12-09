@@ -130,6 +130,7 @@ export function buildSandboxPolicy(input, config) {
     path.join(facultyRoot, "state"),
     path.join(facultyRoot, "dean"),
   ];
+  const departmentsDir = path.join(facultyRoot, "departments");
   const internalReadRoots = [];
   for (const raw of input.internalReadRoots || []) {
     if (typeof raw !== "string" || !path.isAbsolute(raw)) {
@@ -143,14 +144,17 @@ export function buildSandboxPolicy(input, config) {
       throw new SandboxError(`internal read root does not exist: ${raw}`);
     }
     if (!stat.isDirectory()) throw new SandboxError(`internal read root is not a folder: ${raw}`);
+    // A department folder sits under ~/Library/Application Support/OpenLMS, which
+    // tooBroad refuses as a home secret; the runtime made it, so it is safe to read.
+    const inDepartments = isInside(dir, departmentsDir) && dir !== departmentsDir;
     if (
-      tooBroad(dir, home) ||
+      (!inDepartments && tooBroad(dir, home)) ||
       dir === facultyRoot ||
       dir === openlmsHome ||
       isInside(openlmsHome, dir) ||
       isInside(facultyRoot, dir) ||
       forbiddenInternal.some((bad) => isInside(dir, bad) || isInside(bad, dir)) ||
-      (isInside(dir, openlmsHome) && !isInside(dir, path.join(facultyRoot, "departments")))
+      (isInside(dir, openlmsHome) && !inDepartments)
     ) {
       throw new SandboxError(`internal read root is not permitted: ${raw}`);
     }

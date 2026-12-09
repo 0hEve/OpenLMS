@@ -140,6 +140,24 @@ test("material folders inside OPENLMS_HOME are refused even with a custom facult
   );
 });
 
+test("a department folder under ~/Library is a valid internal read root; the rest of the install is not", () => {
+  const f = fixture();
+  const config = { facultyRoot: f.facultyRoot, home: f.home };
+  const departments = path.join(f.facultyRoot, "departments");
+  const dept = path.join(departments, "civil-engineering");
+  fs.mkdirSync(dept, { recursive: true });
+  const policy = buildSandboxPolicy({ workspace: f.workspace, internalReadRoots: [dept] }, config);
+  assert.deepEqual(policy.internalReadRoots, [dept]);
+  assert.ok(canRead(policy, path.join(dept, "CONTEXT.md")));
+  assert.ok(!canWrite(policy, path.join(dept, "CONTEXT.md")));
+
+  fs.mkdirSync(path.join(f.facultyRoot, "courses", "43"), { recursive: true });
+  fs.mkdirSync(path.join(f.home, "Library", "Keychains"), { recursive: true });
+  for (const bad of [departments, f.facultyRoot, path.join(f.facultyRoot, "courses", "43"), path.join(f.home, "Library", "Keychains")]) {
+    assert.throws(() => buildSandboxPolicy({ workspace: f.workspace, internalReadRoots: [bad] }, config), /not permitted/, bad);
+  }
+});
+
 test("Glob patterns cannot escape through wildcards or ..", () => {
   const f = fixture();
   const policy = buildSandboxPolicy({ workspace: f.workspace, readRoots: [f.materials] }, { facultyRoot: f.facultyRoot, home: f.home });

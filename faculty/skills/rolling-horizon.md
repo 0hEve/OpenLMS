@@ -6,7 +6,9 @@ audience: course
 
 # Rolling-Horizon Course Authoring (Course Professor)
 
-Use this playbook when building initial course units or topping up the rolling ~4-week buffer. The buffer is the learner's unfinished work, not the calendar: each time they finish something, the event prompt shows the buffer shrink, and you author the next item then. Do not wait for the last authored day.
+Use this playbook when building tasks from your build plan or topping up the rolling ~4-week buffer. The buffer is the learner's unfinished work, not the calendar: each time they finish something, the event prompt shows the buffer shrink. Do not wait for the last authored day.
+
+You plan, then build. When the buffer runs low, add the next items to your build plan with `faculty_course_update({ add_tasks })`. OpenLMS then wakes you with `course.build` turns until no task is open: build the next tasks in order and close each with `done_tasks` as soon as it is published.
 
 Build every unit to the Course Design Standard in your instructions, and run its self-review before you publish.
 
@@ -24,7 +26,8 @@ Build every unit to the Course Design Standard in your instructions, and run its
      - Schedule concrete study sessions in the learner's weekly availability slots via `create_calendar_event`.
    - Set a helpful course front page / overview (`create_page` + `update_course(default_view: "modules")`).
 3. **Update host metadata & memory:**
-   - Call `faculty_course_update({ authored_through: "<ISO date>", status_note: "Modules 1-N published" })`.
+   - Close each task with `faculty_course_update({ done_tasks: ["t3"] })` as soon as it is published, and drop tasks the learner no longer needs with `drop_tasks`.
+   - When the last open task is done, call `faculty_course_update({ authored_through: "<ISO date>", status_note: "Modules 1-N published" })`.
    - Author only what the learner still needs. Once the syllabus is covered and they have shown mastery, author nothing more and call `faculty_course_update({ course_complete: true })`.
    - Once every module is finished and graded, close the course with `faculty_complete_course({ evidence })`.
    - Log concise observations in a `memory/` note and link it from `MEMORY.md`.
