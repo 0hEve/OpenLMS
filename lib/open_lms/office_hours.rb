@@ -176,10 +176,11 @@ module OpenLms
     # Closes the forms a plan update settled on the learner's behalf, so they cannot be
     # answered again: hours the Dean set, material it recorded, a placement quiz or a
     # proposal whose stage the goal has moved past. Forms sent this turn stay, except
-    # availability, which the new schedule always replaces.
-    def self.close_settled_widgets!(state, raw)
+    # availability, which the new schedule always replaces. Side threads have no plan of
+    # their own, so they pass main's.
+    def self.close_settled_widgets!(state, raw, plan: state["plan"])
       raw = stringify(raw)
-      stage = GOAL_STAGES.index(active_goal(state["plan"])&.dig("stage")) if raw.key?("stage")
+      stage = GOAL_STAGES.index(active_goal(plan)&.dig("stage")) if raw.key?("stage")
       kinds = []
       kinds << "availability" if raw["availability"].present?
       kinds << "material" if raw.key?("materials")
@@ -188,16 +189,16 @@ module OpenLms
       return [] if kinds.empty?
 
       state["pending_widgets"] = Array(state["pending_widgets"]).reject { |w| w["kind"] == "availability" } if kinds.include?("availability")
-      close_widgets!(state) { |w| kinds.include?(w["kind"]) }
+      close_widgets!(state, plan:) { |w| kinds.include?(w["kind"]) }
     end
 
     # Marks open forms from earlier turns as settled by the Dean; returns their ids.
-    def self.close_widgets!(state)
+    def self.close_widgets!(state, plan: state["plan"])
       now = Time.now.utc.iso8601
       Array(state["messages"]).flat_map { |m| Array(m["widgets"]) }.filter_map do |w|
         next unless w["response"].nil? && yield(w)
 
-        availability = state.dig("plan", "availability") if w["kind"] == "availability"
+        availability = plan&.dig("availability") if w["kind"] == "availability"
         w["response"] = (availability || {}).merge("set_by" => "dean")
         w["answered_at"] = now
         w["id"]

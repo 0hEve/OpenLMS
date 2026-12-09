@@ -37,11 +37,16 @@ class OfficeHoursApiController < ApplicationController
 
   def update_plan
     raw = params.require(:plan)
-    plan = nil
+    plan = threads = nil
     store.update do |state|
       plan = state["plan"] = OpenLms::OfficeHours.merge_plan(state["plan"], raw)
       OpenLms::OfficeHours.close_settled_widgets!(state, raw)
+      threads = Array(state["threads"]).pluck("id")
       state
+    end
+    # Every thread shares this plan, so a form it settles is moot in all of them.
+    threads.each do |id|
+      store.thread(id).update { |state| OpenLms::OfficeHours.close_settled_widgets!(state, raw, plan:) }
     end
     render json: { plan: OpenLms::OfficeHours.present_plan(plan) }
   rescue OpenLms::OfficeHours::Invalid => e

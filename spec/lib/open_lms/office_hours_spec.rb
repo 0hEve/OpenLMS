@@ -126,4 +126,15 @@ RSpec.describe OpenLms::OfficeHours do
     expect(described_class.open_widgets(state).pluck("id")).to eq([choice["id"]])
     expect(described_class.close_widgets!(state) { |w| w["id"] == quiz["id"] }).to eq([])
   end
+  it "closes settled forms in a side thread using main's plan" do
+    hours = described_class.build_widget("kind" => "availability")
+    quiz = described_class.build_widget("kind" => "quiz", "questions" => [{ "prompt" => "2 + 2?" }])
+    side = store.thread("th_0123456789ab")
+    side.update { |s| s["messages"] = [{ "widgets" => [hours, quiz] }] }
+    plan = described_class.merge_plan(nil, { "goal" => { "text" => "Calculus" }, "stage" => "planning", "availability" => { "days" => { "sat" => 4 } } })
+
+    side.update { |s| described_class.close_settled_widgets!(s, { "stage" => "planning", "availability" => { "days" => { "sat" => 4 } } }, plan:) }
+    responses = side.read["messages"].first["widgets"].pluck("response")
+    expect(responses).to eq([{ "days" => { "sat" => 4.0 }, "weekly_hours" => 4.0, "set_by" => "dean" }, { "set_by" => "dean" }])
+  end
 end
