@@ -169,6 +169,30 @@ export function createFacultyNetworkTools(client) {
       },
     },
     {
+      name: "faculty_rename_course",
+      roles: ["course"],
+      description:
+        "Rename your course: its code, its title, or both. Renames the Canvas course the learner sees (\"<code>: <title>\") and your faculty record, so the roster and your label match.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "New course code, e.g. 'MIT 1.050'." },
+          title: { type: "string", description: "New course title." },
+        },
+      },
+      handler: async (args, { scopedCourseId: courseId } = {}) => {
+        if (!String(args.code ?? "").trim() && !String(args.title ?? "").trim()) throw new Error("Provide a new code, title, or both.");
+        const renamed = await callRuntime("PATCH", `/faculty/courses/${courseId}`, omitUndefined({ code: args.code, title: args.title }), 15_000);
+        const name = renamed.code ? `${renamed.code}: ${renamed.title}` : renamed.title;
+        try {
+          await client.put(`/courses/${courseId}`, { course: omitUndefined({ name, course_code: renamed.code || undefined }) });
+        } catch (err) {
+          throw new Error(`Your faculty record is renamed, but renaming the Canvas course failed: ${err.message}. Retry faculty_rename_course.`);
+        }
+        return { ...renamed, name };
+      },
+    },
+    {
       name: "faculty_coordinate",
       roles: ["dean", "course"],
       description: "Consult ('consult', read-only bounded wait) or delegate course work ('work', Dean only, async report-resume) to a faculty bot ('dean' or 'course-<id>').",

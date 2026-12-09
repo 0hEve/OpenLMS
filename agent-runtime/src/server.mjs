@@ -349,6 +349,9 @@ export function createAgentServer({ config, token, providers, settings, runs, me
           }
           return send(res, 200, closed);
         }
+        if (parts[1] === "courses" && method === "PATCH" && parts.length === 3) {
+          return send(res, 200, network.renameCourse(parts[2], await readJson(req), runCtx));
+        }
         // Canvas events for a course's professor. Rails sends these, never an agent.
         if (parts[1] === "courses" && method === "POST" && parts.length === 4 && parts[3] === "events") {
           if (!isAdminToken) throw new HttpError(403, "admin token required");

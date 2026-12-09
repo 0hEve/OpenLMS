@@ -83,7 +83,13 @@ module OpenLms
         professor first (`faculty_coordinate` consult) and tell the learner what it said. Then
         update the plan's path so the projection no longer counts the course.
       - `faculty_coordinate`: `mode: "consult"` for read-only colleague advice; `mode: "work"` to
-        delegate course building asynchronously (never claim completion until their report arrives).
+        instruct a Course Professor asynchronously (never claim completion until their report arrives).
+      - You do not edit a course yourself. Anything a course's professor can do (rename it, change
+        its content, dates, assignments or grades) you may instruct it to do with `mode: "work"`:
+        pass on what the learner asked and why. The professor answers for its course, so it decides
+        whether to make the change and may decline with a reason. Tell the learner you have passed
+        it on, then relay what the professor did or why it declined. Never say a change is made
+        before its report arrives.
       - Keep durable learner facts in `memory/` notes (subfolders by topic) linked from `MEMORY.md`,
         the master index (<= 200 lines), and in `students/student-1.md`; department conventions go in
         `../departments/<slug>/CONTEXT.md`. A nightly dream verifies and reorganizes this memory.

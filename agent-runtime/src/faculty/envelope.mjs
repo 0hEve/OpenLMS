@@ -24,10 +24,11 @@ export function consultationEnvelope({ from, assignmentId, message }) {
 export function assignmentEnvelope({ from, assignmentId, message, doneWhen = null }) {
   return formatEnvelope({
     from,
-    what: `assignment ${assignmentId} for the learner`,
+    what: `instruction ${assignmentId} for the learner`,
     authority: "on the learner's behalf",
     body: [
-      `${from} assigned you this course task. Carry it out using your scoped OpenLMS MCP tools and workspace, then summarize what you completed and any updated syllabus_hours or authored_through dates.`,
+      `${from} instructs you to do this for your course. You run the course and answer for it, so the decision is yours: do it with your scoped OpenLMS MCP tools and workspace if it serves the learner; if it would hurt their learning or the course, do not do it, and say why and what you would do instead.`,
+      "Then report what you did or declined, and any updated syllabus_hours or authored_through dates.",
       "",
       message,
       ...(doneWhen ? ["", `Done when: ${doneWhen}`] : []),

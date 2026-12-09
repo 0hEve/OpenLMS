@@ -408,6 +408,34 @@ export class FacultyNetwork {
     return { course_id: Number(id), bot: `course-${id}`, code: ws.courseCode, title: ws.title, closed_as: m.closedAs, closed_at: m.closedAt };
   }
 
+  /**
+   * Rename a course in the professor's own record (roster label, AGENTS.md).
+   * The MCP tool renames the Canvas course to match. A professor renames only its own course.
+   */
+  renameCourse(courseId, body, callerCtx) {
+    const id = String(courseId ?? "").trim();
+    if (callerCtx && !(callerCtx.role === "course" && String(callerCtx.courseId) === id)) {
+      throw new CoordinationError(403, "A course professor may only rename its own course.");
+    }
+    if (!/^[1-9]\d*$/.test(id)) throw new CoordinationError(422, "course_id must be a positive Canvas course ID.");
+    const code = body.code !== undefined ? cleanLine(body.code, 40) : undefined;
+    const title = body.title !== undefined ? cleanLine(body.title, 200) : undefined;
+    if (!code && !title) throw new CoordinationError(422, "Provide a new code, title, or both.");
+    const ws = loadCourseWorkspace({ courseId: id, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+    if (!ws) throw new CoordinationError(404, `Course workspace not found for ${id}.`);
+    if (ws.metadata.closedAt) throw new CoordinationError(409, `Course ${id} was ${ws.metadata.closedAs}; it can no longer be renamed.`);
+
+    const renamed = provisionCourseWorkspace({
+      courseId: id,
+      courseCode: code || undefined,
+      title: title || undefined,
+      facultyRoot: this.config.facultyRoot,
+      openlmsHome: this.config.openlmsHome,
+      initGit: true,
+    });
+    return { course_id: Number(id), bot: `course-${id}`, code: renamed.courseCode, title: renamed.title };
+  }
+
   updateCourseState(body, callerCtx) {
     if (!callerCtx || callerCtx.role !== "course" || !callerCtx.courseId) {
       throw new CoordinationError(403, "Only a course professor work run may update course state.");

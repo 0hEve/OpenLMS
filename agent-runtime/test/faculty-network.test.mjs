@@ -9,7 +9,7 @@ import { guardMessage } from "../src/mcp-guard.mjs";
 import { claudeSandboxSettings } from "../src/providers/claude/claude-provider.mjs";
 import { codexRunConfig } from "../src/providers/codex/codex-provider.mjs";
 import { AssignmentLedger, CoordinationError } from "../src/faculty/assignments.mjs";
-import { escapeEnvelope, formatEnvelope } from "../src/faculty/envelope.mjs";
+import { assignmentEnvelope, escapeEnvelope, formatEnvelope } from "../src/faculty/envelope.mjs";
 import { RunRegistry } from "../src/runs.mjs";
 import { SettingsStore } from "../src/settings-store.mjs";
 import { createAgentServer } from "../src/server.mjs";
@@ -533,4 +533,61 @@ test("a professor may only complete its own course, and its own turn keeps runni
     await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a professor renames only its own course; the roster and its AGENTS.md follow", async () => {
+  const { dir, config } = makeTempConfig();
+  const seen = {};
+  const providers = {
+    anthropic: fakeProvider("anthropic", async (run, opts) => {
+      const env = opts.mcpServer.env;
+      const rename = async (id, body) =>
+        (await fetch(`${env.OPENLMS_AGENTS_URL}/faculty/courses/${id}`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${env.OPENLMS_RUN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })).status;
+      Object.assign(seen, { other: await rename(502, { code: "X 1" }), empty: await rename(501, {}), own: await rename(501, { code: "MIT 1.050" }) });
+      return { status: "completed" };
+    }),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "e".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings: new SettingsStore(config.settingsFile), runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+  const post = (p, body) => fetch(`${base}${p}`, { method: "POST", headers, body: JSON.stringify(body) });
+
+  try {
+    await post("/faculty/courses", { course_id: 501, code: "CEE 1.050", title: "Engineering Mechanics I", department: "Civil Engineering" });
+    await post("/faculty/courses", { course_id: 502, code: "CHEM 1", title: "Chemistry", department: "Chemistry" });
+    await post("/faculty/coordinate", { bot: "course-501", mode: "work", message: "The learner wants the course called MIT 1.050" });
+    for (let i = 0; i < 40 && !("own" in seen); i += 1) await new Promise((r) => setTimeout(r, 25));
+    assert.deepEqual(seen, { other: 403, empty: 422, own: 200 });
+
+    const roster = await (await fetch(`${base}/faculty/roster`, { headers })).json();
+    const course = roster.courses.find((c) => c.course_id === 501);
+    assert.equal(course.code, "MIT 1.050");
+    assert.equal(course.title, "Engineering Mechanics I");
+    const agentsMd = fs.readFileSync(path.join(config.facultyRoot, "courses", "course-501", "AGENTS.md"), "utf8");
+    assert.match(agentsMd, /MIT 1\.050/);
+    assert.doesNotMatch(agentsMd, /CEE 1\.050/);
+
+    await post("/faculty/courses/502/close", { outcome: "dropped", reason: "I lost interest in chemistry" });
+    const closed = await fetch(`${base}/faculty/courses/502`, { method: "PATCH", headers, body: JSON.stringify({ title: "Organic" }) });
+    assert.equal(closed.status, 409);
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an instruction from the Dean leaves the decision with the professor", () => {
+  const text = assignmentEnvelope({ from: "Dean of Faculty", assignmentId: "a1", message: "Rename the course to MIT 1.050." });
+  assert.match(text, /^\[From Dean of Faculty · instruction a1 for the learner · on the learner's behalf\]/);
+  assert.match(text, /the decision is yours/);
+  assert.match(text, /do not do it, and say why/);
+  assert.match(text, /Rename the course to MIT 1\.050\./);
 });
