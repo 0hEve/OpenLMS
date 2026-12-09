@@ -28,6 +28,7 @@ const CONTENT = [
   '.answer_match_left_html',
   '.answer_comment_html',
   '.question_comment_html',
+  '.quiz_comment',
 ].join(',')
 
 export function typesetPageMath() {
