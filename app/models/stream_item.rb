@@ -31,7 +31,6 @@ class StreamItem < ApplicationRecord
     discussion_topic
     message
     submission
-    web_conference
     assessment_request
   ]
   validates :asset_type, :data, presence: true
