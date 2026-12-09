@@ -738,10 +738,14 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.equal(courseTools.includes("faculty_close_course"), false);
   assert.ok(courseTools.includes("faculty_complete_course"));
   assert.ok(courseTools.includes("faculty_rename_course"));
+  assert.ok(courseTools.includes("faculty_ask_dean"));
   assert.equal(courseTools.includes("delete_course"), false);
   assert.equal(courseTools.includes("create_course"), false);
   const coordTool = courseToolList.find((t) => t.name === "faculty_coordinate");
   assert.deepEqual(coordTool.inputSchema.properties.mode.enum, ["consult"]);
+  assert.equal("answers" in coordTool.inputSchema.properties, false);
+  assert.equal(deanTools.includes("faculty_ask_dean"), false);
+  assert.ok(deanServer.listTools().find((t) => t.name === "faculty_coordinate").inputSchema.properties.answers);
 
   const consultServer = new MCPServer({ name: "openlms", version: "0.1.0", role: "consult", scopedCourseId: "42" });
   registerFacultyCapabilities(consultServer, client);

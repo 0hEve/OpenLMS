@@ -19,7 +19,7 @@ import {
 import { buildSandboxPolicy, canonicalPath, isInsideAny, SandboxError, validateMaterialDir } from "../sandbox.mjs";
 import { facultyInstructions, openlmsMcpServer } from "../mcp.mjs";
 import { AssignmentLedger, CoordinationError } from "./assignments.mjs";
-import { assignmentEnvelope, consultationEnvelope, consultationReplyEnvelope, escapeEnvelope } from "./envelope.mjs";
+import { assignmentEnvelope, consultationEnvelope, consultationReplyEnvelope, deanReplyEnvelope, escapeEnvelope } from "./envelope.mjs";
 import { buildFacultyRoster } from "./roster.mjs";
 
 const cleanLine = (s, max = 300) => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
@@ -309,6 +309,8 @@ export class FacultyNetwork {
     const rawWait = Number(body.wait_seconds ?? body.waitSeconds ?? 90);
     const waitSeconds = Number.isFinite(rawWait) ? Math.max(5, Math.min(150, rawWait)) : 90;
 
+    if (body.answers) return this.answer(String(body.answers), message, callerCtx);
+
     let agentSpec;
     let botLabel;
     if (bot === "dean") {
@@ -332,30 +334,7 @@ export class FacultyNetwork {
           ? consultationEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message })
           : assignmentEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId: assignment.id, message, doneWhen });
 
-      const childRun = await this.startRunCallback({
-        agent: agentSpec,
-        prompt,
-        label: mode === "consult" ? `Consult ${botLabel}` : `Work: ${botLabel}`,
-        _coordination: {
-          rootRunId: assignment.rootRunId,
-          rootLane: assignment.rootLane,
-          parentRunId: assignment.parentRunId,
-          depth: assignment.depth,
-          ancestors: assignment.ancestors,
-          assignmentId: assignment.id,
-        },
-      });
-      this.ledger.attachRun(assignment.id, childRun.id);
-
-      const finishAssignment = () => {
-        const text =
-          childRun.events.filter((e) => e.type === "message" && e.text).map((e) => String(e.text).trim()).filter(Boolean).join("\n\n") ||
-          childRun.result ||
-          "";
-        this.ledger.complete(assignment.id, { status: childRun.status, summary: text, error: childRun.error });
-      };
-      if (childRun.finished) finishAssignment();
-      else childRun.once("finished", finishAssignment);
+      await this.startAssignmentRun(assignment, agentSpec, prompt, mode === "consult" ? `Consult ${botLabel}` : `Work: ${botLabel}`);
     }
 
     if (mode === "work") {
@@ -380,6 +359,68 @@ export class FacultyNetwork {
       status: "completed",
       reply: consultationReplyEnvelope({ from: `${botLabel} (bot)`, assignmentId: settled.id, reply: settled.summary }),
     };
+  }
+
+  async startAssignmentRun(assignment, agentSpec, prompt, label) {
+    const childRun = await this.startRunCallback({
+      agent: agentSpec,
+      prompt,
+      label,
+      _coordination: {
+        rootRunId: assignment.rootRunId,
+        rootLane: assignment.rootLane,
+        parentRunId: assignment.parentRunId,
+        depth: assignment.depth,
+        ancestors: assignment.ancestors,
+        assignmentId: assignment.id,
+      },
+    });
+    this.ledger.attachRun(assignment.id, childRun.id);
+
+    const finishAssignment = () => {
+      const text =
+        childRun.events.filter((e) => e.type === "message" && e.text).map((e) => String(e.text).trim()).filter(Boolean).join("\n\n") ||
+        childRun.result ||
+        "";
+      if (assignment.mode === "work") this.ledger.finishTurn(assignment.id, { status: childRun.status, summary: text, error: childRun.error });
+      else this.ledger.complete(assignment.id, { status: childRun.status, summary: text, error: childRun.error });
+    };
+    if (childRun.finished) finishAssignment();
+    else childRun.once("finished", finishAssignment);
+  }
+
+  /** The Dean answers a professor on an instruction: the professor resumes the same conversation. */
+  async answer(assignmentId, message, callerCtx) {
+    if (callerCtx?.role !== "dean") throw new CoordinationError(403, "Only the Dean answers on its instructions; write back with faculty_ask_dean.");
+    const rec = this.ledger.get(assignmentId);
+    const courseId = rec && /^course-[1-9]\d*$/.test(rec.bot) ? rec.bot.slice(7) : null;
+    const ws = courseId && loadCourseWorkspace({ courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+    if (rec && !ws) throw new CoordinationError(404, `No course professor provisioned for ${rec.bot}.`);
+    if (ws?.metadata.closedAt) throw new CoordinationError(409, `${rec.bot} was ${ws.metadata.closedAs}; it takes no more work.`);
+    const reopened = this.ledger.reply(assignmentId, callerCtx, message);
+    const prompt = deanReplyEnvelope({ from: callerCtx.botLabel || callerCtx.botId, assignmentId, message: String(message).trim() });
+    await this.startAssignmentRun(reopened, { kind: "course", courseId, mode: "work" }, prompt, `Work: ${reopened.botLabel}`);
+    return {
+      assignment: assignmentId,
+      bot: reopened.bot,
+      bot_label: reopened.botLabel,
+      mode: "work",
+      status: "running",
+      note: "Sent. Their reply or report will resume you automatically.",
+    };
+  }
+
+  /** A professor writes back to the Dean on the instruction it is working on. */
+  askDean(body, callerCtx) {
+    if (!callerCtx || callerCtx.role !== "course" || !callerCtx.assignmentId) {
+      throw new CoordinationError(403, "Only a course professor working on an instruction from the Dean may write back to it.");
+    }
+    const rec = this.ledger.get(callerCtx.assignmentId);
+    if (!rec || rec.requesterBot !== "dean" || rec.bot !== callerCtx.botId) {
+      throw new CoordinationError(403, "Only a course professor working on an instruction from the Dean may write back to it.");
+    }
+    this.ledger.ask(rec.id, callerCtx.runId, body.message);
+    return { assignment: rec.id, status: "sent", note: "Sent to the Dean. End your turn now; its reply resumes you here." };
   }
 
   /**

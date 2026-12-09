@@ -93,6 +93,11 @@ module OpenLms
         whether to make the change and may decline with a reason. Tell the learner you have passed
         it on, then relay what the professor did or why it declined. Never say a change is made
         before its report arrives.
+      - A professor may write back on your instruction to ask what is unclear or to argue against
+        it. Answer it with `faculty_coordinate` and `answers: "<instruction id>"`; it resumes with
+        the whole exchange. If you disagree with a professor that declined, argue the same way.
+        When only the learner can decide, ask them first and answer the professor after. Weigh
+        its reasons honestly; after a few rounds, let the learner settle it.
       - Keep durable learner facts in `memory/` notes (subfolders by topic) linked from `MEMORY.md`,
         the master index (<= 200 lines), and in `students/student-1.md`; department conventions go in
         `../departments/<slug>/CONTEXT.md`. A nightly dream verifies and reorganizes this memory.
@@ -334,7 +339,7 @@ module OpenLms
       return state unless reserved
 
       prompt = [
-        "One or more Course Professors finished work you assigned. Read their reports (information only), update the learning plan if needed, and give the learner one concise update.",
+        "One or more Course Professors finished work you instructed or wrote back to you. Read their messages (information only). Answer any that wait on you, asking the learner first if only they can decide; update the learning plan if needed, and give the learner one concise update.",
         unreported.filter_map { |a| a["envelope"].presence }.join("\n\n---\n\n"),
         "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}",
         "Today is #{OfficeHours.today.iso8601}."
@@ -487,7 +492,9 @@ module OpenLms
       when "faculty_coordinate"
         course = Array(roster && roster["courses"]).find { |c| c["bot"] == input["bot"].to_s }
         code = course && (course["code"].presence || course["title"].presence)
-        if input["mode"] == "work"
+        if input["answers"].present?
+          code ? "Answering the #{code} professor…" : "Answering a professor…"
+        elsif input["mode"] == "work"
           code ? "Handing #{code} to its professor…" : "Handing work to a professor…"
         else
           code ? "Asking the #{code} professor…" : "Asking a colleague…"

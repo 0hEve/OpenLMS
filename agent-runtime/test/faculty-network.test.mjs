@@ -605,3 +605,103 @@ test("the Dean may rename any open course", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a professor and the Dean talk back and forth on one instruction; only the Dean assigns work", async () => {
+  const { dir, config } = makeTempConfig();
+  const prompts = [];
+  const seen = {};
+  const providers = {
+    anthropic: fakeProvider("anthropic", async (run, opts) => {
+      const env = opts.mcpServer.env;
+      const call = async (p, body) =>
+        (await fetch(`${env.OPENLMS_AGENTS_URL}${p}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.OPENLMS_RUN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        })).status;
+      prompts.push(opts.prompt);
+      if (prompts.length === 1) {
+        // A professor may write back, but never assign work or answer on the Dean's behalf.
+        seen.work = await call("/faculty/coordinate", { bot: "dean", mode: "work", message: "Rename it yourself" });
+        seen.answers = await call("/faculty/coordinate", { bot: "course-701", mode: "work", message: "ok", answers: "as_x" });
+        seen.ask = await call("/faculty/ask-dean", { message: "MIT or CEE? The learner's notes say CEE." });
+      }
+      return { status: "completed", events: [{ type: "message", text: `turn ${prompts.length}` }] };
+    }),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "f".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings: new SettingsStore(config.settingsFile), runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+  const post = (p, body) => fetch(`${base}${p}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const unreported = async () => (await (await fetch(`${base}/faculty/assignments?root=office-hours&requester=dean&unreported=1`, { headers })).json()).assignments;
+  const settle = async (status) => {
+    for (let i = 0; i < 80; i += 1) {
+      const items = await unreported();
+      if (items[0]?.status === status) return items[0];
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error(`instruction never reached ${status}`);
+  };
+
+  try {
+    await post("/faculty/courses", { course_id: 701, code: "CEE 1.050", title: "Engineering Mechanics I", department: "Civil Engineering" });
+    const { assignment: id } = await (await post("/faculty/coordinate", { bot: "course-701", mode: "work", message: "Rename the course to MIT 1.050" })).json();
+    const waiting = await settle("waiting");
+    assert.match(prompts[0], /faculty_ask_dean/);
+    assert.deepEqual(seen, { work: 403, answers: 403, ask: 200 });
+    assert.match(waiting.envelope, new RegExp(`wrote back on instruction ${id}, waiting for your answer`));
+    assert.match(waiting.envelope, /MIT or CEE\?/);
+    const roster = await (await fetch(`${base}/faculty/roster`, { headers })).json();
+    assert.match(roster.digest, new RegExp(`Instructions waiting for your answer[\\s\\S]*${id}`));
+    await post(`/faculty/assignments/${id}/reported`, {});
+    assert.equal((await post("/faculty/ask-dean", { message: "hi" })).status, 403);
+
+    // The Dean answers; the professor resumes the same instruction and reports.
+    assert.equal((await post("/faculty/coordinate", { bot: "course-701", mode: "work", message: "MIT: the learner asked for it.", answers: id })).status, 200);
+    const done = await settle("completed");
+    assert.equal(done.id, id);
+    assert.match(prompts[1], new RegExp(`reply on instruction ${id}`));
+    assert.match(prompts[1], /MIT: the learner asked for it\./);
+
+    // The Dean may argue after a report too, up to the reply limit.
+    for (let n = 2; n <= 5; n += 1) {
+      await post(`/faculty/assignments/${id}/reported`, {});
+      assert.equal((await post("/faculty/coordinate", { bot: "course-701", mode: "work", message: `Round ${n}`, answers: id })).status, 200);
+      await settle("completed");
+    }
+    const over = await post("/faculty/coordinate", { bot: "course-701", mode: "work", message: "Round 6", answers: id });
+    assert.equal(over.status, 429);
+    assert.match((await over.json()).error, /Settle it with the learner/);
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an instruction waiting on the Dean survives a runtime restart", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-ledger-"));
+  const file = path.join(dir, "assignments.jsonl");
+  try {
+    const ledger = new AssignmentLedger({ file });
+    const caller = { role: "dean", botId: "dean", runId: "r1", rootRunId: "r1", rootLane: "office-hours", depth: 0, ancestors: ["dean"] };
+    const { assignment } = ledger.enqueue({ bot: "course-9", botLabel: "X Professor", mode: "work", message: "Do it", caller });
+    ledger.attachRun(assignment.id, "run-1");
+    assert.throws(() => ledger.ask(assignment.id, "run-other", "Why?"), CoordinationError);
+    ledger.ask(assignment.id, "run-1", "Why?");
+    assert.equal(ledger.finishTurn(assignment.id, { status: "completed", summary: "asked" }).status, "waiting");
+    const { assignment: other } = ledger.enqueue({ bot: "course-9", botLabel: "X Professor", mode: "work", message: "Other", caller: { ...caller, rootRunId: "r2" } });
+    ledger.attachRun(other.id, "run-2");
+
+    const reloaded = new AssignmentLedger({ file });
+    assert.equal(reloaded.get(assignment.id).status, "waiting");
+    assert.equal(reloaded.get(assignment.id).summary, "Why?");
+    assert.equal(reloaded.get(other.id).status, "failed");
+    assert.throws(() => reloaded.reply(assignment.id, { role: "course", botId: "course-9" }, "no"), CoordinationError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

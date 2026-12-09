@@ -163,6 +163,7 @@ export class MCPServer {
               mode: { type: "string", enum: ["consult"], description: "Course professors may only consult colleagues (read-only)." },
             },
           };
+          delete def.inputSchema.properties.answers;
         }
         if (t.annotations) {
           def.annotations = t.annotations;

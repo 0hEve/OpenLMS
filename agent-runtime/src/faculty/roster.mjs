@@ -69,6 +69,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
   const departments = [...deptMap.values()].sort((a, b) => a.name.localeCompare(b.name));
   const assignments = ledger ? ledger.list({ rootLane: "office-hours" }).slice(-20).map((r) => ledger.publicView(r)) : [];
   const active = assignments.filter((a) => a.status === "queued" || a.status === "running");
+  const waiting = assignments.filter((a) => a.status === "waiting");
 
   const lines = courses.length
     ? [
@@ -98,6 +99,9 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
   if (closed.length) lines.push(`Closed courses (no professor): ${closed.map((c) => `${c.code} (${c.title}, ${c.closed_as})`).join("; ")}`);
   if (active.length) {
     lines.push("Assignments currently in flight:", ...active.map((a) => `- ${a.id}: ${a.mode} -> ${a.bot_label} (${a.bot}), status=${a.status}`));
+  }
+  if (waiting.length) {
+    lines.push("Instructions waiting for your answer (the professor wrote back):", ...waiting.map((a) => `- ${a.id}: ${a.bot_label} (${a.bot})`));
   }
 
   return {

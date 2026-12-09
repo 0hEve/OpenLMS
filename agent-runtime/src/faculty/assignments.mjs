@@ -10,7 +10,12 @@ import { ensureDir } from "../config.mjs";
 export const MAX_DEPTH = 2;
 export const MAX_ASSIGNMENTS_PER_ROOT = 6;
 export const MAX_CONCURRENT_WORK_PER_ROOT = 2;
+// Dean replies on one instruction; past this the Dean settles it with the learner.
+export const MAX_DEAN_REPLIES = 5;
 const TERMINAL = new Set(["completed", "failed", "cancelled"]);
+// The professor wrote back and waits for the Dean. No run is attached, so it survives a restart.
+const WAITING = "waiting";
+const deliverable = (r) => TERMINAL.has(r.status) || r.status === WAITING;
 const normText = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export class CoordinationError extends Error {
@@ -48,7 +53,7 @@ export class AssignmentLedger extends EventEmitter {
     }
     const now = new Date().toISOString();
     for (const rec of this.records.values()) {
-      if (!TERMINAL.has(rec.status)) {
+      if (!TERMINAL.has(rec.status) && rec.status !== WAITING) {
         this.save({ ...rec, status: "failed", error: "The agent runtime restarted before this assignment finished.", finishedAt: now, updatedAt: now });
       }
     }
@@ -68,7 +73,7 @@ export class AssignmentLedger extends EventEmitter {
   list({ rootLane = null, requesterBot = null, unreported = false, activeOnly = false } = {}) {
     return [...this.records.values()]
       .filter((r) => (!rootLane || r.rootLane === rootLane) && (!requesterBot || r.requesterBot === requesterBot))
-      .filter((r) => (!activeOnly || !TERMINAL.has(r.status)) && (!unreported || (TERMINAL.has(r.status) && !r.reported && !r.inlineDelivered)))
+      .filter((r) => (!activeOnly || !TERMINAL.has(r.status)) && (!unreported || (deliverable(r) && !r.reported && !r.inlineDelivered)))
       .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
   }
 
@@ -155,6 +160,65 @@ export class AssignmentLedger extends EventEmitter {
     return updated;
   }
 
+  /** The professor writes back on a running instruction; it waits for the Dean once the turn ends. */
+  ask(id, runId, message) {
+    const rec = this.records.get(id);
+    if (!rec || rec.mode !== "work" || rec.status !== "running" || rec.runId !== runId) {
+      throw new CoordinationError(409, "You can only write back to the Dean while working on an instruction it gave you.");
+    }
+    const text = String(message || "").trim();
+    if (!text) throw new CoordinationError(422, "message is required.");
+    return this.save({ ...rec, pendingQuestion: text.slice(0, 8000), updatedAt: new Date().toISOString() });
+  }
+
+  /** The professor's turn ended: wait for the Dean if it wrote back, else settle. */
+  finishTurn(id, { status, summary = null, error = null }) {
+    const rec = this.records.get(id);
+    if (!rec || TERMINAL.has(rec.status)) return rec;
+    if (status !== "completed" || !rec.pendingQuestion) {
+      return this.complete(id, { status, summary: rec.pendingQuestion ? [rec.pendingQuestion, summary].filter(Boolean).join("\n\n") : summary, error });
+    }
+    const now = new Date().toISOString();
+    return this.save({
+      ...rec,
+      status: WAITING,
+      summary: rec.pendingQuestion,
+      pendingQuestion: null,
+      runId: null,
+      reported: false,
+      inlineDelivered: false,
+      updatedAt: now,
+    });
+  }
+
+  /** The Dean answers a professor that wrote back, or argues with one that finished or declined. */
+  reply(id, caller, message) {
+    const rec = this.records.get(id);
+    if (!rec || rec.mode !== "work") throw new CoordinationError(404, `No instruction ${id} to answer.`);
+    if (caller.role !== "dean" || rec.requesterBot !== caller.botId) throw new CoordinationError(403, "Only the Dean that gave an instruction may answer on it.");
+    if (rec.status !== WAITING && rec.status !== "completed") {
+      throw new CoordinationError(409, `Instruction ${id} is ${rec.status}; answer once the professor writes back or reports.`);
+    }
+    const replies = (rec.deanReplies || 0) + 1;
+    if (replies > MAX_DEAN_REPLIES) {
+      throw new CoordinationError(429, `You have answered on ${id} ${MAX_DEAN_REPLIES} times. Settle it with the learner, then give a fresh instruction if one is still needed.`);
+    }
+    const text = String(message || "").trim();
+    if (!text) throw new CoordinationError(422, "message is required.");
+    const now = new Date().toISOString();
+    return this.save({
+      ...rec,
+      status: "queued",
+      deanReplies: replies,
+      summary: null,
+      error: null,
+      reported: false,
+      inlineDelivered: false,
+      updatedAt: now,
+      finishedAt: null,
+    });
+  }
+
   markInlineDelivered(id) {
     const rec = this.records.get(id);
     return !rec || rec.inlineDelivered ? rec : this.save({ ...rec, inlineDelivered: true, reported: true, updatedAt: new Date().toISOString() });
@@ -196,6 +260,7 @@ export class AssignmentLedger extends EventEmitter {
       mode: r.mode,
       status: r.status,
       requester: r.requesterBot,
+      dean_replies: r.deanReplies || 0,
       summary: r.summary ? r.summary.slice(0, 600) : null,
       error: r.error || null,
       reported: !!r.reported,

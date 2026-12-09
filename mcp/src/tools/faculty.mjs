@@ -202,7 +202,9 @@ export function createFacultyNetworkTools(client) {
     {
       name: "faculty_coordinate",
       roles: ["dean", "course"],
-      description: "Consult ('consult', read-only bounded wait) or delegate course work ('work', Dean only, async report-resume) to a faculty bot ('dean' or 'course-<id>').",
+      description:
+        "Consult ('consult', read-only bounded wait) or instruct ('work', Dean only, async: the professor's reply or report resumes you) a faculty bot ('dean' or 'course-<id>'). " +
+        "Dean only: pass answers=<instruction id> to answer a professor that wrote back, or to argue with one that reported; it resumes the same conversation.",
       inputSchema: {
         type: "object",
         required: ["bot", "mode", "message"],
@@ -212,15 +214,25 @@ export function createFacultyNetworkTools(client) {
           message: { type: "string" },
           done_when: { type: "string" },
           wait_seconds: { type: "integer", minimum: 5, maximum: 150 },
+          answers: { type: "string", description: "Dean only: the instruction id (as_…) you are answering." },
         },
       },
       handler: (args) =>
         callRuntime(
           "POST",
           "/faculty/coordinate",
-          omitUndefined({ bot: requireParam(args, "bot"), mode: requireParam(args, "mode"), message: requireParam(args, "message"), done_when: args.done_when, wait_seconds: args.wait_seconds }),
+          omitUndefined({ bot: requireParam(args, "bot"), mode: requireParam(args, "mode"), message: requireParam(args, "message"), done_when: args.done_when, wait_seconds: args.wait_seconds, answers: args.answers }),
           Math.min(165_000, Math.max(20_000, (Number(args.wait_seconds || 90) + 15) * 1000)),
         ),
+    },
+    {
+      name: "faculty_ask_dean",
+      roles: ["course"],
+      description:
+        "While working on an instruction from the Dean: write back to it, to ask what is unclear or to argue against the instruction before you decide. " +
+        "End your turn after calling it; the Dean's answer resumes you in this conversation. The decision stays yours.",
+      inputSchema: { type: "object", required: ["message"], properties: { message: { type: "string", description: "Your question or argument for the Dean." } } },
+      handler: (args) => callRuntime("POST", "/faculty/ask-dean", { message: requireParam(args, "message") }, 15_000),
     },
     {
       name: "faculty_course_update",

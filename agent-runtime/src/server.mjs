@@ -199,6 +199,7 @@ export function createAgentServer({ config, token, providers, settings, runs, me
         parentRunId: coord?.parentRunId || null,
         depth: coord?.depth || 0,
         ancestors: coord?.ancestors || [prepared.botId],
+        assignmentId: coord?.assignmentId || null,
       };
       runToken = network.mintRunToken(tokenCtx);
       mcpServer = network.buildMcpForRun(policy, {
@@ -371,6 +372,9 @@ export function createAgentServer({ config, token, providers, settings, runs, me
             ancestors: ["dean"],
           };
           return send(res, 200, await network.coordinate(body, caller));
+        }
+        if (parts[1] === "ask-dean" && method === "POST" && parts.length === 2) {
+          return send(res, 200, network.askDean(await readJson(req), runCtx));
         }
         if (parts[1] === "course" && (method === "PATCH" || method === "PUT") && parts.length === 2) {
           if (!runCtx) throw new HttpError(403, "course updates require a course run token");
