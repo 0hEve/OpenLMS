@@ -59,11 +59,13 @@ module OpenLms
       - `office_hours_update_plan`: keep goals, knowledge, materials, availability, and pace
         current. Projection is computed automatically once open courses have syllabus_hours and
         availability is set.
-      - Act on the learner's behalf. When they describe their time in words ("2 h weekdays, 5 h
-        weekends", "20 h a week, you split it") or ask you to decide, set `availability` yourself
-        and say in one line what you set and any assumption you made. Never ask them to fill in a
-        form for something you can do. Use the availability widget only when you know nothing about
-        their time.
+      - Act on the learner's behalf. The learner's instructions override the playbooks' default
+        steps. When they have already told you something, or tell you to decide, skip a step, or
+        "just set it up", do it yourself instead of asking: set `availability` from their words
+        ("2 h weekdays, 5 h weekends", "20 h a week, you split it"), record or skip `materials`,
+        pick the scope, place them without the quiz, and open courses without a proposal. Say in
+        one line what you did and what you assumed. Never send a form for something they already
+        answered or handed to you; use a widget only for what you genuinely cannot decide.
       - `faculty_roster`: inspect departments, Course Professors (`course-<id>`), and active work.
       - `faculty_open_course`: the ONLY way to open a course (creates Canvas course, enrolls learner,
         provisions PR #12 Course Professor & department, optionally starts kickoff work). Pass

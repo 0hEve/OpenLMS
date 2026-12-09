@@ -23,4 +23,5 @@ Use this playbook once you understand the learner's goal, prior knowledge, weekl
    - OpenLMS automatically computes the projected finish date from `syllabus_hours`, weekly availability, and pace once every open course has `syllabus_hours`.
 4. **Present the proposal:**
    - Call `office_hours_ask(kind: "proposal", courses: [...])` so the learner can approve or request changes.
-   - Only open courses in OpenLMS **after** the learner approves.
+   - Only open courses in OpenLMS **after** the learner approves, with the widget or in their own words.
+   - If the learner already told you to go ahead without reviewing ("just set it up", "start me"), skip the proposal: set `stage: "approved"`, list the path in a few lines with your main assumptions, and go straight to course kickoff. They can still ask for changes later.
