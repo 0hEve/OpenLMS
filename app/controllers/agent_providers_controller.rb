@@ -77,6 +77,14 @@ class AgentProvidersController < ApplicationController
       return render_error(t("Unknown provider."), :unprocessable_content) if choice.key?("provider") && OpenLms::AgentRuntime::PROVIDERS.exclude?(choice["provider"])
       return render_error(t("Unknown effort."), :unprocessable_content) if choice["effort"].present? && EFFORTS.exclude?(choice["effort"])
 
+      # The local hour the nightly dream starts.
+      if key == :dreaming && params[key].key?(:hour)
+        hour = Integer(params[key][:hour].to_s, exception: false)
+        return render_error(t("Pick an hour from 0 to 23."), :unprocessable_content) unless hour&.between?(0, 23)
+
+        choice["hour"] = hour
+      end
+
       patch[key] = choice
     end
     relay { runtime.patch("/settings", patch) }

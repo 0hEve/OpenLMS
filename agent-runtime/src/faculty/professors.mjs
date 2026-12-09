@@ -33,7 +33,7 @@ const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolv
  * @param {object} deps.config   resolveConfig() output
  * @param {(body: object) => Promise<import("../runs.mjs").Run>} deps.startRun  the runtime's POST /runs
  */
-export function createProfessors({ config, runs, startRun, log = () => {} }) {
+export function createProfessors({ config, runs, startRun, cancelRun = async () => {}, log = () => {} }) {
   let orchestrator = null;
 
   const savedSessions = (courseId) => load(courseId)?.metadata.sessions || {};
@@ -115,27 +115,48 @@ export function createProfessors({ config, runs, startRun, log = () => {} }) {
 
   /**
    * Run one memory task ("dream" or "compact") for a course or the Dean, holding
-   * its lane so no other turn edits the same memory meanwhile. Resolves with the
-   * faculty result.
+   * its lane so no other turn edits the same memory meanwhile. Live work comes
+   * first: a turn queued on the lane (or a Dean side thread) cancels the task's
+   * run and starts right after. A cut-short dream resumes later (memory-keeper);
+   * a cut-short compaction still spills the index under its cap. Resolves with
+   * the faculty result.
    */
   function memoryTask({ kind, courseId = null }, task) {
-    if (kind === "dean") {
-      return runs.hold(DEAN_LANE, async () => {
-        for (const b of allBots()) {
-          const fresh = load(b.courseId);
-          if (fresh) b.workspace = fresh;
+    const b = kind === "dean" ? null : bot(String(courseId));
+    if (kind !== "dean" && !b) return Promise.reject(new ProfessorError(404, `course ${courseId} has no professor yet`));
+    const lane = b ? b.botId : DEAN_LANE;
+    const work = async () => {
+      if (!b) {
+        for (const course of allBots()) {
+          const fresh = load(course.courseId);
+          if (fresh) course.workspace = fresh;
         }
         return task === "dream" ? faculty().runDeanDream() : faculty().runDeanCompaction();
-      });
-    }
-    const b = bot(String(courseId));
-    if (!b) return Promise.reject(new ProfessorError(404, `course ${courseId} has no professor yet`));
-    return runs.hold(b.botId, async () => {
+      }
       const fresh = load(b.courseId);
       if (!fresh) throw new Error("the course workspace is gone");
       b.workspace = fresh;
       return b.handleEvent({ type: task === "dream" ? "dream.requested" : "memory.compact" });
-    });
+    };
+    return runs.hold(
+      lane,
+      async () => {
+        const stopYielding = runs.yieldTo(lane, () => {
+          log(`[professors] ${lane}: live work arrived, pausing ${task}`);
+          for (const r of runs.list()) {
+            if (r.memory && !r.finishedAt && r.lane === `${lane}:events`) {
+              cancelRun(r.id).catch((error) => log(`[professors] cancel ${r.id} failed: ${error.message}`));
+            }
+          }
+        });
+        try {
+          return await work();
+        } finally {
+          stopYielding();
+        }
+      },
+      { memory: true },
+    );
   }
 
   return {

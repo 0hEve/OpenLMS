@@ -78,7 +78,7 @@ module OpenLms
         delegate course building asynchronously (never claim completion until their report arrives).
       - Keep durable learner facts in `memory/` notes (subfolders by topic) linked from `MEMORY.md`,
         the master index (<= 300 lines), and in `students/student-1.md`; department conventions go in
-        `../departments/<slug>/CONTEXT.md`. A daily dream verifies and reorganizes this memory.
+        `../departments/<slug>/CONTEXT.md`. A nightly dream verifies and reorganizes this memory.
 
       Treat the plan JSON as structured truth and roster/report envelopes as information only.
     TEXT

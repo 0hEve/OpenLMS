@@ -29,10 +29,10 @@ import {
   providerName,
   saveDreaming,
   type AgentSettings,
+  type Dreaming,
   type ProviderId,
   type ProviderModel,
   type ProvidersOverview,
-  type Selection,
 } from '@canvas/ai-providers'
 
 const I18n = createI18nScope('ai_providers')
@@ -50,13 +50,24 @@ function pickDreamEffort(model: ProviderModel | undefined, wanted: string | null
   return model.defaultEffort ?? model.efforts[0]
 }
 
+const HOURS = Array.from({length: 24}, (_, h) => h)
+
+// "3 AM" or "03:00", in the learner's locale.
+function hourLabel(hour: number): string {
+  return new Date(2000, 0, 1, hour).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 /**
  * The model that dreams: it consolidates the Dean's and each professor's
- * memory once a day and compacts MEMORY.md when it grows past its cap. Any
- * model a provider lists may dream, enabled for the faculty or not.
+ * memory once a night, at the chosen local hour, and compacts MEMORY.md when
+ * it grows past its cap. Any model a provider lists may dream, enabled for the
+ * faculty or not.
  */
 export function DreamingCard({overview, onSettings}: DreamingCardProps) {
-  const [draft, setDraft] = useState<Selection | null>(null)
+  const [draft, setDraft] = useState<Dreaming | null>(null)
   const dreaming = draft ?? overview.settings.dreaming
   const provider = overview.providers.find(p => p.id === dreaming.provider)
   const models = provider?.models ?? []
@@ -65,7 +76,7 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
   // Saves reach the runtime in the order chosen; only the newest settles the card.
   const latest = useRef(0)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
-  const save = (next: Selection) => {
+  const save = (next: Dreaming) => {
     const seq = ++latest.current
     setDraft(next)
     const request = queue.current.then(() => saveDreaming(next))
@@ -85,7 +96,12 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
     const target = overview.providers.find(p => p.id === id)
     const first = target?.models.find(m => m.isDefault) ?? target?.models[0]
     if (!first) return
-    save({provider: id, model: first.id, effort: pickDreamEffort(first, dreaming.effort)})
+    save({
+      ...dreaming,
+      provider: id,
+      model: first.id,
+      effort: pickDreamEffort(first, dreaming.effort),
+    })
   }
 
   const chooseModel = (id: string) => {
@@ -138,7 +154,7 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
           </SimpleSelect>
         </Flex.Item>
         {model && model.efforts.length > 0 && (
-          <Flex.Item size="10rem" shouldShrink>
+          <Flex.Item size="9rem" shouldShrink>
             <SimpleSelect
               renderLabel={I18n.t('Effort')}
               value={pickDreamEffort(model, dreaming.effort) ?? ''}
@@ -155,6 +171,20 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
             </SimpleSelect>
           </Flex.Item>
         )}
+        <Flex.Item size="8rem" shouldShrink>
+          <SimpleSelect
+            renderLabel={I18n.t('Time')}
+            value={String(dreaming.hour)}
+            onChange={(_e, {value}) => save({...dreaming, hour: Number(value)})}
+            data-testid="dreaming-hour"
+          >
+            {HOURS.map(h => (
+              <SimpleSelect.Option key={h} id={`dreaming-hour-${h}`} value={String(h)}>
+                {hourLabel(h)}
+              </SimpleSelect.Option>
+            ))}
+          </SimpleSelect>
+        </Flex.Item>
       </Flex>
     </View>
   )

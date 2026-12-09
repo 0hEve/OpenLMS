@@ -148,7 +148,7 @@ export class CourseBot {
       const studentId = event.studentId || Object.keys(this.workspace.students)[0] || "student-1";
       if (!this.workspace.students[studentId]) ensureStudentWorkspace(this.workspace, studentId);
 
-      // Memory upkeep: the host decides when (daily dreams, compaction over the cap).
+      // Memory upkeep: the host decides when (nightly dreams, compaction over the cap).
       if (event.type === "dream.requested") {
         const dreamResult = await this.dreamEngine.runCourseDream({ workspace: this.workspace, provider: this.provider, broker: this.broker });
         return { botId: this.botId, courseId: this.courseId, eventType: event.type, dreamResult };

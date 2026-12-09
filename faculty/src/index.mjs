@@ -52,7 +52,8 @@ export {
 } from "./memory.mjs";
 
 export {
-  DREAM_INTERVAL_HOURS,
+  DEFAULT_DREAM_HOUR,
+  dreamSlot,
   DreamEngine,
   buildCompactionPrompt,
   buildCourseDreamPrompt,

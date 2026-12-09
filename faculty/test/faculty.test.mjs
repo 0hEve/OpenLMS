@@ -32,6 +32,8 @@ import {
   provisionDepartment,
   registerArtifactSource,
   createProviderAdapter,
+  DEFAULT_DREAM_HOUR,
+  dreamSlot,
 } from "../src/index.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -195,7 +197,7 @@ test("single-source artifact policy prevents redundant Markdown syllabus copies"
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("dreams consolidate course then Dean memory once a day, archive journals, and commit snapshots", async () => {
+test("dreams consolidate course then Dean memory once a night, archive journals, and commit snapshots", async () => {
   const tmp = makeTempDir();
   const facultyRoot = path.join(tmp, "faculty");
   const turns = [];
@@ -226,16 +228,21 @@ test("dreams consolidate course then Dean memory once a day, archive journals, a
   assert.deepEqual(turns.map((t) => t.phase), ["awake", "awake"]);
   assert.doesNotMatch(turns[0].prompt, /dreamed/);
 
-  // Daily: the first check starts the clock; a day later, changes make it due.
-  const day0 = new Date();
-  assert.equal(evaluateCourseDreamDue(ws, { now: day0 }).reason, "clock_started");
-  assert.equal(evaluateCourseDreamDue(ws, { now: day0 }).reason, "dreamed_recently");
-  const later = new Date(day0.getTime() + 25 * 3600000);
+  // Nightly: the first check starts the clock; once the dream hour passes, changes make it due.
+  const day0 = Date.now();
+  const hourOf = (ms) => new Date(ms).getHours();
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(day0) }).reason, "clock_started");
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(day0) }).reason, "not_yet");
+  const touched = new Date(day0 + 3600000);
   for (const f of fs.readdirSync(path.join(ws.courseDir, "students/kevin/journal"))) {
-    fs.utimesSync(path.join(ws.courseDir, "students/kevin/journal", f), later, later);
+    fs.utimesSync(path.join(ws.courseDir, "students/kevin/journal", f), touched, touched);
   }
-  const due = evaluateCourseDreamDue(ws, { now: new Date(later.getTime() + 1000) });
+  // Dream at the hour the clock started: the next dream time is a day after that hour began.
+  const nextNight = new Date(day0).setMinutes(0, 0, 0) + 24 * 3600000;
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(nextNight - 60000), hour: hourOf(day0) }).reason, "not_yet", "waits for the dream hour");
+  const due = evaluateCourseDreamDue(ws, { now: new Date(nextNight + 1000), hour: hourOf(day0) });
   assert.equal(due.due, true);
+  assert.equal(due.reason, "nightly");
   assert.equal(due.pendingCount, 2);
 
   const dream = await orchestrator.dispatchEvent({ courseId: "242", type: "dream.requested" });
@@ -246,8 +253,11 @@ test("dreams consolidate course then Dean memory once a day, archive journals, a
   assert.match(dreamTurn.prompt, /`class-memory\.md` or `students\/\*\/dreamed\/` exist \(older layout\)/);
   assert.equal(evaluateCourseDreamDue(ws).pendingCount, 0, "journals are archived");
   assert.equal(fs.readdirSync(path.join(ws.courseDir, "students/kevin/journal/archive")).length, 2);
-  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(Date.now() + 3600000) }).reason, "dreamed_recently");
-  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(Date.now() + 49 * 3600000) }).reason, "no_changes", "no dream without changes");
+  const dreamt = Date.now();
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(dreamt + 60000), hour: hourOf(dreamt + 2 * 3600000) }).reason, "not_yet");
+  const later = new Date(dreamt + 48 * 3600000);
+  assert.equal(evaluateCourseDreamDue(ws, { now: later, hour: hourOf(dreamt) }).reason, "no_changes", "no dream without changes");
+  assert.equal(evaluateCourseDreamDue(ws, { now: later, hour: hourOf(dreamt) }).reason, "not_yet", "a night without changes waits for the next night");
 
   // The Dean dream sees each course's index inline (it cannot open course folders).
   assert.equal(evaluateDeanDreamDue(root).reason, "clock_started");
@@ -261,6 +271,63 @@ test("dreams consolidate course then Dean memory once a day, archive journals, a
   assert.match(log, /dream\(course-242\): consolidate memory/);
   assert.match(log, /dream\(dean\): consolidate memory across 1 course/);
 
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("the dream slot is the latest dream hour at or before now, local time", () => {
+  assert.deepEqual(dreamSlot(new Date(2026, 11, 10, 2, 30), 3), new Date(2026, 11, 9, 3));
+  assert.deepEqual(dreamSlot(new Date(2026, 11, 10, 3, 10), 3), new Date(2026, 11, 10, 3));
+  assert.equal(DEFAULT_DREAM_HOUR, 3);
+});
+
+test("a dream cut short for live work puts memory back and is due again right away", async () => {
+  const tmp = makeTempDir();
+  let cut = true;
+  const orchestrator = new FacultyOrchestrator({
+    facultyRoot: path.join(tmp, "faculty"),
+    openlmsHome: tmp,
+    initGit: false,
+    commitSnapshots: false,
+    defaultProvider: "runtime",
+    providerFactory: (name) =>
+      createProviderAdapter(name, {
+        executor: async ({ phase, workspace }) => {
+          if (phase !== "dream") return { status: "completed", output: "ok" };
+          // Half-way through a rewrite when the learner's turn arrives.
+          fs.writeFileSync(workspace.memoryPath, "# Index\n- [Gaps](memory/learner/gaps.md)\n");
+          fs.mkdirSync(path.join(workspace.courseDir, "memory", "learner"), { recursive: true });
+          fs.writeFileSync(path.join(workspace.courseDir, "memory", "learner", "half.md"), "half-written");
+          return cut ? { status: "cancelled" } : { status: "completed", output: "done" };
+        },
+      }),
+  });
+  const ws = orchestrator.registerCourse({ courseId: "5", title: "Algebra", studentIds: ["kevin"] }).workspace;
+  await orchestrator.dispatchEvent({ courseId: "5", studentId: "kevin", type: "quiz.completed", title: "Quiz" });
+  const before = fs.readFileSync(ws.memoryPath, "utf8");
+
+  const paused = await orchestrator.dispatchEvent({ courseId: "5", type: "dream.requested" });
+  assert.equal(paused.dreamResult.paused, true);
+  assert.equal(fs.readFileSync(ws.memoryPath, "utf8"), before, "MEMORY.md is back as it was");
+  assert.equal(fs.existsSync(path.join(ws.courseDir, "memory", "learner", "half.md")), false, "half-written notes are gone");
+  assert.equal(evaluateCourseDreamDue(ws).pendingCount, 1, "journals stay pending");
+  const due = evaluateCourseDreamDue(ws);
+  assert.equal(due.due, true);
+  assert.equal(due.reason, "resume");
+
+  cut = false;
+  const done = await orchestrator.dispatchEvent({ courseId: "5", type: "dream.requested" });
+  assert.equal(done.dreamResult.consolidatedJournals, 1);
+  assert.equal(evaluateCourseDreamDue(ws).reason, "not_yet", "the finished dream clears the pause");
+
+  // A failed dream (here a resumed one) lets tonight go instead of retrying all day.
+  cut = true;
+  assert.equal((await orchestrator.dispatchEvent({ courseId: "5", type: "dream.requested" })).dreamResult.paused, true);
+  const failing = createProviderAdapter("runtime", { executor: async () => ({ status: "failed", error: "signed out" }) });
+  await assert.rejects(orchestrator.dreamEngine.runCourseDream({ workspace: ws, provider: failing }), /signed out/);
+  const state = JSON.parse(fs.readFileSync(path.join(ws.courseDir, ".dream-state.json"), "utf8"));
+  assert.equal(state.pausedAt, undefined);
+  assert.ok(state.checkedAt);
+  assert.equal(evaluateCourseDreamDue(ws).reason, "not_yet");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

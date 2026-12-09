@@ -145,7 +145,7 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 ## Workspace Layout (Single Source of Truth)
 - \`MEMORY.md\` + \`memory/\` — Your memory (see below).
 - \`resource-map.md\` — Index of mounted sources, URLs, and missing books to request.
-- \`students/<id>/journal/\` — One short note per learner event. A daily dream folds them into \`memory/\` and archives them.
+- \`students/<id>/journal/\` — One short note per learner event. A nightly dream folds them into \`memory/\` and archives them.
 - \`artifacts/\` — Single editable source (\`.tex\`, or \`.md\` for Word worksheets) per student-facing deliverable. Build with \`openlms-doc build\` and upload to Canvas; never duplicate into a second format by hand.
 - \`solution_keys/\` — Private mark schemes and worked solutions.
 - \`transcripts/\` — Ephemeral run logs (gitignored).
@@ -157,7 +157,7 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 
 ## Memory
 ${memoryConventions()}
-- Grep \`memory/\` before you decide something the learner's history bears on. A daily dream verifies and reorganizes it; compaction runs when \`MEMORY.md\` goes over the cap.
+- Grep \`memory/\` before you decide something the learner's history bears on. A nightly dream verifies and reorganizes it; compaction runs when \`MEMORY.md\` goes over the cap.
 `;
 }
 

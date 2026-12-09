@@ -57,7 +57,7 @@ export function overviewFixture(): ProvidersOverview {
       version: 1,
       providers: {openai: {enabledModels: ['gpt-b']}, anthropic: {enabledModels: null}},
       selection: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'max'},
-      dreaming: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'low'},
+      dreaming: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'low', hour: 3},
     },
   }
 }

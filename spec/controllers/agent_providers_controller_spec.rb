@@ -138,15 +138,15 @@ describe AgentProvidersController do
       )
     end
 
-    it "saves the dreaming model" do
+    it "saves the dreaming model and the hour it dreams" do
       allow(runtime).to receive(:patch).and_return({ "dreaming" => {} })
       patch :update_settings,
-            params: { dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", extra: "x" } },
+            params: { dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", hour: "2", extra: "x" } },
             format: :json
       expect(response).to be_successful
       expect(runtime).to have_received(:patch).with(
         "/settings",
-        { dreaming: { "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => "medium" } }
+        { dreaming: { "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => "medium", "hour" => 2 } }
       )
     end
 
@@ -156,6 +156,8 @@ describe AgentProvidersController do
       patch :update_settings, params: { selection: { provider: "openai", effort: "turbo" } }, format: :json
       expect(response).to have_http_status(:unprocessable_content)
       patch :update_settings, params: { dreaming: { provider: "mistral" } }, format: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      patch :update_settings, params: { dreaming: { hour: "25" } }, format: :json
       expect(response).to have_http_status(:unprocessable_content)
     end
   end

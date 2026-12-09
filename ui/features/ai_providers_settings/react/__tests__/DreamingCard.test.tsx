@@ -57,6 +57,26 @@ describe('DreamingCard', () => {
     expect(screen.getByLabelText('Provider')).toHaveValue('Anthropic')
     expect(screen.getByLabelText('Model')).toHaveValue('CLAUDE-OPUS-5-5')
     expect(screen.getByLabelText('Effort')).toHaveValue('Low')
+    expect(screen.getByLabelText('Time')).toHaveValue(
+      new Date(2000, 0, 1, 3).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit'}),
+    )
+  })
+
+  it('saves a new dream time', async () => {
+    const user = userEvent.setup()
+    render(<Page />)
+    await user.click(screen.getByLabelText('Time'))
+    const twoAm = new Date(2000, 0, 1, 2).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+    await user.click(await screen.findByRole('option', {name: twoAm}))
+    await waitFor(() =>
+      expect(saved).toEqual([
+        {dreaming: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'low', hour: 2}},
+      ]),
+    )
+    await waitFor(() => expect(screen.getByLabelText('Time')).toHaveValue(twoAm))
   })
 
   it('saves a new effort', async () => {
@@ -67,7 +87,7 @@ describe('DreamingCard', () => {
     await user.click(await screen.findByRole('option', {name: 'High'}))
     await waitFor(() => expect(onSettings).toHaveBeenCalled())
     expect(saved).toEqual([
-      {dreaming: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high'}},
+      {dreaming: {provider: 'anthropic', model: 'claude-opus-5-5', effort: 'high', hour: 3}},
     ])
   })
 
@@ -78,7 +98,9 @@ describe('DreamingCard', () => {
     await user.click(await screen.findByRole('option', {name: 'OpenAI'}))
     // gpt-a is not enabled for the faculty; the first listed model is picked, keeping the effort.
     await waitFor(() =>
-      expect(saved).toEqual([{dreaming: {provider: 'openai', model: 'gpt-a', effort: 'low'}}]),
+      expect(saved).toEqual([
+        {dreaming: {provider: 'openai', model: 'gpt-a', effort: 'low', hour: 3}},
+      ]),
     )
     await waitFor(() => expect(screen.getByLabelText('Model')).toHaveValue('GPT-A'))
     await user.click(screen.getByLabelText('Model'))

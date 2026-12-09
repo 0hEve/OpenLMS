@@ -19,7 +19,8 @@ export function defaultSettings() {
     selection: { provider: "anthropic", model: null, effort: "high" },
     // Dreams and compaction run in the background, so they can use a stronger
     // model than the live faculty. Opus 5.5 is what Anthropic's dreaming docs use.
-    dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium" },
+    // `hour`: the local hour the nightly dream starts.
+    dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", hour: 3 },
   };
 }
 
@@ -33,6 +34,11 @@ function cleanSelection(current, patch, { allowNullModel = true } = {}) {
     throw Object.assign(new Error(`effort must be one of ${EFFORTS.join(", ")}`), { status: 422 });
   }
   return { provider: next.provider, model: next.model, effort: next.effort };
+}
+
+function cleanHour(hour) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) throw Object.assign(new Error("hour must be 0-23"), { status: 422 });
+  return hour;
 }
 
 function cleanIds(list) {
@@ -89,7 +95,13 @@ export class SettingsStore {
       }
     }
     if (patch.selection) settings.selection = cleanSelection(settings.selection, patch.selection);
-    if (patch.dreaming) settings.dreaming = cleanSelection(settings.dreaming, patch.dreaming, { allowNullModel: false });
+    if (patch.dreaming) {
+      const { hour, ...choice } = patch.dreaming;
+      settings.dreaming = {
+        ...cleanSelection(settings.dreaming, choice, { allowNullModel: false }),
+        hour: hour === undefined ? settings.dreaming.hour : cleanHour(hour),
+      };
+    }
     return this.write(settings);
   }
 }

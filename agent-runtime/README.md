@@ -85,10 +85,16 @@ work the Dean assigns. Only the admin token may send events; answers `202` once 
 Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 300 lines) over a
 `memory/` tree of notes the agent organizes itself. The memory keeper looks after it:
 
-- **Dreaming.** Once an hour it checks each course, then the Dean. One whose memory or event
-  journals changed since its last dream, a day or more ago, dreams: it verifies its notes against the
-  evidence, merges duplicates, retires stale facts, reorganizes `memory/` and rewrites the index.
-  Course journals it folded in move to `journal/archive/`. The Dean's dream gets each course's index inline.
+- **Dreaming.** Once a night, from the hour set in Settings (`settings.dreaming.hour`, default 3 AM
+  local time), each course whose memory or event journals changed since its last dream dreams, then
+  the Dean: it verifies its notes against the evidence, merges duplicates, supersedes stale facts,
+  reorganizes `memory/` and rewrites the index. Course journals it folded in move to
+  `journal/archive/`. The Dean's dream gets each course's index inline. A night missed while the Mac
+  slept is caught up on the next check (every 5 minutes). A failed dream waits for the next night.
+- **Live work first.** An agent only dreams after 10 quiet minutes. A turn that arrives mid-dream
+  (an event, an assignment, a Dean chat or side thread) cancels the dream run, the memory goes back
+  to how it was before the dream, and the turn runs. The dream starts over once the agent has been
+  quiet for 10 minutes again.
 - **Compaction.** When a faculty run leaves `MEMORY.md` over the cap, a compaction run moves detail
   into notes. Whatever is still over moves to `memory/_overflow/`, never deleted; the next dream folds it back.
 

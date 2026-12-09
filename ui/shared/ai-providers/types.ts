@@ -63,9 +63,11 @@ export type AgentSettings = {
   version: number
   providers: Record<ProviderId, {enabledModels: string[] | null}>
   selection: Selection
-  /** The model that runs memory upkeep (dreams and compaction). */
-  dreaming: Selection
+  /** The model that runs memory upkeep (dreams and compaction), and the local hour it dreams. */
+  dreaming: Dreaming
 }
+
+export type Dreaming = Selection & {hour: number}
 
 export type ProvidersOverview = {
   providers: ProviderSummary[]
