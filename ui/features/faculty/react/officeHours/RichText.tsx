@@ -17,11 +17,37 @@
  */
 
 import type {ReactNode} from 'react'
+import {type MathPart, MathTex, splitMath} from '@canvas/latex'
 
 // The light Markdown agents write (paragraphs, lists, **bold**, *italic*,
-// `code`), rendered as React elements. No HTML from the agent reaches the page.
+// `code`) and LaTeX maths, rendered as React elements. No HTML from the agent
+// reaches the page; KaTeX builds the maths markup from the escaped source.
 
-function inline(text: string, key: string): ReactNode[] {
+// Maths is swapped for placeholders first, so Markdown never reads its _ or *
+// and display maths can span lines.
+const SLOT = /\u0000(\d+)\u0000/
+
+function protectMath(text: string, maths: MathPart[]): string {
+  return splitMath(text)
+    .map(s => {
+      if (typeof s === 'string') return s
+      maths.push(s)
+      return `\u0000${maths.length - 1}\u0000`
+    })
+    .join('')
+}
+
+function inline(source: string, key: string, maths: MathPart[]): ReactNode[] {
+  return source
+    .split(SLOT)
+    .flatMap<ReactNode>((piece, p) =>
+      p % 2
+        ? [<MathTex key={`${key}-m${p}`} part={maths[Number(piece)]} />]
+        : markdown(piece, `${key}-${p}`),
+    )
+}
+
+function markdown(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = []
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g
   let last = 0
@@ -41,7 +67,8 @@ function inline(text: string, key: string): ReactNode[] {
 }
 
 export function RichText({text}: {text: string}) {
-  const blocks = text.replace(/\r\n/g, '\n').split(/\n{2,}/)
+  const maths: MathPart[] = []
+  const blocks = protectMath(text.replace(/\r\n/g, '\n'), maths).split(/\n{2,}/)
   return (
     <>
       {blocks.map((block, b) => {
@@ -51,7 +78,7 @@ export function RichText({text}: {text: string}) {
         const numbered = lines.every(l => /^\s*\d+[.)]\s+/.test(l))
         if (bullet || numbered) {
           const items = lines.map((l, i) => (
-            <li key={i}>{inline(l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), `${b}-${i}`)}</li>
+            <li key={i}>{inline(l.replace(/^\s*([-*•]|\d+[.)])\s+/, ''), `${b}-${i}`, maths)}</li>
           ))
           return numbered ? <ol key={b}>{items}</ol> : <ul key={b}>{items}</ul>
         }
@@ -59,7 +86,7 @@ export function RichText({text}: {text: string}) {
         if (heading && lines.length === 1)
           return (
             <p key={b}>
-              <strong>{inline(heading[1], `${b}`)}</strong>
+              <strong>{inline(heading[1], `${b}`, maths)}</strong>
             </p>
           )
         return (
@@ -67,7 +94,7 @@ export function RichText({text}: {text: string}) {
             {lines.map((l, i) => (
               <span key={i}>
                 {i > 0 && <br />}
-                {inline(l.replace(/^#{1,4}\s+/, ''), `${b}-${i}`)}
+                {inline(l.replace(/^#{1,4}\s+/, ''), `${b}-${i}`, maths)}
               </span>
             ))}
           </p>
