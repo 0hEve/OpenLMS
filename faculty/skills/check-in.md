@@ -9,7 +9,7 @@ audience: dean
 Use this playbook whenever the learner is chatting, asking how they are doing, checking grades/classes/schedule, or discussing anything that is NOT starting a brand-new course intake.
 
 ## Rules
-- **Do NOT emit widgets (`office_hours_ask`) during ordinary conversation.** Only use a widget if you genuinely need structured input (e.g., updating weekly availability, picking among concrete options, or approving a new proposal).
+- **Do NOT emit widgets (`office_hours_ask`) during ordinary conversation.** Only use a widget if you genuinely need structured input (e.g., picking among concrete options, or approving a new proposal).
 - **Check live facts first:**
   1. Call `faculty_roster()` to see active courses, departments, course professors, work in flight, and memory excerpts.
   2. Use read-only Canvas tools (`list_courses`, `get_course`, `list_assignments`, `list_submissions`, `list_calendar_events`, `get_course_gradebook`) when you need live grades, due dates, or module progress.

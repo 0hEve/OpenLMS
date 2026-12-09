@@ -48,7 +48,7 @@ export function createOfficeHoursTools(client) {
       name: "office_hours_update_plan",
       roles: ["dean"],
       description:
-        "Update the learning plan (goals, knowledge, materials, pace). Availability is learner-entered; projected finish is derived automatically from availability, pace, and syllabus_hours.",
+        "Update the learning plan (goals, knowledge, materials, availability, pace). Set `availability` yourself whenever the learner states or delegates their study time; projected finish is derived automatically from availability, pace, and syllabus_hours.",
       inputSchema: {
         type: "object",
         properties: {
@@ -75,6 +75,17 @@ export function createOfficeHoursTools(client) {
             items: { type: "object", required: ["ref"], properties: { kind: { type: "string", enum: ["folder", "url", "library"] }, ref: { type: "string" }, label: { type: "string" }, status: { type: "string", enum: ["linked", "reading", "read", "refused"] }, note: { type: "string" } } },
           },
           stage: { type: "string", enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching", "completed"] },
+          availability: {
+            type: "object",
+            required: ["days"],
+            description: "Weekly study hours per day. Replaces the whole schedule; leave a day out for no study. Closes any open availability form.",
+            properties: {
+              days: {
+                type: "object",
+                properties: Object.fromEntries(["mon", "tue", "wed", "thu", "fri", "sat", "sun"].map((d) => [d, { type: "number", minimum: 0, maximum: 24 }])),
+              },
+            },
+          },
           pace: { type: "number", minimum: 0.5, maximum: 2.0, description: "Study-hours multiplier (1.0 = normal, <1.0 = faster / fewer hours, >1.0 = slower / more hours)." },
         },
       },

@@ -77,4 +77,16 @@ RSpec.describe OpenLms::OfficeHours do
     expect(normalized["weekly_hours"]).to eq(6.0)
     expect(summary).to include("6 h a week")
   end
+
+  it "lets the Dean set availability and closes open availability forms" do
+    plan = described_class.merge_plan(nil, { "availability" => { "days" => { "Mon" => 2, "tue" => 2, "sat" => 5, "sun" => 0 } } })
+    expect(plan["availability"]).to eq("days" => { "mon" => 2.0, "tue" => 2.0, "sat" => 5.0 }, "weekly_hours" => 9.0)
+    expect { described_class.merge_plan(nil, { "availability" => { "days" => { "mon" => 0 } } }) }.to raise_error(described_class::Invalid)
+
+    form = described_class.build_widget("kind" => "availability")
+    state = { "plan" => plan, "messages" => [{ "widgets" => [form] }], "pending_widgets" => [described_class.build_widget("kind" => "availability")] }
+    described_class.close_availability_widgets!(state)
+    expect(form["response"]).to include("weekly_hours" => 9.0, "set_by" => "dean")
+    expect(state["pending_widgets"]).to be_empty
+  end
 end

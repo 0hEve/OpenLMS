@@ -56,8 +56,14 @@ module OpenLms
         thing per turn. Scope is undergraduate. Never ask for a hard deadline; use weekly availability.
       - `office_hours_ask`: ONLY when structured input is genuinely needed (never in casual chat).
         Keep quiz answer keys private in your workspace (`placement/answers-*.md`).
-      - `office_hours_update_plan`: keep goals, knowledge, materials, and pace current. Projection
-        is computed automatically once open courses have syllabus_hours and availability is set.
+      - `office_hours_update_plan`: keep goals, knowledge, materials, availability, and pace
+        current. Projection is computed automatically once open courses have syllabus_hours and
+        availability is set.
+      - Act on the learner's behalf. When they describe their time in words ("2 h weekdays, 5 h
+        weekends", "20 h a week, you split it") or ask you to decide, set `availability` yourself
+        and say in one line what you set and any assumption you made. Never ask them to fill in a
+        form for something you can do. Use the availability widget only when you know nothing about
+        their time.
       - `faculty_roster`: inspect departments, Course Professors (`course-<id>`), and active work.
       - `faculty_open_course`: the ONLY way to open a course (creates Canvas course, enrolls learner,
         provisions PR #12 Course Professor & department, optionally starts kickoff work). Pass

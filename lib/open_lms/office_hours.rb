@@ -125,12 +125,8 @@ module OpenLms
 
         [{ "answers" => answers }, "Answered #{answers.size} of #{widget["questions"].size} questions"]
       when "availability"
-        days = (raw["days"] || {}).to_h.slice(*DAYS).transform_values { |v| v.to_f.clamp(0, 24).round(2) }.select { |_, v| v.positive? }
-        raise Invalid, "Pick at least one day." if days.empty?
-
-        weekly = days.values.sum.round(2)
-        summary = "#{format_hours(weekly)} a week: " + DAYS.filter_map { |d| "#{d.capitalize} #{format_hours(days[d])}" if days[d] }.join(", ")
-        [{ "days" => days, "weekly_hours" => weekly }, summary]
+        availability = normalize_availability(raw)
+        [availability, availability_summary(availability)]
       when "material"
         return [{ "skip" => true }, "Nothing for now, use the library"] if raw["skip"].to_s == "true"
 
@@ -151,6 +147,33 @@ module OpenLms
         [{ "decision" => decision, "note" => note.presence }.compact, summary]
       else
         raise Invalid, "Unknown widget."
+      end
+    end
+
+    # Per-day study hours, from the learner's widget or set by the Dean on their behalf.
+    def self.normalize_availability(raw)
+      days = (stringify(raw)["days"] || {}).to_h.transform_keys { |k| k.to_s.downcase[0, 3] }.slice(*DAYS)
+      days = days.transform_values { |v| v.to_f.clamp(0, 24).round(2) }.select { |_, v| v.positive? }
+      raise Invalid, "Pick at least one day." if days.empty?
+
+      { "days" => DAYS.filter_map { |d| [d, days[d]] if days[d] }.to_h, "weekly_hours" => days.values.sum.round(2) }
+    end
+
+    def self.availability_summary(availability)
+      days = availability["days"]
+      "#{format_hours(availability["weekly_hours"])} a week: " + DAYS.filter_map { |d| "#{d.capitalize} #{format_hours(days[d])}" if days[d] }.join(", ")
+    end
+
+    # The Dean set the schedule itself, so any availability form still open is moot.
+    def self.close_availability_widgets!(state)
+      state["pending_widgets"] = Array(state["pending_widgets"]).reject { |w| w["kind"] == "availability" }
+      Array(state["messages"]).each do |m|
+        Array(m["widgets"]).each do |w|
+          next unless w["kind"] == "availability" && w["response"].nil?
+
+          w["response"] = state.dig("plan", "availability").merge("set_by" => "dean")
+          w["answered_at"] = Time.now.utc.iso8601
+        end
       end
     end
 
@@ -210,6 +233,7 @@ module OpenLms
           { "kind" => enum(m["kind"], %w[folder url library]) || material_kind(ref) || "library", "ref" => ref, "label" => short(m["label"], 200), "status" => enum(m["status"], %w[linked reading read refused]) || "linked", "note" => short(m["note"], 500) }.compact
         end
       end
+      plan["availability"] = normalize_availability(raw["availability"]) if raw["availability"].present?
       if raw.key?("pace")
         pace = raw["pace"].to_f
         raise Invalid, "pace must be between 0.5 and 2.0" unless pace.between?(0.5, 2.0)
