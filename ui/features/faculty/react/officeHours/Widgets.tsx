@@ -303,10 +303,6 @@ function AvailabilityView({widget, disabled, onAnswer}: Props<AvailabilityWidget
         })}
       </div>
       <div className="oh-foot">
-        <Text size="small" color="secondary">
-          <Text weight="bold">{formatHours(weekly)}</Text>{' '}
-          {I18n.t('a week. No deadline: pace follows how you learn.')}
-        </Text>
         <Button
           size="small"
           color="primary"
