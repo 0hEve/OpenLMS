@@ -159,4 +159,50 @@ RSpec.describe OpenLms::Dean do
     expect(store.read["messages"]).to be_empty
     expect(store.thread("th_0123456789ab").read["messages"].first["text"]).to eq("Should I learn Python too?")
   end
+
+  it "gives the Dean read access to dropped files where they are, without copying them" do
+    notes = File.join(@dir, "Studies", "notes.pdf")
+    FileUtils.mkdir_p(File.dirname(notes))
+    File.write(notes, "%PDF-1.4")
+    rt = build_runtime
+    dean = described_class.new(store:, runtime: rt)
+
+    state = dean.submit(text: "", attachments: [{ "path" => notes }])
+    learner = state["messages"].last
+    expect(learner["attachments"]).to eq([{ "path" => notes, "name" => "notes.pdf", "kind" => "file" }])
+    body = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }[2]
+    expect(body[:materials]).to eq([notes])
+    expect(body[:prompt]).to include("- #{notes} (file)")
+    expect(Dir.children(File.dirname(notes))).to eq(["notes.pdf"])
+
+    # Later turns in the same chat keep that access.
+    store.update { |s| s.merge!("run" => nil) }
+    rt.calls.clear
+    dean.submit(text: "Use it for week one")
+    expect(rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }[2][:materials]).to eq([notes])
+
+    expect { dean.submit(text: "", attachments: [{ "path" => File.join(@dir, "gone.pdf") }]) }
+      .to raise_error(OpenLms::OfficeHours::Invalid, /no longer on this Mac/)
+  end
+
+  it "drops only the attachment the runtime refuses and still answers" do
+    ok = File.join(@dir, "ok.md")
+    secret = File.join(@dir, "secret.txt")
+    [ok, secret].each { |f| File.write(f, "x") }
+    rt = build_runtime
+    posts = []
+    rt.define_singleton_method(:post) do |path, body = {}, timeout: 30| # rubocop:disable Lint/UnusedBlockArgument
+      posts << body if path == "/runs"
+      raise OpenLms::AgentRuntime::Error.new("material path is too broad or private to share with an agent: #{secret}", 422) if Array(body[:materials]).include?(secret)
+
+      { "id" => "run_1", "status" => "running" }
+    end
+    dean = described_class.new(store:, runtime: rt)
+
+    dean.submit(text: "Read these", attachments: [ok, secret])
+    expect(posts.last[:materials]).to eq([ok])
+    expect(posts.last[:prompt]).to include("refused an attachment")
+    refused = store.read["messages"].last["attachments"].find { |a| a["path"] == secret }
+    expect(refused["refused"]).to include("too broad")
+  end
 end

@@ -24,6 +24,7 @@ import {IconAddLine, IconArrowOpenDownLine, IconStarSolid} from '@instructure/ui
 import {Menu} from '@instructure/ui-menu'
 import {Spinner} from '@instructure/ui-spinner'
 import {TextArea} from '@instructure/ui-text-area'
+import {AttachmentTray, SentAttachments, useFileDrop} from './Attachments'
 import {PlanPanel} from './PlanPanel'
 import {RichText} from './RichText'
 import {isThinking, type OfficeHoursHook} from './useOfficeHours'
@@ -87,7 +88,10 @@ function MessageView({
   if (message.role === 'learner') {
     return (
       <div className="oh-msg is-learner">
-        <div className="oh-bubble">{message.text}</div>
+        <div className="oh-msg-body">
+          {!!message.attachments?.length && <SentAttachments files={message.attachments} />}
+          {message.text && <div className="oh-bubble">{message.text}</div>}
+        </div>
       </div>
     )
   }
@@ -175,6 +179,8 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const chat = useRef<HTMLElement>(null)
+  const drop = useFileDrop(chat)
   const thinking = isThinking(state)
   const busy = thinking || sending
   const messages = state?.messages ?? []
@@ -191,11 +197,15 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
     if (!busy) composerRef.current?.focus()
   }, [busy])
 
-  const submit = async (text: string) => {
+  const submit = async (text: string, files = drop.files) => {
     const value = text.trim()
-    if (!value || busy) return
+    if ((!value && !files.length) || busy) return
     setDraft('')
-    if (!(await send(value))) setDraft(value)
+    drop.setFiles([])
+    if (!(await send(value, files))) {
+      setDraft(value)
+      drop.setFiles(files)
+    }
   }
 
   if (loading && !state) {
@@ -208,7 +218,12 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
 
   return (
     <div className="oh-grid" data-testid="office-hours">
-      <section className="oh-chat" aria-label={I18n.t('Office hours with the Dean')}>
+      <section
+        ref={chat}
+        className={`oh-chat${drop.over ? ' is-dropping' : ''}`}
+        aria-label={I18n.t('Office hours with the Dean')}
+        {...drop.handlers}
+      >
         <div className="oh-chat-head">
           <h2>{I18n.t('Office hours')}</h2>
           <ThreadPicker hook={hook} />
@@ -268,6 +283,11 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             {error.message}
           </div>
         )}
+        {drop.error && (
+          <div className="oh-system is-error" role="alert">
+            {drop.error}
+          </div>
+        )}
         {messages.length === 0 && !loading && (
           <div className="oh-suggest">
             {EXAMPLES.map(e => (
@@ -275,7 +295,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
                 key={e()}
                 size="small"
                 interaction={busy ? 'disabled' : 'enabled'}
-                onClick={() => submit(e())}
+                onClick={() => submit(e(), [])}
               >
                 {e()}
               </Button>
@@ -289,38 +309,41 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             submit(draft)
           }}
         >
-          <div className="oh-compose-input">
-            <TextArea
-              id="office-hours-input"
-              textareaRef={el => {
-                composerRef.current = el
-              }}
-              label={<ScreenReaderContent>{I18n.t('Message the Dean')}</ScreenReaderContent>}
-              value={draft}
-              disabled={busy}
-              resize="none"
-              height="2.75rem"
-              placeholder={
-                messages.length
-                  ? I18n.t('Ask the Dean anything, check on a course, or start a new goal')
-                  : I18n.t('I want to learn…')
-              }
-              onChange={e => setDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  submit(draft)
+          <AttachmentTray files={drop.files} onRemove={drop.remove} />
+          <div className="oh-compose-row">
+            <div className="oh-compose-input">
+              <TextArea
+                id="office-hours-input"
+                textareaRef={el => {
+                  composerRef.current = el
+                }}
+                label={<ScreenReaderContent>{I18n.t('Message the Dean')}</ScreenReaderContent>}
+                value={draft}
+                disabled={busy}
+                resize="none"
+                height="2.75rem"
+                placeholder={
+                  messages.length
+                    ? I18n.t('Ask the Dean anything, check on a course, or start a new goal')
+                    : I18n.t('I want to learn…')
                 }
-              }}
-            />
+                onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    submit(draft)
+                  }
+                }}
+              />
+            </div>
+            <Button
+              type="submit"
+              color="primary"
+              interaction={busy || (!draft.trim() && !drop.files.length) ? 'disabled' : 'enabled'}
+            >
+              {I18n.t('Send')}
+            </Button>
           </div>
-          <Button
-            type="submit"
-            color="primary"
-            interaction={busy || !draft.trim() ? 'disabled' : 'enabled'}
-          >
-            {I18n.t('Send')}
-          </Button>
         </form>
       </section>
       {state && <PlanPanel plan={state.plan} faculty={state.faculty} />}

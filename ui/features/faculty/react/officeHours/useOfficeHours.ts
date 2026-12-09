@@ -18,7 +18,7 @@
 
 import {useCallback, useEffect, useState} from 'react'
 import doFetchApi, {FetchApiError} from '@canvas/do-fetch-api-effect'
-import type {OfficeHoursState, WidgetResponse} from './types'
+import type {Attachment, OfficeHoursState, WidgetResponse} from './types'
 
 const BASE = '/faculty/office_hours'
 const ACTIVE_POLL_MS = 1200
@@ -74,7 +74,7 @@ export type OfficeHoursHook = {
   loading: boolean
   sending: boolean
   error: OfficeHoursError | Error | null
-  send: (text: string) => Promise<boolean>
+  send: (text: string, attachments?: Attachment[]) => Promise<boolean>
   answer: (widgetId: string, response: WidgetResponse) => Promise<boolean>
   retry: () => Promise<void>
   cancel: () => Promise<void>
@@ -141,11 +141,15 @@ export function useOfficeHours(
   )
 
   // The first message creates the thread, then a fast model names it.
-  const startThread = async (text: string) => {
-    const words = text.trim().split(/\s+/)
+  // A thread started with only files is named after them.
+  const startThread = async (text: string, attachments: {path: string}[]) => {
+    const names = attachments.map(a => a.path.split('/').pop()).join(', ')
+    const words = (text.trim() || names).split(/\s+/)
     setTitle(words.slice(0, 5).join(' ') + (words.length > 5 ? '…' : ''))
     let created: OfficeHoursState | undefined
-    const ok = await act(async () => (created = await call('/threads', 'POST', {text})))
+    const ok = await act(
+      async () => (created = await call('/threads', 'POST', {text, attachments})),
+    )
     if (created?.thread_id) onThread({thread: created.thread_id, seed: created})
     else setTitle(undefined)
     return ok
@@ -168,7 +172,12 @@ export function useOfficeHours(
     loading,
     sending,
     error,
-    send: text => (thread ? act(() => call(`/messages${q}`, 'POST', {text})) : startThread(text)),
+    send: (text, files = []) => {
+      const attachments = files.map(({path}) => ({path}))
+      return thread
+        ? act(() => call(`/messages${q}`, 'POST', {text, attachments}))
+        : startThread(text, attachments)
+    },
     answer: (widgetId, response) =>
       act(() => call(`/messages${q}`, 'POST', {widget_id: widgetId, response})),
     retry: async () => {

@@ -53,6 +53,21 @@ test("rejects material folders that are too broad or missing", () => {
   }
 });
 
+test("an attached file is readable on its own, never its folder, and never writable", () => {
+  const f = fixture();
+  const file = path.join(f.materials, "notes.tex");
+  fs.writeFileSync(path.join(f.materials, "other.tex"), "y");
+  const policy = buildSandboxPolicy({ workspace: f.workspace, readRoots: [file] }, { facultyRoot: f.facultyRoot, home: f.home });
+  assert.deepEqual(policy.readRoots, [file]);
+  assert.ok(canRead(policy, file));
+  assert.ok(!canRead(policy, path.join(f.materials, "other.tex")));
+  assert.ok(!canWrite(policy, file));
+  assert.throws(
+    () => buildSandboxPolicy({ workspace: f.workspace, readRoots: [path.join(f.home, ".ssh", "id_ed25519")] }, { facultyRoot: f.facultyRoot, home: f.home }),
+    SandboxError,
+  );
+});
+
 test("a symlink inside the workspace cannot widen the box", () => {
   const f = fixture();
   const policy = buildSandboxPolicy({ workspace: f.workspace }, { facultyRoot: f.facultyRoot, home: f.home });
@@ -127,6 +142,32 @@ test("system folders are refused under their macOS real paths too", () => {
   assert.ok(tooBroad("/Users/someone-else/Documents", "/Users/me"), "another account's home");
   assert.ok(!tooBroad("/Users/me/Documents/MATH242", "/Users/me"));
   assert.ok(tooBroad("/Users/me/.local/share/keys", "/Users/me"));
+});
+
+test("folders inside a cloud drive can be shared, but not a whole drive or the rest of ~/Library", () => {
+  const home = "/Users/me";
+  const lib = (...p) => path.join(home, "Library", ...p);
+  for (const ok of [
+    lib("CloudStorage", "OneDrive-Uni", "Documents", "MIT 1.050"),
+    lib("CloudStorage", "GoogleDrive-me@example.com", "My Drive", "notes.pdf"),
+    lib("Mobile Documents", "com~apple~CloudDocs", "Physics"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Documents", "Vault"),
+  ]) {
+    assert.ok(!tooBroad(ok, home), ok);
+  }
+  for (const bad of [
+    lib("CloudStorage"),
+    lib("CloudStorage", "OneDrive-Uni"),
+    lib("Mobile Documents"),
+    lib("Mobile Documents", "com~apple~CloudDocs"),
+    lib("Mobile Documents", "iCloud~md~obsidian"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Documents"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Library", "state"),
+    lib("Keychains"),
+    lib("Application Support", "Notes"),
+  ]) {
+    assert.ok(tooBroad(bad, home), bad);
+  }
 });
 
 test("material folders inside OPENLMS_HOME are refused even with a custom faculty root", () => {

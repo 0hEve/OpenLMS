@@ -100,7 +100,7 @@ export function facultyInstructions(policy, extra = "", { role = null, skillsInd
     "Use the `openlms` MCP tools for everything in the LMS and faculty network. Never edit the LMS database or files directly.",
     workspaceLine,
     extraWrite,
-    `The learner's material folders (read only):\n${materials}`,
+    `The learner's material folders and files (read only; read them where they are and never edit or move them. Use them as a source for your own material; copy a file into your workspace only when you must adapt it):\n${materials}`,
     internalLine,
     "You cannot read or write anywhere else on this computer; tool calls outside these folders are refused.",
     "Write all maths as LaTeX: \\( ... \\) inline and \\[ ... \\] for display. OpenLMS renders it in chat replies, widgets, Canvas pages, quiz questions, answers and feedback. Never write maths as plain text such as 1/(1+e^(-x)).",

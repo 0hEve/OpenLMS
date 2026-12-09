@@ -1,5 +1,64 @@
 import Cocoa
+import QuickLookThumbnailing
 import WebKit
+
+/// Web pages never learn a dropped file's path, so the app reads it from the
+/// drag and hands the page each file's path, kind and QuickLook thumbnail.
+/// Office hours attaches them by path: the faculty reads files where they are.
+final class FileDropWebView: WKWebView {
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        let point = convert(sender.draggingLocation, from: nil)
+        let handled = super.performDragOperation(sender)
+        if !urls.isEmpty {
+            let zoom = pageZoom > 0 ? pageZoom : 1
+            let y = isFlipped ? point.y : bounds.height - point.y
+            announce(urls, x: point.x / zoom, y: y / zoom)
+        }
+        return handled
+    }
+
+    private func announce(_ urls: [URL], x: CGFloat, y: CGFloat) {
+        var files = urls.map { url -> [String: Any] in
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+            return ["path": url.path, "name": url.lastPathComponent, "kind": isDir.boolValue ? "folder" : "file"]
+        }
+        let group = DispatchGroup()
+        let scale = window?.backingScaleFactor ?? 2
+        for (i, url) in urls.enumerated() {
+            group.enter()
+            let request = QLThumbnailGenerator.Request(
+                fileAt: url, size: CGSize(width: 56, height: 56), scale: scale, representationTypes: .thumbnail
+            )
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
+                let png = rep.flatMap { NSBitmapImageRep(cgImage: $0.cgImage).representation(using: .png, properties: [:]) }
+                DispatchQueue.main.async {
+                    if let png = png { files[i]["thumbnail"] = "data:image/png;base64,\(png.base64EncodedString())" }
+                    group.leave()
+                }
+            }
+        }
+        // A slow thumbnail never holds the files back for long.
+        var sent = false
+        let send = { [weak self] in
+            guard !sent, let self = self else { return }
+            sent = true
+            self.callAsyncJavaScript(
+                "window.dispatchEvent(new CustomEvent('openlms:files-dropped', {detail: {x, y, files}}))",
+                arguments: ["x": Double(x), "y": Double(y), "files": files],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+        }
+        group.notify(queue: .main, execute: send)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: send)
+    }
+}
 
 final class MainWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let webView: WKWebView
@@ -19,8 +78,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.openlmsFileDrop = true",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
 
-        self.webView = WKWebView(frame: .zero, configuration: config)
+        self.webView = FileDropWebView(frame: .zero, configuration: config)
         self.webView.allowsBackForwardNavigationGestures = true
         if #available(macOS 13.3, *) {
             self.webView.isInspectable = true

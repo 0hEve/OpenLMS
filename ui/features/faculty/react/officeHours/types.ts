@@ -78,6 +78,17 @@ export type Widget =
   | MaterialWidget
   | ProposalWidget
 
+/** A file or folder the learner dragged in, by its path on this Mac. Never copied. */
+export type Attachment = {
+  path: string
+  name: string
+  kind: 'file' | 'folder'
+  /** QuickLook thumbnail (data URL) from the Mac app; drafts only */
+  thumbnail?: string
+  /** Why the agent sandbox would not share it */
+  refused?: string
+}
+
 export type Message = {
   id: string
   role: 'learner' | 'dean' | 'system'
@@ -87,6 +98,7 @@ export type Message = {
   widgets?: Widget[]
   answers?: string
   error?: boolean
+  attachments?: Attachment[]
 }
 
 export type Projection = {

@@ -33,7 +33,7 @@ class OfficeHoursController < ApplicationController
       if params[:widget_id].present?
         dean.submit(widget_id: params[:widget_id].to_s, response: params[:response])
       else
-        dean.submit(text: params[:text])
+        dean.submit(text: params[:text], attachments: params[:attachments])
       end
     end
   end
@@ -51,11 +51,13 @@ class OfficeHoursController < ApplicationController
   def create_thread
     id = "th_#{SecureRandom.hex(6)}"
     text = params[:text].to_s
+    # A thread started with only files is named after them.
+    words = text.presence || Array(params[:attachments]).filter_map { |a| File.basename(a.is_a?(String) ? a : a[:path].to_s).presence }.join(", ")
     @dean = OpenLms::Dean.new(store: main, thread: id)
     relay do
-      main.update { |s| s["threads"].unshift("id" => id, "title" => text.squish.truncate_words(5, omission: "…"), "naming" => true) }
-      state = dean.submit(text:)
-      Thread.new { Rails.application.executor.wrap { name_thread(id, text) } }
+      main.update { |s| s["threads"].unshift("id" => id, "title" => words.squish.truncate_words(5, omission: "…"), "naming" => true) }
+      state = dean.submit(text:, attachments: params[:attachments])
+      Thread.new { Rails.application.executor.wrap { name_thread(id, words) } }
       state
     rescue
       main.update { |s| s["threads"].reject! { |t| t["id"] == id } }
