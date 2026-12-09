@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { latestPerFamily, MODEL_FAMILIES } from "../src/models.mjs";
+import { findModel, latestPerFamily, MODEL_FAMILIES } from "../src/models.mjs";
+import { defaultSettings, resolveDreamSelection } from "../src/settings-store.mjs";
 
 const m = (id, displayName) => ({ id, displayName });
 
@@ -21,4 +22,16 @@ test("Anthropic offers only the newest Opus, Sonnet, Fable and Haiku, as their a
     m("claude-opus-4-8", "Opus 4.8"), m("claude-sonnet-4-6", "Sonnet 4.6"),
   ];
   assert.deepEqual(latestPerFamily(listed, MODEL_FAMILIES.anthropic).map((x) => x.id), ["opus", "sonnet", "fable", "haiku"]);
+});
+
+test("a saved dreaming model finds the listed model of its family", () => {
+  const aliases = [
+    { id: "opus", displayName: "Opus 5.5", efforts: ["low", "medium", "high"] },
+    { id: "haiku", displayName: "Haiku 5.5", efforts: [] },
+  ];
+  assert.equal(findModel(aliases, "claude-opus-5-5").id, "opus");
+  assert.equal(findModel([m("claude-opus-5-5", "Opus 5.5")], "opus").id, "claude-opus-5-5");
+  assert.equal(findModel(aliases, "claude-sonnet-5-5"), null);
+  // The default (Opus 5.5, medium) resolves to the harness's alias.
+  assert.deepEqual(resolveDreamSelection(defaultSettings(), aliases), { provider: "anthropic", model: "opus", effort: "medium" });
 });

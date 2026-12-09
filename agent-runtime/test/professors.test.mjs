@@ -1,5 +1,6 @@
-// Course events wake the faculty/ course bot, whose turns (awake and dreaming)
-// run as ordinary course-professor runs: scoped MCP, course sandbox, saved session.
+// Course events wake the faculty/ course bot, whose turns run as ordinary
+// course-professor runs: scoped MCP, course sandbox, saved session. Memory upkeep
+// (daily dreams, compaction over the cap) runs on the dreaming model, fresh.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -51,12 +52,16 @@ const provider = (id) => ({
     return { installed: true, auth: { status: "signed_in" } };
   },
   async listModels() {
-    return [{ id: `${id}-model`, displayName: "Model", efforts: ["medium"], defaultEffort: "medium", isDefault: true }];
+    return [
+      { id: `${id}-model`, displayName: "Model", efforts: ["medium"], defaultEffort: "medium", isDefault: true },
+      // Listed but not enabled for the faculty: it may still dream.
+      { id: `${id}-dreamer`, displayName: "Dreamer", efforts: ["low", "medium", "high"], defaultEffort: "high", isDefault: false },
+    ];
   },
   async runTurn(run, opts) {
     const hit = failures.findIndex((matches) => matches(run, opts));
     if (hit >= 0) failures.splice(hit, 1);
-    calls.push({ lane: run.lane, label: run.label, ...opts });
+    calls.push({ lane: run.lane, label: run.label, provider: run.provider, ...opts });
     if (opts.prompt.includes("BLOCK")) await blocker.promise;
     if (hit >= 0) {
       // A turn that edited files before failing (Codex reports edits this way).
@@ -144,25 +149,98 @@ test("a course event wakes the professor in its scoped course run", async () => 
   assert.equal(sessions().anthropic, `sess-${calls.indexOf(turn) + 1}`, "the session is saved for the next turn");
 });
 
-test("each turn reads saved state fresh, and a finished module triggers a dream in the same lane", async () => {
+const backdate = (dir, days = 2) => {
+  const file = path.join(dir, ".dream-state.json");
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  const then = new Date(Date.now() - days * 86_400_000).toISOString();
+  if (state.lastDreamAt) state.lastDreamAt = then;
+  else state.since = then;
+  fs.writeFileSync(file, JSON.stringify(state));
+  // Memory written since then counts as a change worth dreaming over.
+};
+
+test("each turn reads saved state fresh, and a finished module only journals", async () => {
   const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
   const ahead = new Date(Date.now() + 40 * 86_400_000).toISOString();
   updateCourseMetadata(ws, { authoredThroughAt: ahead, weeklyAvailability: { sun: 3 }, weeklyHours: 3 });
   const saved = sessions().anthropic;
-  const start = calls.length;
-  const [turn] = await event("module.completed", "Finished Week 1");
+  const turns = await event("module.completed", "Finished Week 1");
+  const [turn] = turns;
   assert.match(turn.prompt, /Rolling buffer:\*\* buffer_healthy/);
   assert.match(turn.prompt, /3 hrs\/week \(sun 3h\)/);
+  assert.match(turn.prompt, /grep `memory\/`/);
   assert.equal(turn.sessionId, saved, "resumes the saved session");
+  assert.deepEqual(turns.map((t) => t.label), ["awake module.completed"], "dreams wait for the daily check");
+  assert.ok(fs.readdirSync(path.join(ws.courseDir, "students", "student-1", "journal")).some((f) => f.endsWith(".md")));
+});
 
-  await until(() => calls.slice(start).some((c) => c.label === "dream.class"), "the class dream");
+test("the daily dream runs on the dreaming model in a fresh session: courses first, then the Dean", async () => {
+  const saved = await api("/settings", { method: "PATCH", body: { dreaming: { provider: "openai", model: "openai-dreamer", effort: "medium" } } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.dreaming, { provider: "openai", model: "openai-dreamer", effort: "medium" });
+  assert.equal(saved.body.selection.provider, "anthropic", "the faculty keeps its own model");
+
+  const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
+  const deanDir = path.join(config.facultyRoot, "dean");
+  // The first check only starts each clock.
+  assert.deepEqual(await server.memoryKeeper.tick(), []);
+  assert.deepEqual(await server.memoryKeeper.tick(), [], "not due again within a day");
+  backdate(ws.courseDir);
+  backdate(deanDir);
+  fs.appendFileSync(path.join(deanDir, "MEMORY.md"), "\n- Prefers worked examples.\n");
+  const courseSession = sessions().anthropic;
+  const start = calls.length;
+
+  const results = await server.memoryKeeper.tick();
+  assert.deepEqual(results.map((r) => r.target), ["course-242", "dean"]);
+  const [course, dean] = calls.slice(start);
+  for (const turn of [course, dean]) {
+    assert.equal(turn.label, "Dreaming");
+    assert.equal(turn.provider, "openai");
+    assert.equal(turn.model, "openai-dreamer", "a listed model that is not enabled for the faculty");
+    assert.equal(turn.effort, "medium");
+    assert.equal(turn.sessionId, null, "a fresh session");
+  }
+  assert.equal(course.lane, "course-242:events");
+  assert.equal(course.mcpServer.env.OPENLMS_SCOPED_COURSE_ID, "242");
+  assert.match(course.prompt, /# Dream: MATH242/);
+  assert.match(course.prompt, /students\/student-1\/journal\/.+\.md/, "lists the new journals");
+  assert.equal(dean.lane, "office-hours:events");
+  assert.equal(dean.policy.workspace, deanDir);
+  assert.match(dean.prompt, /### MATH242 \(`course-242`\)\n<course_memory>\n# MATH242 — Calculus II — Working Memory/, "course indexes come inline");
+  assert.equal(sessions().anthropic, courseSession, "the course's saved session is untouched");
+
+  const journalDir = path.join(ws.courseDir, "students", "student-1", "journal");
+  assert.deepEqual(fs.readdirSync(journalDir).filter((f) => f.endsWith(".md")), [], "dreamed journals are archived");
+  assert.ok(fs.readdirSync(path.join(journalDir, "archive")).length >= 2);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(ws.courseDir, ".dream-state.json"), "utf8")).lastDreamAt);
+  assert.deepEqual(await server.memoryKeeper.tick(), [], "dreamed today");
+  await api("/settings", { method: "PATCH", body: { dreaming: { provider: "anthropic", model: "anthropic-dreamer", effort: "medium" } } });
+});
+
+test("a run that leaves MEMORY.md over the cap is followed by compaction, and nothing is lost", async () => {
+  const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
+  const long = Array.from({ length: 420 }, (_, i) => `- fact ${i + 1}`).join("\n");
+  fs.writeFileSync(ws.memoryPath, `# Index\n${long}\n`);
+  const turns = await event("student.message", "Remember everything");
+  await until(() => calls.some((c) => c.label === "Compacting memory"), "the compaction");
   await idle();
-  const turns = calls.slice(start);
-  assert.deepEqual(turns.map((t) => t.label), ["awake module.completed", "dream.student", "dream.class"]);
-  assert.ok(turns.every((t) => t.lane === "course-242:events" && t.mcpServer.env.OPENLMS_SCOPED_COURSE_ID === "242"));
-  assert.match(turns[1].prompt, /Read pending journals/);
-  const dreamState = JSON.parse(fs.readFileSync(path.join(ws.courseDir, ".dream-state.json"), "utf8"));
-  assert.ok(dreamState.students["student-1"].lastDreamAt, "real dream turns advance the watermark");
+  const compaction = calls.find((c) => c.label === "Compacting memory");
+  assert.ok(turns.length >= 1);
+  assert.equal(compaction.lane, "course-242:events");
+  assert.equal(compaction.model, "anthropic-dreamer");
+  assert.match(compaction.prompt, /`MEMORY\.md` is 422 lines/);
+
+  // The fake agent changed nothing, so the cap moved the tail into memory/_overflow/.
+  const index = fs.readFileSync(ws.memoryPath, "utf8");
+  assert.ok(index.split("\n").length <= 300);
+  const [overflow] = fs.readdirSync(path.join(ws.courseDir, "memory", "_overflow"));
+  assert.match(index, new RegExp(`memory/_overflow/${overflow.replace(".", "\\.")}`));
+  const moved = fs.readFileSync(path.join(ws.courseDir, "memory", "_overflow", overflow), "utf8");
+  assert.match(moved, /- fact 420\n/);
+  for (let i = 1; i <= 420; i += 1) {
+    assert.ok(index.includes(`- fact ${i}\n`) !== moved.includes(`- fact ${i}\n`), `fact ${i} is in exactly one place`);
+  }
 });
 
 test("a saved session that fails to resume is forgotten and the event runs again on a fresh one", async () => {

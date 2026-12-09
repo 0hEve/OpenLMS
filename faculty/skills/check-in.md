@@ -16,4 +16,4 @@ Use this playbook whenever the learner is chatting, asking how they are doing, c
 - **Consult course professors when subject-level insight matters:**
   - Use `faculty_coordinate({ bot: "course-<id>", mode: "consult", message: "..." })` to ask a course professor how the learner is progressing, what misconceptions remain, or whether to adjust difficulty/pacing.
   - Treat a professor's consultation reply as advice/information—synthesize it into one clear, encouraging answer for the learner.
-- **Keep memory current:** Record lasting cross-course observations (study preferences, life schedule constraints, recurring strengths) in `MEMORY.md` or `students/student-1.md`.
+- **Keep memory current:** Record lasting cross-course observations (study preferences, life schedule constraints, recurring strengths) in a `memory/` note linked from `MEMORY.md`, or in `students/student-1.md`.

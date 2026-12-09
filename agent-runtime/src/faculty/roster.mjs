@@ -54,7 +54,6 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
       ...(includeExcerpts
         ? {
             memory_excerpt: readExcerpt(path.join(ws.courseDir, "MEMORY.md")) || null,
-            class_memory_excerpt: readExcerpt(path.join(ws.courseDir, "class-memory.md")) || null,
           }
         : {}),
     };

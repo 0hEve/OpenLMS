@@ -75,11 +75,26 @@ event to continue a Codex thread or Claude session.
 
 `POST /faculty/courses/242/events {"type": "quiz.completed", "summary": "Scored 4/10 on integration by parts"}`
 wakes the professor of course 242 (a course the Dean opened with `faculty_open_course`). Its
-`faculty/` course bot writes the wake prompt (the event, course memory, dreamed mastery,
-weekly availability and rolling-buffer status), journals the event, and every few events
-consolidates memory ("dreaming"). Each of those turns is an ordinary course-professor run in lane
-`course-242`: the same sandbox, scoped MCP tools and saved session as work the Dean assigns.
-Only the admin token may send events; answers `202` once queued.
+`faculty/` course bot writes the wake prompt (the event, the course's `MEMORY.md` index,
+weekly availability and rolling-buffer status) and journals the event. The turn is an ordinary
+course-professor run in lane `course-242`: the same sandbox, scoped MCP tools and saved session as
+work the Dean assigns. Only the admin token may send events; answers `202` once queued.
+
+### Memory upkeep
+
+Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 300 lines) over a
+`memory/` tree of notes the agent organizes itself. The memory keeper looks after it:
+
+- **Dreaming.** Once an hour it checks each course, then the Dean. One whose memory or event
+  journals changed since its last dream, a day or more ago, dreams: it verifies its notes against the
+  evidence, merges duplicates, retires stale facts, reorganizes `memory/` and rewrites the index.
+  Course journals it folded in move to `journal/archive/`. The Dean's dream gets each course's index inline.
+- **Compaction.** When a faculty run leaves `MEMORY.md` over the cap, a compaction run moves detail
+  into notes. Whatever is still over moves to `memory/_overflow/`, never deleted; the next dream folds it back.
+
+Both run in fresh sessions on the dreaming model (`settings.dreaming`, set in Settings > AI
+Providers; default Claude Opus 5.5 at medium effort), holding the agent's lane, and commit a git
+snapshot of the faculty root.
 
 Events: `session`, `status`, `text.delta`, `reasoning.delta`, `message`, `reasoning`,
 `tool.started`, `tool.completed`, `files.changed`, `sandbox.denied`, `usage`, `error`,

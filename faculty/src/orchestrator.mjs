@@ -1,10 +1,5 @@
-import { DreamEngine, evaluateDreamTrigger } from "./dreaming.mjs";
-import {
-  appendStudentJournal,
-  enforceMemoryCap,
-  readWorkingMemoryBundle,
-  writeTranscript,
-} from "./memory.mjs";
+import { DreamEngine } from "./dreaming.mjs";
+import { appendStudentJournal, readWorkingMemoryBundle, writeTranscript } from "./memory.mjs";
 import { createProviderAdapter } from "./providers.mjs";
 import { PermissionBroker } from "./sandbox.mjs";
 import {
@@ -70,7 +65,7 @@ function actionDirective(eventType, bufferStatus) {
     case "module.completed":
     case "schedule.tick":
       return bufferStatus.needsAuthoring
-        ? `Rolling buffer is below target (${bufferStatus.reason}). Author and publish the next unit(s) through ${bufferStatus.targetThroughAt}, adapting to dreamed mastery and class memory and updating projected completion.`
+        ? `Rolling buffer is below target (${bufferStatus.reason}). Author and publish the next unit(s) through ${bufferStatus.targetThroughAt}, adapting to what \`memory/\` says about the learner's mastery and updating projected completion.`
         : "Rolling buffer is healthy. Check observed pace vs. weekly availability and update projected completion if needed.";
     case "student.message":
     case "annotation.created":
@@ -102,17 +97,9 @@ function buildWakePrompt(workspace, event, memoryBundle, bufferStatus) {
     "## Course Working Memory (`MEMORY.md`)",
     memoryBundle.courseMemory.trim(),
     "",
-    "Read `class-memory.md` and `resource-map.md` as needed.",
+    "Open the notes it links to, or grep `memory/`, for the detail this event needs. Read `resource-map.md` as needed.",
   ];
 
-  if (memoryBundle.studentMemory) {
-    lines.push(
-      "",
-      `## Dreamed Mastery (\`students/${memoryBundle.studentMemory.studentId}/dreamed/mastery.md\`)`,
-      memoryBundle.studentMemory.mastery.trim(),
-      `See \`students/${memoryBundle.studentMemory.studentId}/dreamed/pacing.md\` for pace.`,
-    );
-  }
   if (memoryBundle.deanStudentProfile) {
     lines.push("", "## Faculty Dean Context (Read-Only)", memoryBundle.deanStudentProfile.trim());
   }
@@ -130,8 +117,6 @@ export class CourseBot {
     provider,
     dreamEngine = new DreamEngine(),
     onApprovalRequest = null,
-    autoDream = true,
-    minJournalsForDream = 3,
   }) {
     this.workspace = workspace;
     this.botId = workspace.botId;
@@ -139,8 +124,6 @@ export class CourseBot {
     this.provider = provider;
     this.dreamEngine = dreamEngine;
     this.broker = new PermissionBroker(workspace.policy, { onApprovalRequest });
-    this.autoDream = autoDream;
-    this.minJournalsForDream = minJournalsForDream;
     this.studentSessions = new Map();
     this._tail = Promise.resolve();
     this.runCount = 0;
@@ -165,16 +148,14 @@ export class CourseBot {
       const studentId = event.studentId || Object.keys(this.workspace.students)[0] || "student-1";
       if (!this.workspace.students[studentId]) ensureStudentWorkspace(this.workspace, studentId);
 
+      // Memory upkeep: the host decides when (daily dreams, compaction over the cap).
       if (event.type === "dream.requested") {
-        const dreamResult = await this.dreamEngine.runCourseDream({
-          workspace: this.workspace,
-          provider: this.provider,
-          broker: this.broker,
-          studentIds: event.studentIds || [studentId],
-          force: true,
-          triggerEvent: "dream.requested",
-        });
+        const dreamResult = await this.dreamEngine.runCourseDream({ workspace: this.workspace, provider: this.provider, broker: this.broker });
         return { botId: this.botId, courseId: this.courseId, eventType: event.type, dreamResult };
+      }
+      if (event.type === "memory.compact") {
+        const compaction = await this.dreamEngine.runCompaction({ workspace: this.workspace, provider: this.provider, broker: this.broker });
+        return { botId: this.botId, courseId: this.courseId, eventType: event.type, compaction };
       }
 
       const journalEntry =
@@ -221,28 +202,7 @@ export class CourseBot {
         metadata: { studentId, provider: this.provider.name },
       });
 
-      if (!run.placeholder) enforceMemoryCap(this.workspace.memoryPath, this.workspace.policy);
-
-      let dreamResult = null;
-      if (this.autoDream) {
-        const trigger = evaluateDreamTrigger(this.workspace, studentId, {
-          minPendingJournals: this.minJournalsForDream,
-          eventType: event.type,
-        });
-        if (trigger.due) {
-          dreamResult = await this.dreamEngine.runCourseDream({
-            workspace: this.workspace,
-            provider: this.provider,
-            broker: this.broker,
-            studentIds: [studentId],
-            force: false,
-            triggerEvent: event.type,
-            minPendingJournals: this.minJournalsForDream,
-          });
-        }
-      }
-
-      return { botId: this.botId, courseId: this.courseId, eventType: event.type, journalEntry, bufferStatus, run, transcriptPath, dreamResult };
+      return { botId: this.botId, courseId: this.courseId, eventType: event.type, journalEntry, bufferStatus, run, transcriptPath };
     });
   }
 }
@@ -261,8 +221,6 @@ export class FacultyOrchestrator {
     onApprovalRequest = null,
     initGit = true,
     commitSnapshots = true,
-    autoDream = true,
-    minJournalsForDream = 3,
   } = {}) {
     this.facultyRootInfo = provisionFacultyRoot({ facultyRoot, openlmsHome, initGit });
     this.openlmsHome = openlmsHome;
@@ -271,8 +229,6 @@ export class FacultyOrchestrator {
     this.providerFactory = providerFactory;
     this.onApprovalRequest = onApprovalRequest;
     this.initGit = initGit;
-    this.autoDream = autoDream;
-    this.minJournalsForDream = minJournalsForDream;
     this.dreamEngine = new DreamEngine({ commitSnapshots });
     this.bots = new Map();
     this._deanTail = Promise.resolve();
@@ -301,8 +257,6 @@ export class FacultyOrchestrator {
       provider: this._createProvider(workspace.metadata.provider),
       dreamEngine: this.dreamEngine,
       onApprovalRequest: this.onApprovalRequest,
-      autoDream: this.autoDream,
-      minJournalsForDream: this.minJournalsForDream,
     });
     this.bots.set(workspace.courseId, bot);
     return bot;
@@ -333,17 +287,32 @@ export class FacultyOrchestrator {
     return bot.handleEvent(event);
   }
 
-  runDeanCrossCheck(studentId, { provider = null } = {}) {
-    const run = this._deanTail.then(async () =>
+  _deanTask(fn) {
+    const run = this._deanTail.then(fn);
+    this._deanTail = run.catch(() => {});
+    return run;
+  }
+
+  /** Dream over the Dean's memory, cross-checked against every registered course. */
+  runDeanDream({ provider = null } = {}) {
+    return this._deanTask(() =>
       this.dreamEngine.runDeanDream({
         facultyRootInfo: this.facultyRootInfo,
         courseWorkspaces: Array.from(this.bots.values()).map((b) => b.workspace),
-        studentId,
         provider: provider || this._createProvider(this.defaultProvider),
         onApprovalRequest: this.onApprovalRequest,
       }),
     );
-    this._deanTail = run.catch(() => {});
-    return run;
+  }
+
+  /** Bring the Dean's MEMORY.md back under its cap. */
+  runDeanCompaction({ provider = null } = {}) {
+    return this._deanTask(() =>
+      this.dreamEngine.runCompaction({
+        facultyRootInfo: this.facultyRootInfo,
+        provider: provider || this._createProvider(this.defaultProvider),
+        onApprovalRequest: this.onApprovalRequest,
+      }),
+    );
   }
 }

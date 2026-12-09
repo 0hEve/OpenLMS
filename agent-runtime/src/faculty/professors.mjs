@@ -1,13 +1,18 @@
 // The faculty/ course bots (PR #12), driven by this runtime. A bot turns a course
-// event into a wake prompt (event, memory, dreamed mastery, rolling buffer),
-// journals it, and consolidates memory ("dreaming") every few events. Each of
-// those turns runs here as an ordinary course-professor run: same lane, sandbox,
-// scoped MCP tools and saved session as the work the Dean assigns.
+// event into a wake prompt (event, memory index, rolling buffer) and journals it.
+// Each turn runs here as an ordinary course-professor run: same lane, sandbox,
+// scoped MCP tools and saved session as the work the Dean assigns. Memory upkeep
+// (dreams and compaction, for courses and the Dean) runs through the same bots on
+// the dreaming model, in fresh sessions; the memory keeper decides when.
 import {
   createProviderAdapter,
   FacultyOrchestrator,
+  listCourseWorkspaces,
   loadCourseWorkspace,
 } from "../../../faculty/src/index.mjs";
+
+// The Dean's main office-hours lane. Its memory upkeep holds it like a course event.
+export const DEAN_LANE = "office-hours";
 
 export class ProfessorError extends Error {
   constructor(status, message) {
@@ -34,21 +39,27 @@ export function createProfessors({ config, runs, startRun, log = () => {} }) {
   const savedSessions = (courseId) => load(courseId)?.metadata.sessions || {};
 
   async function executor({ phase, spec, policy, metadata }) {
-    // Dean dreams use a different sandbox; they do not run through course professors.
-    if (policy.role !== "course") throw new Error("Only course professors run through the agent runtime");
+    const memory = Boolean(metadata?.memory);
+    const dean = policy.role === "dean";
+    if (policy.role !== "course" && !dean) throw new Error(`Unsupported faculty role: ${policy.role}`);
+    if (dean && !memory) throw new Error("The Dean's live turns come from office hours, not the faculty bots");
+    const label = memory ? `${phase === "dream" ? "Dreaming" : "Compacting memory"}` : [phase, metadata?.eventType].filter(Boolean).join(" ");
     const start = () =>
       startRun({
-        agent: { kind: "course", courseId: policy.courseId, mode: "work" },
+        agent: dean ? { kind: "dean", mode: "work" } : { kind: "course", courseId: policy.courseId, mode: "work" },
         prompt: spec.prompt,
-        // The course's AGENTS.md (Claude does not load it from the workspace by itself).
+        // The workspace's AGENTS.md (Claude does not load it from the workspace by itself).
         systemPrompt: spec.systemPrompt,
-        label: [phase, metadata?.eventType].filter(Boolean).join(" "),
-        // The event holds the course lane (see dispatch); its turns run beside it.
-        lane: `course-${policy.courseId}:events`,
+        label,
+        // The caller holds the lane (see dispatch and memoryTask); its turns run beside it.
+        lane: dean ? `${DEAN_LANE}:events` : `course-${policy.courseId}:events`,
+        memory,
       });
-    const before = savedSessions(policy.courseId);
+    const before = dean ? {} : savedSessions(policy.courseId);
     let run = await start();
     await settled(run);
+    // Memory runs start fresh and save no session, so there is nothing to retry.
+    if (dean || memory) return { status: run.status, error: run.error, output: run.result || "", sessionId: null };
     // A saved session that no longer resumes fails the turn before it does anything, and is
     // forgotten (network.mjs). Run the event once more on a fresh session so it is not lost.
     const didWork = run.events.some((e) => WORK_EVENTS.has(e.type));
@@ -88,7 +99,49 @@ export function createProfessors({ config, runs, startRun, log = () => {} }) {
     return faculty().registerCourse({ courseId });
   }
 
+  /** Every provisioned course, registered as a bot (the Dean dream reads all of them). */
+  function allBots() {
+    return listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome })
+      .map((c) => {
+        try {
+          return bot(c.courseId);
+        } catch (error) {
+          log(`[professors] course ${c.courseId}: ${error.message}`);
+          return null;
+        }
+      })
+      .filter(Boolean);
+  }
+
+  /**
+   * Run one memory task ("dream" or "compact") for a course or the Dean, holding
+   * its lane so no other turn edits the same memory meanwhile. Resolves with the
+   * faculty result.
+   */
+  function memoryTask({ kind, courseId = null }, task) {
+    if (kind === "dean") {
+      return runs.hold(DEAN_LANE, async () => {
+        for (const b of allBots()) {
+          const fresh = load(b.courseId);
+          if (fresh) b.workspace = fresh;
+        }
+        return task === "dream" ? faculty().runDeanDream() : faculty().runDeanCompaction();
+      });
+    }
+    const b = bot(String(courseId));
+    if (!b) return Promise.reject(new ProfessorError(404, `course ${courseId} has no professor yet`));
+    return runs.hold(b.botId, async () => {
+      const fresh = load(b.courseId);
+      if (!fresh) throw new Error("the course workspace is gone");
+      b.workspace = fresh;
+      return b.handleEvent({ type: task === "dream" ? "dream.requested" : "memory.compact" });
+    });
+  }
+
   return {
+    memoryTask,
+    listCourses: () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome }),
+    load,
     /** Wake a course's professor with an event (submission, finished quiz, module progress...). */
     dispatch(courseId, body) {
       if (!/^[1-9]\d*$/.test(String(courseId))) throw new ProfessorError(422, "course id must be a Canvas course ID");

@@ -4,8 +4,11 @@ import path from "node:path";
 import { assertPathAccess } from "./sandbox.mjs";
 import { ensureStudentWorkspace, sanitizeId, slugify } from "./workspace.mjs";
 
-export const MAX_MEMORY_LINES = 150;
-export const MAX_MEMORY_BYTES = 25 * 1024;
+// MEMORY.md is the master index every run loads. Details live in `memory/`
+// notes below it; compaction keeps the index under these caps.
+export const MAX_MEMORY_LINES = 300;
+export const MAX_MEMORY_BYTES = 48 * 1024;
+export const MEMORY_DIRNAME = "memory";
 
 function fileStamp(date = new Date()) {
   return date.toISOString().replace(/[:.]/g, "-");
@@ -87,49 +90,104 @@ export function listStudentJournals(workspace, studentId) {
   return entries.sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.fileName.localeCompare(b.fileName));
 }
 
+/** Size of a MEMORY.md index and whether it is over the caps. */
+export function memoryStatus(filePath, { maxLines = MAX_MEMORY_LINES, maxBytes = MAX_MEMORY_BYTES } = {}) {
+  if (!filePath || !fs.existsSync(filePath)) return { exists: false, lineCount: 0, byteLength: 0, over: false };
+  const text = fs.readFileSync(filePath, "utf8");
+  const lineCount = text.split("\n").length;
+  const byteLength = Buffer.byteLength(text, "utf8");
+  return { exists: true, lineCount, byteLength, over: lineCount > maxLines || byteLength > maxBytes };
+}
+
+/**
+ * Last-resort cap for MEMORY.md, used only when compaction did not bring it
+ * under the caps. Nothing is deleted: the tail moves into
+ * `memory/_overflow/<stamp>.md` and the index keeps a pointer to it, so the
+ * next dream can fold it back in.
+ */
 export function enforceMemoryCap(filePath, policy, { maxLines = MAX_MEMORY_LINES, maxBytes = MAX_MEMORY_BYTES } = {}) {
   assertPathAccess(policy, filePath, "write");
-  if (!fs.existsSync(filePath)) return { trimmed: false, lineCount: 0, byteLength: 0 };
+  const status = memoryStatus(filePath, { maxLines, maxBytes });
+  if (!status.over) return { trimmed: false, lineCount: status.lineCount, byteLength: status.byteLength, overflowPath: null };
 
-  let next = fs.readFileSync(filePath, "utf8");
-  let trimmed = false;
-  const lines = next.split("\n");
+  const relOverflow = path.posix.join(MEMORY_DIRNAME, "_overflow", `${fileStamp()}.md`);
+  const overflowPath = path.join(path.dirname(filePath), relOverflow);
+  assertPathAccess(policy, overflowPath, "write");
+  const pointer = `- Overflow moved to \`${relOverflow}\` by the memory cap; fold it into notes at the next dream.`;
 
-  if (lines.length > maxLines) {
-    next = [
-      ...lines.slice(0, maxLines - 2),
-      "",
-      `<!-- Trimmed to ${maxLines} lines by OpenLMS Memory Cap; consolidate details into linked memory files -->`,
-    ].join("\n");
-    trimmed = true;
+  const lines = fs.readFileSync(filePath, "utf8").split("\n");
+  // Keep whole lines that fit both caps, leaving room for the pointer.
+  const budget = maxBytes - Buffer.byteLength(`\n\n${pointer}\n`, "utf8");
+  let keep = 0;
+  let bytes = 0;
+  while (keep < Math.min(lines.length, maxLines - 3)) {
+    const next = bytes + Buffer.byteLength(`${lines[keep]}\n`, "utf8");
+    if (next > budget) break;
+    bytes = next;
+    keep += 1;
   }
 
-  if (Buffer.byteLength(next, "utf8") > maxBytes) {
-    const notice = "\n<!-- Trimmed to byte cap by OpenLMS Memory Cap; move details into linked memory files -->\n";
-    const budget = Math.max(0, maxBytes - Buffer.byteLength(notice, "utf8"));
-    let sliced = Buffer.from(next, "utf8").subarray(0, budget).toString("utf8");
-    const cut = sliced.lastIndexOf("\n");
-    if (cut > 0) sliced = sliced.slice(0, cut);
-    next = sliced + notice;
-    trimmed = true;
-  }
+  ensureDirFor(overflowPath);
+  fs.writeFileSync(overflowPath, `# MEMORY.md overflow (${new Date().toISOString()})\n\n${lines.slice(keep).join("\n")}\n`, { flag: "wx" });
+  const next = `${lines.slice(0, keep).join("\n").replace(/\s+$/, "")}\n\n${pointer}\n`;
+  fs.writeFileSync(filePath, next, "utf8");
+  return { trimmed: true, lineCount: next.split("\n").length, byteLength: Buffer.byteLength(next, "utf8"), overflowPath };
+}
 
-  if (trimmed) fs.writeFileSync(filePath, next, "utf8");
-  return { trimmed, lineCount: next.split("\n").length, byteLength: Buffer.byteLength(next, "utf8") };
+function ensureDirFor(filePath) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+}
+
+/**
+ * Move journals a dream has consolidated into `journal/archive/`. They stay
+ * greppable as evidence but are no longer pending.
+ */
+export function archiveStudentJournals(workspace, journals) {
+  let archived = 0;
+  for (const journal of journals) {
+    if (!fs.existsSync(journal.filePath)) continue;
+    const target = path.join(path.dirname(journal.filePath), "archive", path.basename(journal.filePath));
+    assertPathAccess(workspace.policy, journal.filePath, "write");
+    assertPathAccess(workspace.policy, target, "write");
+    ensureDirFor(target);
+    fs.renameSync(journal.filePath, target);
+    archived += 1;
+  }
+  return archived;
+}
+
+/** Newest modification time among memory files under `dir` (MEMORY.md, `memory/`, and `extra`). */
+export function latestMemoryChange(dir, extra = []) {
+  let latest = 0;
+  const visit = (target, depth = 0) => {
+    let stat;
+    try {
+      stat = fs.lstatSync(target);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      if (depth > 8) return;
+      for (const entry of fs.readdirSync(target)) if (!entry.startsWith(".")) visit(path.join(target, entry), depth + 1);
+      return;
+    }
+    if (stat.isFile() && target.endsWith(".md")) latest = Math.max(latest, stat.mtimeMs);
+  };
+  for (const target of [path.join(dir, "MEMORY.md"), path.join(dir, MEMORY_DIRNAME), ...extra]) visit(target);
+  return latest;
 }
 
 export function readWorkingMemoryBundle(workspace, studentId = null) {
   const courseMemory = readIfExists(workspace.memoryPath, workspace.policy);
-  let studentMemory = null;
   let deanStudentProfile = "";
 
   if (studentId) {
     const sid = sanitizeId(studentId, "studentId");
-    const student = workspace.students?.[sid] || ensureStudentWorkspace(workspace, sid);
-    studentMemory = { studentId: sid, mastery: readIfExists(student.masteryPath, workspace.policy) };
+    if (!workspace.students?.[sid]) ensureStudentWorkspace(workspace, sid);
     deanStudentProfile = readIfExists(path.join(workspace.deanDir, "students", `${sid}.md`), workspace.policy);
   }
-  return { courseMemory, deanStudentProfile, studentMemory };
+  return { courseMemory, deanStudentProfile };
 }
 
 export function writeTranscript(workspace, { runId = "run", trigger = "manual", prompt = "", response = "", metadata = {} } = {}) {

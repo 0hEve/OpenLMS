@@ -40,3 +40,17 @@ export function latestPerFamily(models, families) {
   const keep = new Set(best.values());
   return models.filter((model) => keep.has(model));
 }
+
+/**
+ * The listed model for `id`: the same id, else the listed model of its family.
+ * A saved "claude-opus-5-5" still finds the harness's "opus" alias (and the
+ * other way round), since each provider lists one model per family.
+ */
+export function findModel(models, id) {
+  if (!id || !Array.isArray(models)) return null;
+  const exact = models.find((m) => m.id === id);
+  if (exact) return exact;
+  const families = Object.values(MODEL_FAMILIES).flat();
+  const family = familyOf({ id }, families);
+  return family ? models.find((m) => familyOf(m, families) === family) || null : null;
+}

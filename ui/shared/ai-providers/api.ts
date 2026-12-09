@@ -111,3 +111,7 @@ export function saveEnabledModels(provider: ProviderId, enabledModels: string[])
 export function saveSelection(selection: Partial<Selection>) {
   return call<AgentSettings>({path: '/settings', method: 'PATCH', body: {selection}})
 }
+
+export function saveDreaming(dreaming: Selection) {
+  return call<AgentSettings>({path: '/settings', method: 'PATCH', body: {dreaming}})
+}

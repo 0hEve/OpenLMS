@@ -11,7 +11,6 @@ import {
   CodexAppServerProviderAdapter,
   DEFAULT_SKILLS_ROOT,
   FacultyOrchestrator,
-  MAX_MEMORY_LINES,
   MockProviderAdapter,
   PermissionBroker,
   SandboxViolationError,
@@ -19,7 +18,9 @@ import {
   assertPathAccess,
   enforceMemoryCap,
   evaluateBufferStatus,
-  evaluateDreamTrigger,
+  evaluateCourseDreamDue,
+  evaluateDeanDreamDue,
+  memoryStatus,
   evaluatePathAccess,
   listCourseWorkspaces,
   listDepartments,
@@ -78,18 +79,15 @@ test("provisions shared AGENTS.md course workspace with host-owned state, weekly
   assert.equal(ws.metadata.projectedCompletionAt, "2027-06-15T00:00:00Z");
   assert.equal("deadlineAt" in ws.metadata, false);
 
-  // Hierarchical student -> class -> dean structure + read-only mounts + central library access.
-  for (const rel of [
-    "MEMORY.md",
-    "class-memory.md",
-    "resource-map.md",
-    "students/kevin/journal",
-    "students/kevin/dreamed/mastery.md",
-    "students/kevin/dreamed/pacing.md",
-  ]) {
-    assert.ok(fs.existsSync(path.join(ws.courseDir, rel)));
+  // A master MEMORY.md index over a memory/ tree the agent organizes, an event inbox, read-only mounts.
+  for (const rel of ["MEMORY.md", "memory", "resource-map.md", "students/kevin/journal"]) {
+    assert.ok(fs.existsSync(path.join(ws.courseDir, rel)), rel);
   }
+  assert.ok(!fs.existsSync(path.join(ws.courseDir, "class-memory.md")));
+  assert.ok(!fs.existsSync(path.join(ws.courseDir, "students/kevin/dreamed")));
+  assert.match(fs.readFileSync(path.join(ws.courseDir, "AGENTS.md"), "utf8"), /`MEMORY\.md` is the master index[\s\S]*under 300 lines[\s\S]*`memory\/` holds the notes/);
   assert.ok(fs.existsSync(path.join(ws.deanDir, "MEMORY.md")));
+  assert.ok(fs.existsSync(path.join(ws.deanDir, "memory")));
   assert.ok(fs.existsSync(path.join(ws.deanDir, "students", "kevin.md")));
   assert.equal(fs.readFileSync(path.join(ws.mountedSources[0].linkPath, "lecture1.txt"), "utf8"), "Integration by parts");
   assert.equal(evaluatePathAccess(ws.policy, path.join(libraryDir, "ocw-1806.txt"), "read").allowed, true);
@@ -197,47 +195,134 @@ test("single-source artifact policy prevents redundant Markdown syllabus copies"
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("three-stage Student -> Class -> Dean dreaming consolidates memory, enforces MEMORY.md cap, and commits git snapshots", async () => {
+test("dreams consolidate course then Dean memory once a day, archive journals, and commit snapshots", async () => {
   const tmp = makeTempDir();
   const facultyRoot = path.join(tmp, "faculty");
-  const phases = [];
+  const turns = [];
 
   const orchestrator = new FacultyOrchestrator({
     facultyRoot,
     openlmsHome: tmp,
-    autoDream: true,
-    minJournalsForDream: 2,
     providerFactory: () =>
       new MockProviderAdapter({
-        handler: async ({ phase, workspace }) => {
-          phases.push(`${workspace.botId}:${phase}`);
-          if (phase === "dream.student") {
-            fs.writeFileSync(workspace.memoryPath, Array.from({ length: 200 }, (_, i) => `- line ${i + 1}`).join("\n"), "utf8");
+        handler: async ({ phase, workspace, prompt, metadata }) => {
+          turns.push({ bot: workspace.botId, phase, prompt, metadata });
+          if (phase === "dream" && workspace.courseId) {
+            fs.mkdirSync(path.join(workspace.courseDir, "memory", "learner"), { recursive: true });
+            fs.writeFileSync(path.join(workspace.courseDir, "memory", "learner", "gaps.md"), "---\nupdated: today\n---\n- Sign errors in integration by parts\n");
+            fs.writeFileSync(workspace.memoryPath, "# Index\n- [Gaps](memory/learner/gaps.md)\n");
           }
           return { output: `handled ${phase}` };
         },
       }),
   });
+  const bot = orchestrator.registerCourse({ courseId: "242", courseCode: "MATH242", title: "Calculus II", studentIds: ["kevin"], weeklyHours: 8 });
+  const ws = bot.workspace;
+  const root = orchestrator.facultyRootInfo;
 
-  orchestrator.registerCourse({ courseId: "242", courseCode: "MATH242", title: "Calculus II", studentIds: ["kevin"], weeklyHours: 8 });
+  // Events only journal; no dream runs on the event path.
+  await orchestrator.dispatchEvent({ courseId: "242", studentId: "kevin", type: "quiz.completed", title: "Quiz 1" });
+  await orchestrator.dispatchEvent({ courseId: "242", studentId: "kevin", type: "submission.submitted", title: "HW 1" });
+  assert.deepEqual(turns.map((t) => t.phase), ["awake", "awake"]);
+  assert.doesNotMatch(turns[0].prompt, /dreamed/);
 
-  const first = await orchestrator.dispatchEvent({ courseId: "242", studentId: "kevin", type: "quiz.completed", title: "Quiz 1" });
-  assert.equal(first.dreamResult, null);
+  // Daily: the first check starts the clock; a day later, changes make it due.
+  const day0 = new Date();
+  assert.equal(evaluateCourseDreamDue(ws, { now: day0 }).reason, "clock_started");
+  assert.equal(evaluateCourseDreamDue(ws, { now: day0 }).reason, "dreamed_recently");
+  const later = new Date(day0.getTime() + 25 * 3600000);
+  for (const f of fs.readdirSync(path.join(ws.courseDir, "students/kevin/journal"))) {
+    fs.utimesSync(path.join(ws.courseDir, "students/kevin/journal", f), later, later);
+  }
+  const due = evaluateCourseDreamDue(ws, { now: new Date(later.getTime() + 1000) });
+  assert.equal(due.due, true);
+  assert.equal(due.pendingCount, 2);
 
-  const second = await orchestrator.dispatchEvent({ courseId: "242", studentId: "kevin", type: "submission.submitted", title: "HW 1" });
-  assert.equal(second.dreamResult.stage1[0].consolidatedJournals, 2);
-  assert.equal(second.dreamResult.stage2.skipped, false);
-  assert.equal(second.dreamResult.memoryCap.trimmed, true);
-  assert.ok(second.dreamResult.memoryCap.lineCount <= MAX_MEMORY_LINES);
+  const dream = await orchestrator.dispatchEvent({ courseId: "242", type: "dream.requested" });
+  assert.equal(dream.dreamResult.consolidatedJournals, 2);
+  const dreamTurn = turns.at(-1);
+  assert.equal(dreamTurn.metadata.memory, true);
+  assert.match(dreamTurn.prompt, /New event journals since the last dream[\s\S]*students\/kevin\/journal\/.+quiz-completed/);
+  assert.match(dreamTurn.prompt, /`class-memory\.md` or `students\/\*\/dreamed\/` exist \(older layout\)/);
+  assert.equal(evaluateCourseDreamDue(ws).pendingCount, 0, "journals are archived");
+  assert.equal(fs.readdirSync(path.join(ws.courseDir, "students/kevin/journal/archive")).length, 2);
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(Date.now() + 3600000) }).reason, "dreamed_recently");
+  assert.equal(evaluateCourseDreamDue(ws, { now: new Date(Date.now() + 49 * 3600000) }).reason, "no_changes", "no dream without changes");
 
-  const deanRes = await orchestrator.runDeanCrossCheck("kevin");
+  // The Dean dream sees each course's index inline (it cannot open course folders).
+  assert.equal(evaluateDeanDreamDue(root).reason, "clock_started");
+  const deanRes = await orchestrator.runDeanDream();
   assert.deepEqual(deanRes.courseIds, ["242"]);
-  assert.ok(phases.includes("course-242:dream.student"));
-  assert.ok(phases.includes("course-242:dream.class"));
-  assert.ok(phases.includes("faculty-dean:dream.dean"));
+  const deanTurn = turns.at(-1);
+  assert.equal(deanTurn.bot, "faculty-dean");
+  assert.match(deanTurn.prompt, /### MATH242 \(`course-242`\)\n<course_memory>\n# Index\n- \[Gaps\]\(memory\/learner\/gaps\.md\)/);
 
-  const log = execFileSync("git", ["log", "--oneline"], { cwd: facultyRoot, encoding: "utf8" }).trim();
-  assert.ok(log.split("\n").length >= 2);
+  const log = execFileSync("git", ["log", "--oneline"], { cwd: facultyRoot, encoding: "utf8" });
+  assert.match(log, /dream\(course-242\): consolidate memory/);
+  assert.match(log, /dream\(dean\): consolidate memory across 1 course/);
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("compaction brings MEMORY.md under 300 lines; the cap spills what is left without losing it", async () => {
+  const tmp = makeTempDir();
+  const orchestrator = new FacultyOrchestrator({
+    facultyRoot: path.join(tmp, "faculty"),
+    openlmsHome: tmp,
+    initGit: false,
+    commitSnapshots: false,
+    providerFactory: () =>
+      new MockProviderAdapter({
+        handler: async ({ phase, workspace }) => {
+          // A partial compaction: moves 100 lines into a note, still over the cap.
+          if (phase === "compact" && workspace.courseId) {
+            const lines = fs.readFileSync(workspace.memoryPath, "utf8").split("\n");
+            fs.mkdirSync(path.join(workspace.courseDir, "memory"), { recursive: true });
+            fs.writeFileSync(path.join(workspace.courseDir, "memory", "old.md"), lines.slice(1, 101).join("\n"));
+            fs.writeFileSync(workspace.memoryPath, [lines[0], "- [Old](memory/old.md)", ...lines.slice(101)].join("\n"));
+          }
+          return { output: "ok" };
+        },
+      }),
+  });
+  const ws = orchestrator.registerCourse({ courseId: "9", title: "Topology" }).workspace;
+  fs.writeFileSync(ws.memoryPath, ["# Index", ...Array.from({ length: 499 }, (_, i) => `- fact ${i + 1}`)].join("\n"));
+  assert.equal(memoryStatus(ws.memoryPath).lineCount, 500);
+
+  const { compaction } = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
+  assert.equal(compaction.compacted, true);
+  assert.equal(compaction.before.lineCount, 500);
+  assert.ok(compaction.memoryCap.trimmed, "the cap caught what compaction left over");
+  assert.ok(compaction.after.lineCount <= 300);
+  const overflow = fs.readFileSync(compaction.memoryCap.overflowPath, "utf8");
+  const index = fs.readFileSync(ws.memoryPath, "utf8");
+  const note = fs.readFileSync(path.join(ws.courseDir, "memory", "old.md"), "utf8");
+  for (let i = 1; i <= 499; i += 1) {
+    const line = `- fact ${i}`;
+    const places = [index, note, overflow].filter((t) => t.split("\n").includes(line)).length;
+    assert.equal(places, 1, `${line} kept exactly once`);
+  }
+  // Under the cap: nothing to do.
+  const again = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
+  assert.equal(again.compaction.compacted, false);
+
+  // A failed compaction run (signed out) still leaves the index under the cap.
+  const bot = orchestrator.getBot("9");
+  const kept = bot.provider;
+  bot.provider = createProviderAdapter("runtime", { executor: async () => ({ status: "failed", error: "signed out" }) });
+  fs.writeFileSync(ws.memoryPath, Array.from({ length: 350 }, (_, i) => `- again ${i}`).join("\n"));
+  const failed = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
+  assert.equal(failed.compaction.compacted, false);
+  assert.match(failed.compaction.error, /signed out/);
+  assert.ok(failed.compaction.after.lineCount <= 300);
+  bot.provider = kept;
+
+  // The Dean's index compacts the same way.
+  const deanMemory = path.join(orchestrator.facultyRootInfo.deanDir, "MEMORY.md");
+  fs.writeFileSync(deanMemory, Array.from({ length: 320 }, (_, i) => `- d${i}`).join("\n"));
+  const dean = await orchestrator.runDeanCompaction();
+  assert.equal(dean.compacted, true);
+  assert.ok(memoryStatus(deanMemory).lineCount <= 300);
 
   fs.rmSync(tmp, { recursive: true, force: true });
 });
@@ -251,7 +336,6 @@ test("separate course bots run concurrently while intra-course events serialize 
   const orchestrator = new FacultyOrchestrator({
     facultyRoot: path.join(tmp, "faculty"),
     openlmsHome: tmp,
-    autoDream: false,
     initGit: false,
     commitSnapshots: false,
     providerFactory: () =>
@@ -290,7 +374,6 @@ test("runtime provider turns go through the host's executor and fail loudly", as
     facultyRoot: path.join(tmp, "faculty"),
     openlmsHome: tmp,
     defaultProvider: "runtime",
-    autoDream: false,
     initGit: false,
     commitSnapshots: false,
     providerFactory: (name) =>
@@ -384,28 +467,24 @@ test("Claude and Codex share AGENTS.md, CLI preserves availability/mounts, and p
   assert.equal(reloaded.metadata.bufferDays, 21);
   assert.equal(reloaded.mountedSources.length, 1);
 
-  // Placeholder dreaming leaves journals pending; real dreaming consolidates and late-imported journals stay pending.
+  // A placeholder dream (no executor) read nothing, so journals stay pending.
   const orch = new FacultyOrchestrator({
     facultyRoot: path.join(tmp, "placeholder-faculty"),
     openlmsHome: tmp,
-    autoDream: true,
-    minJournalsForDream: 2,
     initGit: false,
     commitSnapshots: false,
   });
   const pBot = orch.registerCourse({ courseId: "777", title: "Real Analysis", studentIds: ["kevin"] });
   await orch.dispatchEvent({ courseId: "777", studentId: "kevin", type: "quiz.completed" });
-  const second = await orch.dispatchEvent({ courseId: "777", studentId: "kevin", type: "submission.submitted" });
-  assert.equal(second.dreamResult.stage1[0].placeholder, true);
-  assert.equal(second.dreamResult.stage1[0].watermarkAdvanced, false);
-  assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin", { minPendingJournals: 2 }).pendingCount, 2);
-
+  const placeholder = await orch.dispatchEvent({ courseId: "777", type: "dream.requested" });
+  assert.equal(placeholder.dreamResult.placeholder, true);
+  assert.equal(evaluateCourseDreamDue(pBot.workspace).pendingCount, 1);
   pBot.provider = new MockProviderAdapter();
   const completed = await orch.dispatchEvent({ courseId: "777", type: "dream.requested" });
-  assert.equal(completed.dreamResult.stage1[0].consolidatedJournals, 2);
-  assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin").pendingCount, 0);
+  assert.equal(completed.dreamResult.consolidatedJournals, 1);
+  assert.equal(evaluateCourseDreamDue(pBot.workspace).pendingCount, 0);
   appendStudentJournal(pBot.workspace, "kevin", { title: "Late import", timestamp: new Date(0) });
-  assert.equal(evaluateDreamTrigger(pBot.workspace, "kevin").pendingCount, 1);
+  assert.equal(evaluateCourseDreamDue(pBot.workspace).pendingCount, 1, "a late-imported journal is still new");
 
   assert.throws(() => enforceMemoryCap(path.join(tmp, "outside.md"), ws.policy), SandboxViolationError);
 

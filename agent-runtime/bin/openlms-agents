@@ -23,6 +23,8 @@ const server = createAgentServer({ config, token, providers, settings, runs, log
 
 server.listen(config.port, config.host, () => {
   log(`[openlms-agents] listening on http://${config.host}:${config.port} (token: ${config.tokenFile})`);
+  // Daily dreams over the Dean's and each course's memory.
+  server.memoryKeeper.start();
 });
 
 let stopping = false;
@@ -30,6 +32,7 @@ async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   log(`[openlms-agents] ${signal}: stopping`);
+  server.memoryKeeper.stop();
   server.close();
   await Promise.allSettled(Object.values(providers).map((p) => p.dispose()));
   process.exit(0);

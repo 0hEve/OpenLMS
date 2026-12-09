@@ -138,10 +138,24 @@ describe AgentProvidersController do
       )
     end
 
+    it "saves the dreaming model" do
+      allow(runtime).to receive(:patch).and_return({ "dreaming" => {} })
+      patch :update_settings,
+            params: { dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", extra: "x" } },
+            format: :json
+      expect(response).to be_successful
+      expect(runtime).to have_received(:patch).with(
+        "/settings",
+        { dreaming: { "provider" => "anthropic", "model" => "claude-opus-5-5", "effort" => "medium" } }
+      )
+    end
+
     it "rejects an unknown provider or effort" do
       patch :update_settings, params: { selection: { provider: "mistral" } }, format: :json
       expect(response).to have_http_status(:unprocessable_content)
       patch :update_settings, params: { selection: { provider: "openai", effort: "turbo" } }, format: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      patch :update_settings, params: { dreaming: { provider: "mistral" } }, format: :json
       expect(response).to have_http_status(:unprocessable_content)
     end
   end

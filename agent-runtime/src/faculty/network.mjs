@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  enforceMemoryCap,
   formatSkillsIndex,
   listFacultySkills,
   loadCourseWorkspace,
@@ -45,6 +44,16 @@ export class FacultyNetwork {
     this.log = log;
     this.ledger = new AssignmentLedger({ file: config.assignmentsFile, log });
     this.runTokens = new Map();
+    // Set by the server: told after each faculty run that may have written memory.
+    this.onMemoryTouched = null;
+  }
+
+  memoryTouched(target) {
+    try {
+      this.onMemoryTouched?.(target);
+    } catch (error) {
+      this.log(`[faculty] memory check failed: ${error.message}`);
+    }
   }
 
   mintRunToken(ctx) {
@@ -107,7 +116,7 @@ export class FacultyNetwork {
     }
   }
 
-  prepareAgentRun(agentSpec, { materials = [], extraSystemPrompt = "", label = null, lane = null, sessionId = null, providerId = null } = {}) {
+  prepareAgentRun(agentSpec, { materials = [], extraSystemPrompt = "", label = null, lane = null, sessionId = null, providerId = null, memory = false } = {}) {
     const root = provisionFacultyRoot({ facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome, initGit: true });
     const isConsult = agentSpec.mode === "consult";
 
@@ -135,14 +144,10 @@ export class FacultyNetwork {
         pool: isConsult ? "consult" : "work",
         label: label || (isConsult ? "dean consultation" : "office hours"),
         systemPrompt: facultyInstructions(policy, extraSystemPrompt, { role, skillsIndex, botLabel: "Dean of Faculty" }),
-        sessionId: isConsult ? null : sessionId,
+        sessionId: isConsult || memory ? null : sessionId,
         scopedCourseId: null,
         onFinish: () => {
-          if (!isConsult) {
-            try {
-              enforceMemoryCap(path.join(root.deanDir, "MEMORY.md"), root.deanPolicy);
-            } catch {}
-          }
+          if (!isConsult && !memory) this.memoryTouched({ kind: "dean" });
         },
       };
     }
@@ -185,7 +190,7 @@ export class FacultyNetwork {
       // ahead of it in the lane may save a new one or forget a broken one.
       let resumeSession = null;
       const resolveSession = () => {
-        if (isConsult) return null;
+        if (isConsult || memory) return null;
         if (sessionId) return (resumeSession = sessionId);
         const latest = providerId
           ? loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome })
@@ -206,10 +211,9 @@ export class FacultyNetwork {
         resolveSession,
         scopedCourseId: ws.courseId,
         onFinish: (run) => {
-          if (isConsult) return;
-          try {
-            enforceMemoryCap(ws.memoryPath, ws.policy);
-          } catch {}
+          // Memory runs leave the course's saved session alone.
+          if (isConsult || memory) return;
+          this.memoryTouched({ kind: "course", courseId: ws.courseId });
           // A saved session that fails to resume would fail every later turn: forget it.
           const forget = run.status === "failed" && resumeSession && run.provider;
           if (forget || (run.sessionId && run.provider)) {

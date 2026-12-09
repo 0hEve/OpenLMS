@@ -6,8 +6,9 @@ import http from "node:http";
 
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
-import { effectiveEnabledModels, PROVIDER_IDS, resolveSelection } from "./settings-store.mjs";
+import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
+import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
 import { CoordinationError } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
@@ -76,6 +77,8 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
     log,
   });
   const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), log });
+  const memoryKeeper = createMemoryKeeper({ config, runs, professors, log });
+  network.onMemoryTouched = (target) => memoryKeeper.afterRun(target);
 
   function provider(id) {
     const found = providers[id];
@@ -124,10 +127,12 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
   async function startRun(body) {
     if (typeof body.prompt !== "string" || !body.prompt.trim()) throw new HttpError(422, "prompt is required");
     const current = settings.read();
-    const p = provider(body.provider || current.selection.provider);
+    // Dreams and compaction (memory upkeep) run on the dreaming model, in a fresh session.
+    const memory = body.memory === true;
+    const p = provider(memory ? current.dreaming.provider : body.provider || current.selection.provider);
     // The model list lets the run honour Settings; without it (signed out) the selection stands.
     const models = await p.listModels().catch(() => null);
-    const selection = resolveSelection(current, body, models);
+    const selection = memory ? resolveDreamSelection(current, models) : resolveSelection(current, body, models);
 
     let policy;
     let systemPrompt;
@@ -151,6 +156,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
           lane: typeof body.lane === "string" ? body.lane.slice(0, 120) : null,
           sessionId,
           providerId: p.id,
+          memory,
         });
       } catch (error) {
         if (error instanceof SandboxError || error instanceof CoordinationError) {
@@ -481,5 +487,6 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
       else res.end();
     });
   });
+  server.memoryKeeper = memoryKeeper;
   return server;
 }
