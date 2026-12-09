@@ -18,11 +18,12 @@
 
 // LaTeX maths rendered locally with KaTeX (bundled fonts, no CDN).
 
+// @ts-expect-error katex ships no types
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import {hasMath, type MathPart, splitMath} from './split'
 
-export {splitMath, hasMath, type MathPart, type Segment} from './split'
+export {splitMath, type MathPart} from './split'
 
 // KaTeX escapes the source and, with trust off, refuses \href, \url and raw
 // HTML, so its output is safe to insert. Bad LaTeX shows as red source text.
@@ -56,37 +57,21 @@ export function MathText({text}: {text: string}) {
 const SKIP =
   'script,style,textarea,pre,code,kbd,samp,.katex,.mathjax_ignore,[contenteditable="true"],.RceHtmlEditor'
 
-const mathSpan = (part: MathPart) => {
-  const el = document.createElement('span')
-  el.className = 'latex'
-  el.innerHTML = renderTex(part)
-  return el
-}
-
-/** Replaces LaTeX in the text nodes and equation images under root with KaTeX output. */
+/** Replaces LaTeX in the text nodes under root with KaTeX output. */
 export function typesetElement(root: Element) {
-  root.querySelectorAll('img.equation_image[data-equation-content]').forEach(img => {
-    if (img.closest(SKIP)) return
-    img.replaceWith(
-      mathSpan({tex: img.getAttribute('data-equation-content') || '', display: false}),
-    )
-  })
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   const found: Text[] = []
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const text = n as Text
-    if (text.parentElement?.closest(SKIP)) continue
-    if (hasMath(text.data)) found.push(text)
+    if (!n.parentElement?.closest(SKIP) && hasMath(n.textContent || '')) found.push(n as Text)
   }
   for (const text of found) {
-    const frag = document.createDocumentFragment()
-    for (const s of splitMath(text.data)) {
-      if (typeof s === 'string') {
-        frag.appendChild(document.createTextNode(s))
-        continue
-      }
-      frag.appendChild(mathSpan(s))
-    }
-    text.replaceWith(frag)
+    const parts = splitMath(text.data).map(s => {
+      if (typeof s === 'string') return s
+      const el = document.createElement('span')
+      el.className = 'latex'
+      el.innerHTML = renderTex(s)
+      return el
+    })
+    text.replaceWith(...parts)
   }
 }

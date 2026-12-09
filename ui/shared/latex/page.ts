@@ -18,16 +18,14 @@
 
 import {hasMath} from './split'
 
-// Rich content and Classic Quiz question, answer and comment text. KaTeX only
-// loads on pages where one of these holds LaTeX or an editor equation image.
+// Rich content and Classic Quiz question, answer and feedback text. KaTeX only
+// loads on pages where one of these holds LaTeX.
 const CONTENT = [
   '.user_content',
   '.question_text',
   '.answer_text',
   '.answer_html',
   '.answer_match_left_html',
-  '.answer_comment_html',
-  '.question_comment_html',
   '.quiz_comment',
 ].join(',')
 
@@ -37,11 +35,7 @@ export function typesetPageMath() {
 
   const flush = async () => {
     scheduled = false
-    const elements = [...pending].filter(
-      el =>
-        el.isConnected &&
-        (hasMath(el.textContent || '') || el.querySelector('img.equation_image') !== null),
-    )
+    const elements = [...pending].filter(el => el.isConnected && hasMath(el.textContent || ''))
     pending.clear()
     if (!elements.length) return
     const {typesetElement} = await import('./index')

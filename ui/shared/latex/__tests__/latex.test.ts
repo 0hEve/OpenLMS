@@ -19,62 +19,29 @@
 import {splitMath} from '../split'
 import {typesetElement} from '../index'
 
-describe('splitMath', () => {
-  it('finds inline and display maths', () => {
-    expect(splitMath('f(x) = \\(\\frac{1}{1+e^{-x}}\\) and \\[x^2\\]')).toEqual([
-      'f(x) = ',
-      {tex: '\\frac{1}{1+e^{-x}}', display: false},
-      ' and ',
-      {tex: 'x^2', display: true},
-    ])
-    expect(splitMath('$$a+b$$ then $x_1$')).toEqual([
-      {tex: 'a+b', display: true},
-      ' then ',
-      {tex: 'x_1', display: false},
-    ])
-  })
-
-  it('leaves prices, escaped dollars and code spans as text', () => {
-    expect(splitMath('It costs $5 and $10, or $5-$10.')).toEqual([
-      'It costs $5 and $10, or $5-$10.',
-    ])
-    expect(splitMath('a \\$x\\$ b')).toEqual(['a \\$x\\$ b'])
-    expect(splitMath('run `echo $HOME $PATH` now', {skipCode: true})).toEqual([
-      'run `echo $HOME $PATH` now',
-    ])
-  })
+it('splits inline and display maths, leaving prices and code as text', () => {
+  expect(splitMath('f = \\(\\frac{1}{x}\\), \\[x^2\\] $$a$$ $x_1$')).toEqual([
+    'f = ',
+    {tex: '\\frac{1}{x}', display: false},
+    ', ',
+    {tex: 'x^2', display: true},
+    ' ',
+    {tex: 'a', display: true},
+    ' ',
+    {tex: 'x_1', display: false},
+  ])
+  for (const text of ['It costs $5 and $10, or $5-$10.', 'a \\$x\\$ b', 'run `echo $HOME $PATH`'])
+    expect(splitMath(text)).toEqual([text])
 })
 
-describe('typesetElement', () => {
-  it('renders maths in text but not in code', () => {
-    const root = document.createElement('div')
-    root.innerHTML = '<p>Is \\(\\sigma(0) = \\tfrac12\\)?</p><code>\\(raw\\)</code>'
-    document.body.appendChild(root)
-    typesetElement(root)
-    expect(root.querySelectorAll('.katex')).toHaveLength(1)
-    expect(root.querySelector('annotation')?.textContent).toBe('\\sigma(0) = \\tfrac12')
-    expect(root.querySelector('code')?.textContent).toBe('\\(raw\\)')
-    typesetElement(root)
-    expect(root.querySelectorAll('.katex')).toHaveLength(1)
-    root.remove()
-  })
-
-  it('never turns agent text into HTML', () => {
-    const root = document.createElement('div')
-    root.textContent = '\\(<img src=x onerror=alert(1)>\\) \\(\\href{javascript:alert(1)}{x}\\)'
-    typesetElement(root)
-    expect(root.querySelector('img')).toBeNull()
-    expect(root.querySelector('a')).toBeNull()
-  })
-})
-
-describe('equation images', () => {
-  it('renders editor equation images as KaTeX', () => {
-    const root = document.createElement('div')
-    root.innerHTML =
-      '<p><img class="equation_image" data-equation-content="x^2 + 1" src="/equation_images/x"></p>'
-    typesetElement(root)
-    expect(root.querySelector('img')).toBeNull()
-    expect(root.querySelector('annotation')?.textContent).toBe('x^2 + 1')
-  })
+it('typesets text nodes once, skips code, and never injects HTML', () => {
+  const root = document.createElement('div')
+  root.innerHTML =
+    '<p>Is \\(\\sigma(0) = \\tfrac12\\)?</p><code>\\(raw\\)</code>' +
+    '<p>\\(&lt;img src=x onerror=alert(1)&gt;\\) \\(\\href{javascript:alert(1)}{x}\\)</p>'
+  typesetElement(root)
+  typesetElement(root)
+  expect(root.querySelectorAll('.katex')).toHaveLength(3)
+  expect(root.querySelector('code')?.textContent).toBe('\\(raw\\)')
+  expect(root.querySelector('img, a')).toBeNull()
 })

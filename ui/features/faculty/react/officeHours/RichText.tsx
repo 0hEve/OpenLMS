@@ -28,7 +28,7 @@ import {type MathPart, MathTex, splitMath} from '@canvas/latex'
 const SLOT = /\u0000(\d+)\u0000/
 
 function protectMath(text: string, maths: MathPart[]): string {
-  return splitMath(text, {skipCode: true})
+  return splitMath(text)
     .map(s => {
       if (typeof s === 'string') return s
       maths.push(s)
