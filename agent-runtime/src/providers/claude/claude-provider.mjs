@@ -29,6 +29,12 @@ import { urlViolation } from "../../../../mcp/src/net-guard.mjs";
 const require = createRequire(import.meta.url);
 const execFileAsync = promisify(execFile);
 
+// Claude Code's built-in tools a faculty agent gets; OpenLMS MCP tools come on
+// top. Left out: plan mode, worktrees, schedules, notifications and subagents
+// (which run on Claude Code's coding prompt). ToolSearch stays because it loads
+// the deferred openlms MCP tools.
+export const FACULTY_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch"];
+
 /** Used until the SDK reports the account's own list (or if it cannot start). */
 export const FALLBACK_CLAUDE_MODELS = [
   { id: "claude-fable-5-2", displayName: "Fable 5.2", description: "Most capable", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high", isDefault: false },
@@ -334,6 +340,12 @@ export class ClaudeProvider {
       abortController,
       settingSources: [],
       strictMcpConfig: true,
+      // settingSources [] does not reach the person's own skills (~/.claude,
+      // plugins, claude.ai account skills) or Claude Code's auto-memory under
+      // ~/.claude/projects. Faculty playbooks reach the agent through the
+      // system prompt instead.
+      skills: [],
+      settings: { autoMemoryEnabled: false },
       mcpServers: {
         openlms: { type: "stdio", command: mcpServer.command, args: mcpServer.args, env: mcpServer.env },
       },
@@ -345,9 +357,13 @@ export class ClaudeProvider {
       },
       hooks: { PreToolUse: [{ hooks: [guard] }] },
       sandbox: claudeSandboxSettings(policy, toolchain),
-      systemPrompt: systemPrompt
-        ? { type: "preset", preset: "claude_code", append: systemPrompt }
-        : { type: "preset", preset: "claude_code" },
+      // The faculty prompt replaces Claude Code's coding-assistant prompt, so
+      // agents act as teachers, not as engineers in a repo. It is rendered
+      // fresh each turn: a resumed course session sees today's learner
+      // profile and playbooks, not the ones from its first run.
+      ...(systemPrompt
+        ? { systemPrompt: { type: "custom", prompt: systemPrompt, snapshot: false }, tools: FACULTY_TOOLS }
+        : { systemPrompt: { type: "preset", preset: "claude_code" } }),
       includePartialMessages: true,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
