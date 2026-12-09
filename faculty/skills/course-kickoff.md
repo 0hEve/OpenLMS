@@ -6,7 +6,7 @@ audience: dean
 
 # Course Kickoff & Delegation
 
-Use this playbook when the learner approves a learning path (or asks to start the next course on their path).
+Use this playbook when the learner approves a learning path (with the proposal widget, in their own words, or by telling you to go ahead without one) or asks to start the next course on their path.
 
 ## Steps
 1. **Open the course and provision its professor:**
@@ -16,7 +16,7 @@ Use this playbook when the learner approves a learning path (or asks to start th
      - `syllabus_hours` (from your drafted syllabus, if available)
      - `credit_hours` (the US credit hours you decided in learning-path design)
      - `kickoff`: a clear, self-contained brief for the new Course Professor telling it:
-       - the learner's goal, placement strengths/gaps, and weekly availability;
+       - the learner's goal, placement strengths/gaps (say if they were self-reported, so the professor checks them in the first unit), and weekly availability;
        - the syllabus outline you drafted (summarize key units & target hours so the professor can refine it into its canonical `artifacts/syllabus.typ` or `.tex` and Canvas syllabus);
        - to build the first ~4 weeks (rolling horizon) of modules, rich learning pages/worked examples/problem sets/quizzes, and calendar study sessions in its course, and call `faculty_course_update` with `syllabus_hours` and `authored_through`.
 2. **Update the plan:**
