@@ -26,5 +26,6 @@ Build every unit to the Course Design Standard in your instructions, and run its
 3. **Update host metadata & memory:**
    - Call `faculty_course_update({ authored_through: "<ISO date>", status_note: "Modules 1-N published" })`.
    - Author only what the learner still needs. Once the syllabus is covered and they have shown mastery, author nothing more and call `faculty_course_update({ course_complete: true })`.
+   - Once every module is finished and graded, close the course with `faculty_complete_course({ evidence })`.
    - Log concise observations in a `memory/` note and link it from `MEMORY.md`.
 4. **Report concisely:** End your turn with what you created, what `syllabus_hours` / `authored_through` you recorded, and any missing materials the learner should supply.

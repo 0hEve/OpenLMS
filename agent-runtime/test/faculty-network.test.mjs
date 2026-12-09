@@ -495,3 +495,42 @@ test("closing a course retires its professor: off the roster, no events, no work
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a professor may only complete its own course, and its own turn keeps running", async () => {
+  const { dir, config } = makeTempConfig();
+  const seen = {};
+  const providers = {
+    anthropic: fakeProvider("anthropic", async (run, opts) => {
+      const env = opts.mcpServer.env;
+      const close = async (id, outcome) =>
+        (await fetch(`${env.OPENLMS_AGENTS_URL}/faculty/courses/${id}/close`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.OPENLMS_RUN_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ outcome, reason: "Passed the final and every unit quiz" }),
+        })).status;
+      Object.assign(seen, { other: await close(402, "completed"), drop: await close(401, "dropped"), own: await close(401, "completed") });
+      seen.cancelled = run.cancelRequested;
+      return { status: "completed" };
+    }),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "d".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings: new SettingsStore(config.settingsFile), runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+  const post = (p, body) => fetch(`${base}${p}`, { method: "POST", headers, body: JSON.stringify(body) });
+
+  try {
+    await post("/faculty/courses", { course_id: 401, code: "PHYS 1", title: "Mechanics", department: "Physics" });
+    await post("/faculty/courses", { course_id: 402, code: "CHEM 1", title: "Chemistry", department: "Chemistry" });
+    await post("/faculty/coordinate", { bot: "course-401", mode: "work", message: "Wrap up the course" });
+    for (let i = 0; i < 40 && !("cancelled" in seen); i += 1) await new Promise((r) => setTimeout(r, 25));
+    // Without the run token knowing its run id, closing the course cancelled the professor's own turn.
+    assert.deepEqual(seen, { other: 403, drop: 403, own: 200, cancelled: false });
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

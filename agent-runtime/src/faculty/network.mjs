@@ -49,7 +49,8 @@ export class FacultyNetwork {
 
   mintRunToken(ctx) {
     const token = `rt_${crypto.randomBytes(24).toString("hex")}`;
-    this.runTokens.set(token, { ...ctx });
+    // Keep the caller's object: it learns its runId once the run starts.
+    this.runTokens.set(token, ctx);
     return token;
   }
 
@@ -387,8 +388,12 @@ export class FacultyNetwork {
    * takes no events, work or dreams. Returns the bot whose work to stop.
    */
   closeCourse(courseId, body, callerCtx) {
-    if (callerCtx && callerCtx.role !== "dean") throw new CoordinationError(403, "Only the Dean of Faculty may close courses.");
     const id = String(courseId ?? "").trim();
+    // The Dean closes any course; a professor may only mark its own course completed.
+    const ownCompletion = callerCtx?.role === "course" && String(callerCtx.courseId) === id && body.outcome === "completed";
+    if (callerCtx && callerCtx.role !== "dean" && !ownCompletion) {
+      throw new CoordinationError(403, "Only the Dean may close courses; a professor may only mark its own course completed.");
+    }
     if (!/^[1-9]\d*$/.test(id)) throw new CoordinationError(422, "course_id must be a positive Canvas course ID.");
     const outcome = body.outcome === "completed" ? "completed" : body.outcome === "dropped" ? "dropped" : null;
     if (!outcome) throw new CoordinationError(422, "outcome must be 'dropped' or 'completed'.");

@@ -715,6 +715,7 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.ok(deanTools.includes("faculty_roster"));
   assert.ok(deanTools.includes("faculty_open_course"));
   assert.ok(deanTools.includes("faculty_close_course"));
+  assert.equal(deanTools.includes("faculty_complete_course"), false);
   assert.ok(deanTools.includes("faculty_coordinate"));
   assert.ok(deanTools.includes("list_courses"));
   assert.equal(deanTools.includes("create_course"), false);
@@ -734,6 +735,8 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.equal(courseTools.includes("office_hours_ask"), false);
   assert.equal(courseTools.includes("faculty_open_course"), false);
   assert.equal(courseTools.includes("faculty_close_course"), false);
+  assert.ok(courseTools.includes("faculty_complete_course"));
+  assert.equal(courseTools.includes("delete_course"), false);
   assert.equal(courseTools.includes("create_course"), false);
   const coordTool = courseToolList.find((t) => t.name === "faculty_coordinate");
   assert.deepEqual(coordTool.inputSchema.properties.mode.enum, ["consult"]);
@@ -888,6 +891,39 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
     }
   });
 }
+
+test("faculty_complete_course checks the learner's progress before concluding the course", async () => {
+  const state = { modules: [{ name: "Week 1", state: "completed" }, { name: "Week 2", state: "started" }], ungraded: [{ id: 9 }] };
+  const mockCanvas = await startMockCanvas({
+    ...LEARNER_ROUTES,
+    "GET /api/v1/courses/10/modules": () => ({ data: state.modules }),
+    "GET /api/v1/courses/10/students/submissions": () => ({ data: state.ungraded }),
+    "DELETE /api/v1/courses/10": { conclude: true },
+  });
+  const mockRuntime = await startMockCanvas({ "POST /faculty/courses/10/close": { closed_as: "completed" } });
+  const prev = { url: process.env.OPENLMS_AGENTS_URL, token: process.env.OPENLMS_RUN_TOKEN };
+  Object.assign(process.env, { OPENLMS_AGENTS_URL: mockRuntime.baseUrl, OPENLMS_RUN_TOKEN: "rt_test_course_token" });
+  try {
+    const call = scopedServer(mockCanvas.baseUrl);
+    const early = await call("faculty_complete_course", { evidence: "Passed the final exam" });
+    assert.match(early.result.content[0].text, /Not ready: unfinished modules: Week 2\. 1 submission\(s\) to grade\./);
+    assert.equal(mockCanvas.requests.some((r) => r.method === "DELETE"), false);
+
+    state.modules[1].state = "completed";
+    state.ungraded = [];
+    assert.equal((await call("faculty_complete_course", { evidence: "Passed the final exam" })).result.isError, false);
+    const del = mockCanvas.requests.find((r) => r.method === "DELETE");
+    assert.match(del.search + del.rawBody, /event=conclude|"event":"conclude"/);
+    assert.deepEqual(mockRuntime.requests[0].body, { outcome: "completed", reason: "Passed the final exam" });
+  } finally {
+    for (const [key, value] of [["OPENLMS_AGENTS_URL", prev.url], ["OPENLMS_RUN_TOKEN", prev.token]]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await mockCanvas.close();
+    await mockRuntime.close();
+  }
+});
 
 function scopedServer(baseUrl, { guarded = true } = {}) {
   const client = new OpenLMSClient({ baseUrl, token: "test-token-123" });

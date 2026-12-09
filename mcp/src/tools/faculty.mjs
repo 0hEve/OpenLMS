@@ -146,6 +146,29 @@ export function createFacultyNetworkTools(client) {
       },
     },
     {
+      name: "faculty_complete_course",
+      roles: ["course"],
+      annotations: { destructiveHint: true },
+      description:
+        "Close your course for good once the learner has mastered it: concludes it (it moves to their past courses with its grades) and retires you. " +
+        "Refused while any published module is unfinished or any submission is ungraded.",
+      inputSchema: { type: "object", required: ["evidence"], properties: { evidence: { type: "string", description: "How the learner showed mastery." } } },
+      handler: async (args, { scopedCourseId: courseId } = {}) => {
+        const evidence = requireParam(args, "evidence");
+        const learner = await client.getLearner();
+        const [modules, ungraded] = await Promise.all([
+          client.paginate(`/courses/${courseId}/modules`, { student_id: learner.id }),
+          client.paginate(`/courses/${courseId}/students/submissions`, { student_ids: [learner.id], workflow_state: "submitted" }),
+        ]);
+        const unfinished = modules.filter((m) => m.published !== false && m.state !== "completed").map((m) => m.name);
+        if (!modules.length || unfinished.length || ungraded.length) {
+          throw new Error(`Not ready: ${modules.length ? "" : "no modules yet. "}${unfinished.length ? `unfinished modules: ${unfinished.join("; ")}. ` : ""}${ungraded.length ? `${ungraded.length} submission(s) to grade.` : ""}`.trim());
+        }
+        await client.delete(`/courses/${courseId}`, { event: "conclude" });
+        return callRuntime("POST", `/faculty/courses/${courseId}/close`, { outcome: "completed", reason: evidence }, 30_000);
+      },
+    },
+    {
       name: "faculty_coordinate",
       roles: ["dean", "course"],
       description: "Consult ('consult', read-only bounded wait) or delegate course work ('work', Dean only, async report-resume) to a faculty bot ('dean' or 'course-<id>').",
