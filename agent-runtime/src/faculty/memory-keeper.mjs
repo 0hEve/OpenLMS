@@ -36,7 +36,9 @@ export function createMemoryKeeper({ config, runs, professors, dreamHour = () =>
       log(`[memory] dream ${label} failed: ${error.message}`);
       return null;
     });
-    if ((result?.dreamResult || result)?.paused) log(`[memory] ${label}: dream paused for live work, resumes once quiet`);
+    const outcome = result?.dreamResult || result;
+    if (outcome?.paused) log(`[memory] ${label}: dream paused for live work, resumes once quiet`);
+    if (outcome?.rejected) log(`[memory] ${label}: dream undone, it lost ${outcome.factCheck.lost.length} fact(s) even after a repair turn`);
     return { target: label, result };
   }
 

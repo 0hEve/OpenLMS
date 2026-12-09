@@ -3,7 +3,8 @@
 // its MEMORY.md index. It runs once a night at the learner's chosen hour when
 // something changed, and sooner when the cap moved part of the index into
 // `memory/_overflow/`. Live work comes first: a dream cut short puts memory
-// back as it was and runs again once the agent is quiet.
+// back as it was and runs again once the agent is quiet. A dream that loses a
+// fact (fact-check.mjs) gets one repair turn, and is undone if that fails.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,7 @@ import {
   listStudentJournals,
   newestMarkdownChange,
 } from "./memory.mjs";
+import { buildRepairPrompt, lostFacts, memoryFacts, memoryText } from "./fact-check.mjs";
 import { PermissionBroker, assertPathAccess } from "./sandbox.mjs";
 
 const DREAM_STATE_FILENAME = ".dream-state.json";
@@ -110,6 +112,8 @@ function pendingJournals(workspace) {
 const doNotList = (things) => `You are dreaming: an offline pass over your own memory. No learner is waiting. Do not ${things}, or message the learner.`;
 const conflictRule =
   "When two sources disagree and you cannot tell which is newer, keep both as `CONFLICT: <source, date> … <source, date>`; do not guess.";
+const keepFigures =
+  "A check after the dream looks for every score, date and ID that was in memory before it: keep them, in the right note or under `## Superseded`.";
 const indexStep = (what) =>
   `Rewrite \`MEMORY.md\` as the index: ${what}, then a link to every note. Under ${MAX_MEMORY_LINES} lines. Fix links that point nowhere; a note you merge or rename leaves a one-line \`MOVED TO <path>\` stub. Fold \`${OVERFLOW_DIR}/\` back into notes and delete it.`;
 
@@ -135,6 +139,7 @@ export function buildCourseDreamPrompt(workspace, pending, { lastDreamAt = null 
     `4. ${indexStep("current state of the learner and course first")}`,
     `5. If \`class-memory.md\` or \`students/*/dreamed/\` exist (older layout), fold them into \`${MEMORY_DIRNAME}/\` and delete them.`,
     "",
+    keepFigures,
     "Reply with a few lines on what changed.",
   ].join("\n");
 }
@@ -176,6 +181,7 @@ export function buildDeanDreamPrompt(courseWorkspaces, { lastDreamAt = null } = 
     "3. Update `students/<id>.md` with the learner's goals, weekly availability, cross-course progress and preferences.",
     `4. ${indexStep("what matters now")}`,
     "",
+    keepFigures,
     "Reply with a few lines on what changed.",
     "",
     "## Course memory",
@@ -212,15 +218,33 @@ export class DreamEngine {
   /**
    * One dream turn over `target`'s memory. Cut short for live work: memory goes
    * back as it was and the pause is noted, so the next quiet check dreams again.
-   * Failed: tonight is let go, so a signed-out provider is not retried all day.
+   * Failed, or lost facts even after a repair turn: memory goes back as it was
+   * and tonight is let go, so a signed-out provider is not retried all day.
    */
   async dream({ target, rels, prompt, turn, message, onDone = () => {}, now = () => new Date() }) {
     const dir = target.courseDir;
     const state = readDreamState(dir);
     const backup = backupMemory(dir, rels);
+    const facts = memoryFacts(memoryText(dir, rels));
     let run;
+    let factCheck;
     try {
       run = await turn(prompt(state));
+      if (!run.placeholder) {
+        let lost = lostFacts(facts, memoryText(dir, rels));
+        const repaired = lost.length > 0;
+        if (repaired) {
+          await turn(buildRepairPrompt(lost));
+          lost = lostFacts(facts, memoryText(dir, rels));
+        }
+        factCheck = { checked: facts.length, repaired, lost };
+        if (lost.length) {
+          restoreMemory(dir, target.policy, rels, backup);
+          const { pausedAt: _p, ...rest } = state;
+          writeDreamState(dir, target.policy, { ...rest, checkedAt: now().toISOString() });
+          return { rejected: true, factCheck, run };
+        }
+      }
     } catch (error) {
       const { pausedAt, ...rest } = state;
       if (error?.status !== "cancelled") {
@@ -240,7 +264,7 @@ export class DreamEngine {
     const { pausedAt: _p, checkedAt: _c, ...rest } = state;
     writeDreamState(dir, target.policy, { ...rest, lastDreamAt: now().toISOString() });
     const snapshot = this.commitSnapshots ? commitMemorySnapshot(target.facultyRoot, dir, message) : { committed: false, reason: "disabled" };
-    return { placeholder: false, ...done, memoryCap, snapshot, run };
+    return { placeholder: false, ...done, factCheck, memoryCap, snapshot, run };
   }
 
   /** A course professor's dream over its memory and new journals. */
