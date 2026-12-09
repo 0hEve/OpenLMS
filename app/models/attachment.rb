@@ -881,6 +881,8 @@ class Attachment < ApplicationRecord
         AttachmentAssociation.where(attachment_id: atts).find_in_batches do |batch|
           AttachmentAssociation.where(id: batch.map(&:id)).update_all(attachment_id: id)
         end
+        # OpenLMS: faculty republish a handout by overwriting it; its annotations follow
+        DocumentAnnotation.move_to_replacement(atts, self)
         atts.each do |a|
           # update content tags to refer to the new file
           if ContentTag.where(content_id: a, content_type: "Attachment").update_all(content_id: id, updated_at: Time.now.utc) > 0

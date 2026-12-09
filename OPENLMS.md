@@ -46,6 +46,13 @@ OpenLMS.app (Native Swift + WebKit, desktop/, ~484 KB)
 - **AI providers.** Settings → AI Providers links your OpenAI (ChatGPT/Codex) and Anthropic
   (Claude) accounts and picks the models the faculty may use. The model indicator at the top
   left of the Faculty tab switches provider, model and effort.
+- **Faculty documents.** Agents write LaTeX or Markdown and build PDFs, slides and Word files
+  with `openlms-doc`, and search the learner's PDFs, Word files and slides with
+  `openlms-materials` (both in `faculty/toolchain/`). Their shells have no network, so
+  `script/openlms/setup toolchain` (part of a full setup) fills an offline TeX cache and a
+  Python with numpy, scipy, sympy and matplotlib under `toolchain/` (about 300 MB). Both are
+  mounted read only into every agent's sandbox. To make another TeX package available, add it
+  to a file in `faculty/toolchain/warmup/` and run the step again.
 - **Live Ruby development.** Class caching is enabled by default for fast responses; set
   `OPENLMS_RELOAD=1` (and optionally `OPENLMS_LOG_LEVEL=debug`) while editing Ruby files.
 

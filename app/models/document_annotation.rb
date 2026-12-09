@@ -35,6 +35,37 @@ class DocumentAnnotation < ApplicationRecord
 
   before_validation :assign_defaults
 
+  # Faculty republish a course file by overwriting it: same name, new
+  # attachment. Carry its annotations over and re-anchor quoted ones on the new
+  # text; an annotation whose quote is gone keeps its old place.
+  def self.move_to_replacement(old_attachments, replacement)
+    ids = where(attachment_id: old_attachments, submission_id: nil).pluck(:id)
+    return if ids.empty?
+
+    where(id: ids).update_all(attachment_id: replacement.id, updated_at: Time.current)
+    reanchor(replacement, active.top_level.where(id: ids))
+  end
+
+  def self.reanchor(attachment, annotations)
+    document = Openlms::DocumentTextExtractor.extract(attachment)
+    annotations.each do |annotation|
+      quote = annotation.geometry["selectedText"]
+      next if quote.blank?
+
+      hit = Openlms::DocumentTextExtractor.locate(document, quote:, page: annotation.page) ||
+            Openlms::DocumentTextExtractor.locate(document, quote:)
+      next unless hit
+
+      geometry = Openlms::DocumentTextExtractor.geometry_for(annotation.annotation_type, hit)
+                                               .merge(annotation.geometry.slice("category"))
+      annotation.update_columns(page: hit[:page], geometry:, updated_at: Time.current)
+      annotation.replies.update_all(page: hit[:page])
+    end
+  rescue => e
+    # Moving the annotations is what matters; positions are best effort.
+    Canvas::Errors.capture_exception(:document_annotations, e, :warn)
+  end
+
   def reply?
     annotation_type == "comment_reply"
   end

@@ -1,0 +1,39 @@
+#!/usr/bin/env node
+// Search the learner's material folders across PDF, Word, slides and text. See faculty/skills/documents.md.
+import fs from "node:fs";
+import { parseArgs } from "node:util";
+import { formatHits, search, show } from "../lib/materials.mjs";
+
+const USAGE = `usage (run from your workspace; folders default to ./sources):
+  openlms-materials search <regex | -e regex> [folders...] [-i] [-C N] [--max N]
+  openlms-materials show <file> [--pages 12 | 12-14]`;
+
+try {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      e: { type: "string" }, // lets a pattern start with a dash: search -e '-1'
+      i: { type: "boolean" },
+      C: { type: "string" },
+      max: { type: "string" },
+      pages: { type: "string" },
+    },
+  });
+  const [cmd, ...args] = positionals;
+  const pattern = cmd === "search" ? (values.e ?? args.shift()) : null;
+  if (pattern) {
+    const folders = args.length ? args : fs.existsSync("sources") ? ["sources"] : null;
+    if (!folders) throw new Error("no ./sources folder here; run from your workspace or name the folders to search");
+    const max = Number(values.max || 200);
+    const result = search(pattern, folders, { indexDir: ".index/materials", ignoreCase: values.i, context: Number(values.C || 0), max });
+    console.log(formatHits(result, max));
+  } else if (cmd === "show" && args[0]) {
+    process.stdout.write(show(args[0], { pages: values.pages }));
+  } else {
+    console.error(USAGE);
+    process.exitCode = 64;
+  }
+} catch (err) {
+  console.error(`openlms-materials: ${err.message}`);
+  process.exitCode = 1;
+}

@@ -55,7 +55,7 @@ export function facultyInstructions(policy, extra = "", { role = null, skillsInd
   const workspaceLine =
     policy.mode === "consult"
       ? `Your workspace (read only during consultation) is ${policy.workspace}. You cannot write files or mutate the LMS during a consultation.`
-      : `Your workspace (read and write) is ${policy.workspace}. Keep memory (MEMORY.md <= 150 lines), LaTeX/Typst sources, solution keys and build outputs there.`;
+      : `Your workspace (read and write) is ${policy.workspace}. Keep memory (MEMORY.md <= 150 lines), LaTeX and Markdown sources, solution keys and build outputs there.`;
 
   const extraWrite =
     policy.writeRoots.length > 1
@@ -74,7 +74,12 @@ export function facultyInstructions(policy, extra = "", { role = null, skillsInd
     "You cannot read or write anywhere else on this computer; tool calls outside these folders are refused.",
     role === "dean"
       ? "Never claim a course professor finished work until their report actually arrives."
-      : "Keep solution keys and mark schemes in solution_keys/; publish only what the learner should see.",
+      : [
+          "Keep solution keys and mark schemes in solution_keys/. Build what the learner should see into artifacts/ and publish it with upload_file; the same filename replaces the old version in place.",
+          "Whenever you author a worksheet, problem set, quiz or exam, write its mark scheme or worked solutions in solution_keys/ in the same turn, from the same source where you can; if you find published work without one, write it.",
+          "Mark schemes are teaching material: publish them when they help the learner learn, with publish_solutions (now) or release_after_assignment_id (after grading). Without one of those, upload_file refuses them so nothing leaks by accident.",
+          "download_file copies a submission into inbox/ to run or compile it; fetch_url keeps a copy of a web source in research/.",
+        ].join(" "),
     skillsIndex,
     extra,
   ]

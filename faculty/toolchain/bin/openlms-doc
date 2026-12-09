@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Build and check course documents. See faculty/skills/documents.md.
+import { parseArgs } from "node:util";
+import { build, warmup } from "../lib/doc.mjs";
+
+const USAGE = `usage:
+  openlms-doc build <file.tex|file.md> [--solutions] [--docx] [--no-preview]
+  openlms-doc warmup      (setup only: fills the offline TeX cache; needs network)`;
+
+const cwd = `${process.cwd()}/`;
+// Paths inside the working folder print relative to it.
+const print = (obj) =>
+  console.log(JSON.stringify(obj, (_, v) => (typeof v === "string" && v.startsWith(cwd) ? v.slice(cwd.length) : v), 2));
+
+try {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { solutions: { type: "boolean" }, docx: { type: "boolean" }, "no-preview": { type: "boolean" } },
+  });
+  const [cmd, file] = positionals;
+  const report =
+    cmd === "build" && file
+      ? build(file, { solutions: values.solutions, docx: values.docx, preview: !values["no-preview"] })
+      : cmd === "warmup"
+        ? warmup()
+        : null;
+  if (!report) {
+    console.error(USAGE);
+    process.exitCode = 64;
+  } else {
+    print(report);
+    process.exitCode = report.ok ? 0 : 1;
+  }
+} catch (err) {
+  print({ ok: false, errors: [{ message: err.message }] });
+  process.exitCode = 1;
+}

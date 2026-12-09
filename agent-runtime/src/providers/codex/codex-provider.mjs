@@ -14,6 +14,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import { ensureDir } from "../../config.mjs";
+import { docToolchainRoots, withDocToolchain, workspaceCacheEnv } from "../../doc-toolchain.mjs";
 import { latestPerFamily, MODEL_FAMILIES } from "../../models.mjs";
 import { harnessEnv } from "../../harness-env.mjs";
 import { canonicalPath, isInside } from "../../sandbox.mjs";
@@ -22,6 +23,32 @@ import { CodexAppServerClient } from "./rpc-client.mjs";
 const execFileAsync = promisify(execFile);
 const PROFILE_ID = "openlms_faculty";
 const CLIENT_INFO = { name: "openlms", title: "OpenLMS Faculty", version: "0.1.0" };
+
+// Codex features a faculty agent must not have. Several are on by default and
+// reach past the sandbox: ChatGPT connectors (apps) and plugins can expose the
+// person's own accounts, browser and computer use drive real apps, hooks and
+// memories live in CODEX_HOME and would be shared by every course. Course
+// memory belongs in the course workspace; LMS access goes through OpenLMS MCP.
+export const DISABLED_FEATURES = [
+  "apps",
+  "plugins",
+  "remote_plugin",
+  "plugin_sharing",
+  "skill_mcp_dependency_install",
+  "tool_suggest",
+  "hooks",
+  "memories",
+  "browser_use",
+  "browser_use_external",
+  "browser_use_full_cdp_access",
+  "browser_annotation_api",
+  "computer_use",
+  "in_app_browser",
+  "in_app_local_automation",
+  "image_generation",
+  "multi_agent",
+  "goals",
+];
 
 // Fixed install prefixes that hold toolchains and nothing private.
 const SYSTEM_TOOLCHAINS = ["/opt/homebrew", "/usr/local", "/Library/TeX", "/Library/Frameworks/Python.framework"];
@@ -90,6 +117,7 @@ export function codexRunConfig({ policy, mcpServer, toolchain, network = false }
       },
     },
     web_search: "live",
+    shell_environment_policy: { set: workspaceCacheEnv(policy) },
   };
 }
 
@@ -113,7 +141,7 @@ export class CodexProvider {
 
   env() {
     ensureDir(this.config.codexHome);
-    return { ...harnessEnv(), CODEX_HOME: this.config.codexHome };
+    return { ...withDocToolchain(harnessEnv(), this.config), CODEX_HOME: this.config.codexHome };
   }
 
   /** Start (or reuse) the shared app-server and finish the initialize handshake. */
@@ -127,7 +155,7 @@ export class CodexProvider {
     const client = new CodexAppServerClient({
       binary: this.config.codexBinary,
       // T3 unloads threads itself; same here, so an idle thread frees memory at once.
-      args: ["-c", "thread_unload_delay_secs=0"],
+      args: ["-c", "thread_unload_delay_secs=0", ...DISABLED_FEATURES.flatMap((feature) => ["-c", `features.${feature}=false`])],
       env: this.env(),
       cwd: this.config.codexHome,
       log: (line) => this.log(`[codex] ${line}`),
@@ -330,7 +358,10 @@ export class CodexProvider {
     const config = codexRunConfig({
       policy,
       mcpServer,
-      toolchain: toolchainReadRoots([this.which(this.config.codexBinary), this.config.nodeBinary]),
+      toolchain: [
+        ...toolchainReadRoots([this.which(this.config.codexBinary), this.config.nodeBinary]),
+        ...docToolchainRoots(this.config),
+      ],
     });
     const threadParams = {
       cwd: policy.workspace,
