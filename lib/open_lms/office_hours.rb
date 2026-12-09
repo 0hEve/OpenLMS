@@ -173,14 +173,26 @@ module OpenLms
       "#{format_hours(availability["weekly_hours"])} a week: " + DAYS.filter_map { |d| "#{d.capitalize} #{format_hours(days[d])}" if days[d] }.join(", ")
     end
 
-    # The Dean set the schedule itself, so any availability form still open is moot.
-    def self.close_availability_widgets!(state)
-      state["pending_widgets"] = Array(state["pending_widgets"]).reject { |w| w["kind"] == "availability" }
+    # Closes the forms a plan update settled on the learner's behalf, so they cannot be
+    # answered again: hours the Dean set, material it recorded, a placement quiz or a
+    # proposal whose stage the goal has moved past. Forms sent this turn stay, except
+    # availability, which the new schedule always replaces.
+    def self.close_settled_widgets!(state, raw)
+      raw = stringify(raw)
+      stage = GOAL_STAGES.index(active_goal(state["plan"])&.dig("stage")) if raw.key?("stage")
+      kinds = []
+      kinds << "availability" if raw["availability"].present?
+      kinds << "material" if raw.key?("materials")
+      kinds << "quiz" if stage && stage > GOAL_STAGES.index("placement")
+      kinds << "proposal" if stage && stage > GOAL_STAGES.index("proposed")
+      return if kinds.empty?
+
+      state["pending_widgets"] = Array(state["pending_widgets"]).reject { |w| w["kind"] == "availability" } if kinds.include?("availability")
       Array(state["messages"]).each do |m|
         Array(m["widgets"]).each do |w|
-          next unless w["kind"] == "availability" && w["response"].nil?
+          next unless kinds.include?(w["kind"]) && w["response"].nil?
 
-          w["response"] = state.dig("plan", "availability").merge("set_by" => "dean")
+          w["response"] = (w["kind"] == "availability") ? state.dig("plan", "availability").merge("set_by" => "dean") : { "set_by" => "dean" }
           w["answered_at"] = Time.now.utc.iso8601
         end
       end

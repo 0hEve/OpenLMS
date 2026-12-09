@@ -73,9 +73,14 @@ export function createOfficeHoursTools(client) {
           path: { type: "array", items: courseSchema },
           materials: {
             type: "array",
+            description: "Replaces the material list. Closes any open material form, so record material the learner named in chat here.",
             items: { type: "object", required: ["ref"], properties: { kind: { type: "string", enum: ["folder", "url", "library"] }, ref: { type: "string" }, label: { type: "string" }, status: { type: "string", enum: ["linked", "reading", "read", "refused"] }, note: { type: "string" } } },
           },
-          stage: { type: "string", enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching", "completed"] },
+          stage: {
+            type: "string",
+            enum: ["intake", "placement", "planning", "proposed", "approved", "building", "teaching", "completed"],
+            description: "Active goal's stage. Moving past placement closes open placement quizzes; moving past proposed closes open proposals.",
+          },
           availability: {
             type: "object",
             required: ["days"],

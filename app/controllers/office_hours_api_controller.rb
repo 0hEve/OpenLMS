@@ -41,7 +41,7 @@ class OfficeHoursApiController < ApplicationController
     plan = nil
     store.update do |state|
       plan = state["plan"] = OpenLms::OfficeHours.merge_plan(state["plan"], raw)
-      OpenLms::OfficeHours.close_availability_widgets!(state) if raw[:availability].present?
+      OpenLms::OfficeHours.close_settled_widgets!(state, raw)
       state
     end
     render json: { plan: OpenLms::OfficeHours.present_plan(plan) }

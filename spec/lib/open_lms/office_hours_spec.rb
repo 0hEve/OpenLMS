@@ -85,8 +85,34 @@ RSpec.describe OpenLms::OfficeHours do
 
     form = described_class.build_widget("kind" => "availability")
     state = { "plan" => plan, "messages" => [{ "widgets" => [form] }], "pending_widgets" => [described_class.build_widget("kind" => "availability")] }
-    described_class.close_availability_widgets!(state)
+    described_class.close_settled_widgets!(state, { "availability" => { "days" => { "mon" => 2 } } })
     expect(form["response"]).to include("weekly_hours" => 9.0, "set_by" => "dean")
     expect(state["pending_widgets"]).to be_empty
+  end
+
+  it "closes material, quiz and proposal forms the Dean settled in earlier turns" do
+    material, quiz, proposal = [
+      { "kind" => "material" },
+      { "kind" => "quiz", "questions" => [{ "prompt" => "2 + 2?" }] },
+      { "kind" => "proposal", "courses" => [{ "code" => "MATH 101", "title" => "Calc I" }] }
+    ].map { |w| described_class.build_widget(w) }
+    pending = described_class.build_widget("kind" => "material")
+    state = { "plan" => described_class.merge_plan(nil, { "goal" => { "text" => "Calculus" }, "stage" => "placement" }), "messages" => [{ "widgets" => [material, quiz, proposal] }], "pending_widgets" => [pending] }
+
+    described_class.close_settled_widgets!(state, { "stage" => "placement" })
+    expect([material, quiz, proposal].pluck("response")).to all(be_nil)
+
+    described_class.close_settled_widgets!(state, { "materials" => [{ "ref" => "https://ocw.mit.edu/18-01" }] })
+    expect(material["response"]).to eq("set_by" => "dean")
+    expect(state["pending_widgets"]).to eq([pending])
+
+    state["plan"] = described_class.merge_plan(state["plan"], { "stage" => "planning" })
+    described_class.close_settled_widgets!(state, { "stage" => "planning" })
+    expect(quiz["response"]).to eq("set_by" => "dean")
+    expect(proposal["response"]).to be_nil
+
+    state["plan"] = described_class.merge_plan(state["plan"], { "stage" => "approved" })
+    described_class.close_settled_widgets!(state, { "stage" => "approved" })
+    expect(proposal["response"]).to eq("set_by" => "dean")
   end
 end
