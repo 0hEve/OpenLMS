@@ -213,4 +213,21 @@ describe('OfficeHours', () => {
     fireEvent.click(screen.getByText('Submit'))
     expect(onAnswer).toHaveBeenCalledWith({answers: {q1: 0}})
   })
+  it('folds a settled form into a lip that opens a read-only copy', () => {
+    const widget = {
+      id: 'w2',
+      kind: 'proposal' as const,
+      title: 'Your path',
+      response: {set_by: 'dean'},
+      courses: [{code: 'MATH 221', title: 'Linear Algebra', status: 'full' as const}],
+    }
+    render(<WidgetView widget={widget} disabled={false} onAnswer={vi.fn()} />)
+    const lip = screen.getByRole('button', {name: /Your path\s*Handled by the Dean/})
+    expect(lip).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Approve and start')).not.toBeInTheDocument()
+
+    fireEvent.click(lip)
+    expect(lip).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Approve and start').closest('button')).toBeDisabled()
+  })
 })

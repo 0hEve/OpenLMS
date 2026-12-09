@@ -23,6 +23,7 @@ import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
 import {Checkbox, CheckboxGroup} from '@instructure/ui-checkbox'
 import {Flex} from '@instructure/ui-flex'
+import {IconArrowOpenDownLine, IconArrowOpenUpLine} from '@instructure/ui-icons'
 import {NumberInput} from '@instructure/ui-number-input'
 import {Pill} from '@instructure/ui-pill'
 import {RadioInput, RadioInputGroup} from '@instructure/ui-radio-input'
@@ -476,9 +477,55 @@ function ProposalView({widget, disabled, onAnswer}: Props<ProposalWidget>) {
   )
 }
 
+const KIND_LABELS: Record<Widget['kind'], () => string> = {
+  choice: () => I18n.t('Question'),
+  quiz: () => I18n.t('Placement quiz'),
+  availability: () => I18n.t('Weekly time'),
+  material: () => I18n.t('Material'),
+  proposal: () => I18n.t('Path proposal'),
+}
+
 export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
-  if (widget.response) return null
-  const props = {disabled, onAnswer}
+  const [expanded, setExpanded] = useState(false)
+  const closed = widget.response != null
+  const props = {disabled: disabled || closed, onAnswer}
+  const pane = (
+    <>
+      {widget.kind === 'choice' && <ChoiceView widget={widget} {...props} />}
+      {widget.kind === 'quiz' && <QuizView widget={widget} {...props} />}
+      {widget.kind === 'availability' && <AvailabilityView widget={widget} {...props} />}
+      {widget.kind === 'material' && <MaterialView widget={widget} {...props} />}
+      {widget.kind === 'proposal' && <ProposalView widget={widget} {...props} />}
+    </>
+  )
+
+  // Answered or settled forms fold into a lip under the bubble; it opens a read-only copy.
+  if (closed) {
+    return (
+      <div className="oh-widget is-closed" data-testid={`widget-${widget.kind}`}>
+        <button
+          type="button"
+          className="oh-widget-lip"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? (
+            <IconArrowOpenUpLine size="x-small" />
+          ) : (
+            <IconArrowOpenDownLine size="x-small" />
+          )}
+          <span className="oh-widget-lip-title">{widget.title || KIND_LABELS[widget.kind]()}</span>
+          <span>
+            {widget.response?.set_by === 'dean'
+              ? I18n.t('Handled by the Dean')
+              : I18n.t('Answered')}
+          </span>
+        </button>
+        {expanded && <div className="oh-widget-pane">{pane}</div>}
+      </div>
+    )
+  }
+
   return (
     <div className="oh-widget" data-testid={`widget-${widget.kind}`}>
       {widget.title && (
@@ -488,11 +535,7 @@ export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
           </Text>
         </View>
       )}
-      {widget.kind === 'choice' && <ChoiceView widget={widget} {...props} />}
-      {widget.kind === 'quiz' && <QuizView widget={widget} {...props} />}
-      {widget.kind === 'availability' && <AvailabilityView widget={widget} {...props} />}
-      {widget.kind === 'material' && <MaterialView widget={widget} {...props} />}
-      {widget.kind === 'proposal' && <ProposalView widget={widget} {...props} />}
+      {pane}
     </div>
   )
 }
