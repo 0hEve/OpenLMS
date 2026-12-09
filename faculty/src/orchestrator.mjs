@@ -103,8 +103,15 @@ function actionDirective(eventType, bufferStatus) {
       return `Inspect question-level misses via \`openlms\` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong. Then: ${bufferDirective(bufferStatus)}`;
     case "module.progress_updated":
     case "module.completed":
-    case "schedule.tick":
       return bufferDirective(bufferStatus);
+    case "assignments.missed":
+      return [
+        "The learner let the work in the payload pass its due date without handing it in. Re-plan; do not pile on.",
+        "1. If `memory/` says why (illness, travel, a change of plan), act on that. Otherwise move the missed work, and the work after it, into the learner's next study slots in the same order (`bulk_update_dates`), and update projected completion.",
+        "2. Check in once: one short, warm course announcement that names what slipped and the new dates. No guilt and no reminders; the learner hears from you again only if they miss more.",
+        "3. Author no new material for this event.",
+        "4. If `days_since_activity` shows a long gap, put a short review of what they last studied ahead of the next new item.",
+      ].join("\n");
     case "student.message":
     case "annotation.created":
       return "Respond pedagogically (Socratic guidance, targeted clarification, or schedule/availability update via `shift_course_dates`).";
@@ -193,7 +200,7 @@ export class CourseBot {
       }
 
       const journalEntry =
-        event.recordJournal !== false && event.type !== "schedule.tick"
+        event.recordJournal !== false
           ? appendStudentJournal(this.workspace, studentId, {
               eventType: event.type,
               title: event.title || `${event.type} event`,

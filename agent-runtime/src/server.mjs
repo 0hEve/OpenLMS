@@ -10,9 +10,11 @@ import { findModel } from "./models.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
+import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
 import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
 import { CoordinationError } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
+import { OpenLMSClient } from "../../mcp/src/client.mjs";
 
 const MAX_BODY = 256 * 1024;
 const TITLE_PROMPT =
@@ -62,7 +64,7 @@ function tokenMatches(expected, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, log = () => {} }) {
+export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
   let server;
   const getAgentsUrl = () => {
@@ -78,7 +80,15 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     log,
   });
   const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log });
-  const memoryKeeper = createMemoryKeeper({ config, runs, professors, dreamHour: () => settings.read().dreaming.hour, log, ...memoryOptions });
+  const dreamHour = () => settings.read().dreaming.hour;
+  const missedWork = createMissedWorkCheck({
+    professors,
+    // Canvas as the AI professor (tokens/professor.token), like the faculty's MCP server.
+    canvas: canvas || new OpenLMSClient({ baseUrl: config.webUrl, openlmsHome: config.openlmsHome }),
+    dreamHour,
+    log,
+  });
+  const memoryKeeper = createMemoryKeeper({ config, runs, professors, missedWork, dreamHour, log, ...memoryOptions });
 
   function provider(id) {
     const found = providers[id];
@@ -506,5 +516,6 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     });
   });
   server.memoryKeeper = memoryKeeper;
+  server.missedWork = missedWork;
   return server;
 }

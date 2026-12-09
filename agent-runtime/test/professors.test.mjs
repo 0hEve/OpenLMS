@@ -10,6 +10,7 @@ import { after, before, test } from "node:test";
 
 import { loadCourseWorkspace, updateCourseMetadata } from "../../faculty/src/index.mjs";
 import { createMemoryKeeper } from "../src/faculty/memory-keeper.mjs";
+import { checkSlot } from "../src/faculty/missed-work.mjs";
 import { RunRegistry } from "../src/runs.mjs";
 import { createAgentServer } from "../src/server.mjs";
 import { SettingsStore } from "../src/settings-store.mjs";
@@ -88,6 +89,17 @@ const provider = (id) => ({
   },
 });
 
+// Canvas as the AI professor sees course 242: the learner's submissions and enrollment.
+const canvasState = { submissions: [], lastActivityAt: null, down: false };
+const canvas = {
+  async paginate(apiPath) {
+    if (canvasState.down) throw new Error("connect ECONNREFUSED 127.0.0.1:3939");
+    if (apiPath === "/courses/242/students/submissions") return canvasState.submissions;
+    if (apiPath === "/courses/242/enrollments") return [{ user_id: 2, last_activity_at: canvasState.lastActivityAt }];
+    throw new Error(`unexpected Canvas call ${apiPath}`);
+  },
+};
+
 let server;
 let runs;
 let base;
@@ -128,6 +140,7 @@ before(async () => {
     runs,
     // Tests dream right after a turn; the app waits for the agent to be quiet first.
     memoryOptions: { quietMs: 0 },
+    canvas,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -371,6 +384,61 @@ test("an agent dreams only after ten quiet minutes, at the hour set in Settings"
   assert.deepEqual(asked.filter((kind) => kind === "course"), ["course"]);
 });
 
+test("the missed-work check runs an hour before the dream hour, catching up a missed night", () => {
+  const at = (day, h, m = 0) => new Date(2026, 11, day, h, m);
+  assert.deepEqual(checkSlot(at(9, 1, 59), 3), at(8, 2), "before tonight's check: last night's");
+  assert.deepEqual(checkSlot(at(9, 2), 3), at(9, 2));
+  assert.deepEqual(checkSlot(at(9, 23, 30), 0), at(9, 23), "a midnight dream checks at 23:00");
+});
+
+test("missed work wakes the professor once, at the nightly check, and only for newly missed work", async () => {
+  const missing = (id, name, excused = false) => ({ assignment_id: id, missing: !excused, excused, assignment: { name, due_at: `2026-12-0${id}T23:59:00Z` } });
+  const checkedAt = () => loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }).metadata.missedWork?.checkedAt;
+  const backdate = () => {
+    const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
+    updateCourseMetadata(ws, { missedWork: { ...ws.metadata.missedWork, checkedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() } });
+  };
+  const turns = () => calls.filter((c) => c.label === "awake assignments.missed");
+
+  // Nothing missed: no one is woken. Excused or handed-in work never counts.
+  canvasState.submissions = [{ assignment_id: 1, missing: false, assignment: { name: "PS1" } }, missing(2, "PS2", true)];
+  assert.deepEqual(await server.missedWork.tick(), []);
+  assert.ok(checkedAt(), "tonight's check is done");
+  canvasState.submissions = [missing(3, "PS3")];
+  assert.deepEqual(await server.missedWork.tick(), [], "the next check waits for the next night");
+
+  // Canvas down: the course stays due and the next check retries.
+  backdate();
+  canvasState.down = true;
+  const before = checkedAt();
+  assert.deepEqual(await server.missedWork.tick(), []);
+  assert.equal(checkedAt(), before);
+  canvasState.down = false;
+
+  canvasState.lastActivityAt = new Date(Date.now() - 9 * 86_400_000).toISOString();
+  assert.deepEqual(await server.missedWork.tick(), [{ courseId: "242", missed: [3] }]);
+  await until(() => turns().length === 1, "the missed-work turn");
+  await idle();
+  const [turn] = turns();
+  assert.match(turn.prompt, /# Course Event: `assignments\.missed`/);
+  assert.match(turn.prompt, /Missed \\"PS3\\": the due date passed with nothing handed in\./);
+  assert.match(turn.prompt, /"days_since_activity": 9/);
+  assert.match(turn.prompt, /`bulk_update_dates`[\s\S]*one short, warm course announcement[\s\S]*Author no new material/);
+  assert.doesNotMatch(turn.prompt, /Author and publish/, "re-plans, does not top up the buffer");
+
+  // Still missing the next night: already reported, so the learner is not bothered again.
+  backdate();
+  assert.deepEqual(await server.missedWork.tick(), []);
+  // A new miss wakes the professor for that one, with the whole list to re-plan from.
+  backdate();
+  canvasState.submissions = [missing(3, "PS3"), missing(4, "PS4")];
+  assert.deepEqual(await server.missedWork.tick(), [{ courseId: "242", missed: [4] }]);
+  await until(() => turns().length === 2, "the second missed-work turn");
+  await idle();
+  assert.match(turns()[1].prompt, /Missed \\"PS4\\"[^\n]* 2 assignments are missing in all\./);
+  canvasState.submissions = [];
+});
+
 test("a saved session that fails to resume is forgotten and the event runs again on a fresh one", async () => {
   failures.push((run, opts) => opts.prompt.includes("Can we slow down?") && opts.sessionId);
   const turns = await event("student.message", "Can we slow down?");
@@ -399,7 +467,7 @@ test("an event waits for work already running in the course's lane, then reads s
   assert.equal(assignment.status, 202, JSON.stringify(assignment.body));
   await until(() => calls.some((c) => c.prompt.includes("BLOCK")), "the assignment to start");
   const before = calls.length;
-  await api("/faculty/courses/242/events", { method: "POST", body: { type: "schedule.tick", summary: "Weekly check" } });
+  await api("/faculty/courses/242/events", { method: "POST", body: { type: "module.completed", summary: "Finished Unit 1" } });
   // While it runs, the assignment records how far material is authored.
   const ahead = new Date(Date.now() + 60 * 86_400_000).toISOString();
   updateCourseMetadata(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }), { authoredThroughAt: ahead });
@@ -408,9 +476,9 @@ test("an event waits for work already running in the course's lane, then reads s
   const roster = await api("/faculty/roster");
   assert.equal(roster.body.courses.find((c) => c.bot === "course-242").state, "working");
   blocker.release();
-  await until(() => calls.some((c) => c.label === "awake schedule.tick"), "the tick turn");
+  await until(() => calls.some((c) => c.prompt.includes("Finished Unit 1")), "the event's turn");
   await idle();
-  const tick = calls.find((c) => c.label === "awake schedule.tick");
+  const tick = calls.find((c) => c.prompt.includes("Finished Unit 1"));
   assert.match(tick.prompt, /Rolling buffer:\*\* buffer_healthy \((59|60)d remaining/, "the prompt sees what the assignment authored");
   const blocked = calls.find((c) => c.prompt.includes("BLOCK"));
   assert.equal(tick.sessionId, `sess-${calls.indexOf(blocked) + 1}`, "it resumes the session the assignment saved, read when the turn starts");
