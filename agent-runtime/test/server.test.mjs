@@ -177,3 +177,14 @@ test("a run never uses a model that was switched off in Settings", () => {
   assert.throws(() => resolveSelection({ ...settings, providers: { anthropic: { enabledModels: [] } } }, {}, models), /No anthropic models are enabled/);
   assert.equal(resolveSelection(settings, {}, null).model, "opus", "without a model list the selection stands");
 });
+
+test("titles come from Luna, else Haiku, else none", async () => {
+  const title = (body) => api("/titles", { method: "POST", body }).then((r) => r.json());
+  providers.openai.generateText = async () => { throw new Error("signed out"); };
+  providers.anthropic.generateText = async ({ model, effort }) => `"Python Next To ${model} ${effort}."`;
+  assert.deepEqual(await title({ text: "Should I learn Python?" }), { title: "Python Next To claude-haiku-5-5 low" });
+  providers.openai.generateText = async ({ model }) => `${model} wins`;
+  assert.deepEqual(await title({ text: "Should I learn Python?" }), { title: "gpt-6-luna wins" });
+  providers.openai.generateText = providers.anthropic.generateText = async () => { throw new Error("down"); };
+  assert.deepEqual(await title({ text: "hi" }), { title: null });
+});

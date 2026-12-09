@@ -1066,6 +1066,7 @@ CanvasRails::Application.routes.draw do
     post "messages", action: :create
     post "retry", action: :retry
     post "cancel", action: :cancel
+    post "threads", action: :create_thread
   end
   # …and the Dean's, through the openlms MCP server with the AI professor's token.
   scope "api/v1/openlms/office_hours", controller: :office_hours_api, defaults: { format: "json" } do

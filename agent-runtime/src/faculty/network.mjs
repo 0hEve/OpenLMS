@@ -230,8 +230,8 @@ export class FacultyNetwork {
     throw new CoordinationError(422, `Unknown agent kind: ${agentSpec?.kind}`);
   }
 
-  buildMcpForRun(policy, { role, scopedCourseId, runToken }) {
-    return openlmsMcpServer(this.config, policy, { role, scopedCourseId, runToken, agentsUrl: this.getAgentsUrl() });
+  buildMcpForRun(policy, { role, scopedCourseId, runToken, lane = null }) {
+    return openlmsMcpServer(this.config, policy, { role, scopedCourseId, runToken, lane, agentsUrl: this.getAgentsUrl() });
   }
 
   roster({ callerCtx = null } = {}) {

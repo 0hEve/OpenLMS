@@ -42,7 +42,8 @@ export function createOfficeHoursTools(client) {
           note: { type: "string" },
         },
       },
-      handler: (args) => client.post(`${BASE}/widgets`, { widget: args }),
+      // OPENLMS_LANE names the office-hours thread this Dean run answers in.
+      handler: (args) => client.post(`${BASE}/widgets`, { widget: args, lane: process.env.OPENLMS_LANE || null }),
     },
     {
       name: "office_hours_update_plan",

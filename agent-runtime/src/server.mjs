@@ -13,6 +13,8 @@ import { CoordinationError } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
 
 const MAX_BODY = 256 * 1024;
+const TITLE_PROMPT =
+  "You write titles for a learner's chats with their study Dean. Never answer the message. Reply with only a 3 to 8 word title, under 40 characters, naming its subject: no quotes or trailing punctuation.";
 const STATUS_TTL_MS = 30_000;
 
 class HttpError extends Error {
@@ -184,6 +186,7 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
         role: prepared.role,
         scopedCourseId: prepared.scopedCourseId,
         runToken,
+        lane,
       });
     } else {
       try {
@@ -421,6 +424,21 @@ export function createAgentServer({ config, token, providers, settings, runs, lo
         invalidate(p.id);
         return send(res, 200, { ok: true });
       }
+    }
+
+    // A short title for an office-hours thread: GPT Luna, else Claude Haiku, at low effort.
+    if (parts[0] === "titles" && method === "POST" && parts.length === 1) {
+      const { text } = await readJson(req);
+      if (typeof text !== "string" || !text.trim()) throw new HttpError(422, "text is required");
+      for (const [id, model] of [["openai", "gpt-6-luna"], ["anthropic", "claude-haiku-5-5"]]) {
+        try {
+          const title = await providers[id].generateText({ system: TITLE_PROMPT, prompt: `Title this message. Do not answer it.\n<message>\n${text.slice(0, 4000)}\n</message>`, model, effort: "low" });
+          if (title.trim()) return send(res, 200, { title: title.trim().split("\n")[0].replace(/^["'*\s]+|["'*.\s]+$/g, "").slice(0, 60) });
+        } catch (error) {
+          log(`[titles] ${model}: ${error.message}`);
+        }
+      }
+      return send(res, 200, { title: null });
     }
 
     if (parts[0] === "settings" && parts.length === 1) {

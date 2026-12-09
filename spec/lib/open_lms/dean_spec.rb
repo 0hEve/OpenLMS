@@ -128,4 +128,17 @@ RSpec.describe OpenLms::Dean do
     expect(done["messages"].last["text"]).to eq("Earlier conversation summarized")
     expect(store.read["session"]).to be_nil
   end
+
+  it "runs a side thread in its own lane and file, on main's plan" do
+    store.update { |s| s["threads"] << { "id" => "th_0123456789ab", "title" => "Python" } }
+    rt = build_runtime
+    side = described_class.new(store:, runtime: rt, thread: "th_0123456789ab")
+
+    state = side.submit(text: "Should I learn Python too?")
+    post_call = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }
+    expect(post_call[2][:lane]).to eq("office-hours:th_0123456789ab")
+    expect(state["threads"].pluck("title")).to eq(%w[Main Python])
+    expect(store.read["messages"]).to be_empty
+    expect(store.thread("th_0123456789ab").read["messages"].first["text"]).to eq("Should I learn Python too?")
+  end
 end

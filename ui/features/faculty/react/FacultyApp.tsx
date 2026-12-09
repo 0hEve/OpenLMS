@@ -16,22 +16,34 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+import {useState} from 'react'
 import {useProvidersOverview} from '@canvas/ai-providers'
 import {View} from '@instructure/ui-view'
 import {ModelPicker} from './ModelPicker'
 import {OfficeHours} from './officeHours/OfficeHours'
+import type {OfficeHoursState} from './officeHours/types'
 import {useOfficeHours} from './officeHours/useOfficeHours'
 
 /** The Faculty tab: the model the faculty runs on, and office hours with the Dean. */
 export function FacultyApp() {
   const state = useProvidersOverview()
-  const officeHours = useOfficeHours()
+  const [view, setView] = useState<{thread: string | null; seed?: OfficeHoursState}>({
+    thread: 'main',
+  })
   return (
     <View as="div" padding="small 0" data-testid="faculty-app">
       <View as="div" margin="0 0 small">
         <ModelPicker state={state} />
       </View>
-      <OfficeHours hook={officeHours} />
+      <OfficeHoursThread key={view.thread ?? 'new'} {...view} onThread={setView} />
     </View>
   )
+}
+
+type ThreadView = {thread: string | null; seed?: OfficeHoursState}
+
+/** One thread's chat, remounted per thread; `seed` keeps the page filled until it loads. */
+function OfficeHoursThread(props: ThreadView & {onThread: (view: ThreadView) => void}) {
+  const {thread, seed, onThread} = props
+  return <OfficeHours hook={useOfficeHours(thread, onThread, seed)} />
 }

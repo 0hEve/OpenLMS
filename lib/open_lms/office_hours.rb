@@ -49,6 +49,14 @@ module OpenLms
     end
 
     def file = File.join(dir, "session.json")
+
+    # A side thread's own chat. Main lists the threads in state["threads"] and keeps the plan.
+    def thread(id)
+      raise Invalid, "Unknown thread." unless id.to_s.match?(/\Ath_[a-f0-9]{12}\z/)
+
+      self.class.new(dir: File.join(dir, "threads", id), migrate_legacy: false)
+    end
+
     def read = with_lock(File::LOCK_SH) { load }
 
     def update
@@ -69,6 +77,7 @@ module OpenLms
         "messages" => [],
         "pending_widgets" => [],
         "plan" => blank_plan,
+        "threads" => [],
         "updated_at" => nil
       }
     end

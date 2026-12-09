@@ -170,6 +170,8 @@ export type RunInfo = {
 }
 
 export type OfficeHoursState = {
+  thread_id?: string
+  threads?: {id: string; title: string; naming?: boolean}[]
   messages: Message[]
   plan: Plan
   faculty?: FacultyRoster
