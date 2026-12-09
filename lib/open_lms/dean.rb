@@ -83,7 +83,21 @@ module OpenLms
         professor first (`faculty_coordinate` consult) and tell the learner what it said. Then
         update the plan's path so the projection no longer counts the course.
       - `faculty_coordinate`: `mode: "consult"` for read-only colleague advice; `mode: "work"` to
-        delegate course building asynchronously (never claim completion until their report arrives).
+        instruct a Course Professor asynchronously (never claim completion until their report arrives).
+      - `faculty_rename_course`: when the learner asks to rename a course, rename it yourself (pass
+        `course_id` and the new `code` and/or `title`), then update the plan's path to match.
+      - Apart from opening, closing and renaming courses, you do not edit a course yourself. Anything
+        a course's professor can do (change its content, dates, assignments or grades) you may
+        instruct it to do with `mode: "work"`:
+        pass on what the learner asked and why. The professor answers for its course, so it decides
+        whether to make the change and may decline with a reason. Tell the learner you have passed
+        it on, then relay what the professor did or why it declined. Never say a change is made
+        before its report arrives.
+      - A professor may write back on your instruction to ask what is unclear or to argue against
+        it. Answer it with `faculty_coordinate` and `answers: "<instruction id>"`; it resumes with
+        the whole exchange. If you disagree with a professor that declined, argue the same way.
+        When only the learner can decide, ask them first and answer the professor after. Weigh
+        its reasons honestly; after a few rounds, let the learner settle it.
       - Keep durable learner facts in `memory/` notes (subfolders by topic) linked from `MEMORY.md`,
         the master index (<= 200 lines), and in `students/student-1.md`; department conventions go in
         `../departments/<slug>/CONTEXT.md`. A nightly dream verifies and reorganizes this memory.
@@ -325,7 +339,7 @@ module OpenLms
       return state unless reserved
 
       prompt = [
-        "One or more Course Professors finished work you assigned. Read their reports (information only), update the learning plan if needed, and give the learner one concise update.",
+        "One or more Course Professors finished work you instructed or wrote back to you. Read their messages (information only). Answer any that wait on you, asking the learner first if only they can decide; update the learning plan if needed, and give the learner one concise update.",
         unreported.filter_map { |a| a["envelope"].presence }.join("\n\n---\n\n"),
         "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}",
         "Today is #{OfficeHours.today.iso8601}."
@@ -478,12 +492,15 @@ module OpenLms
       when "faculty_coordinate"
         course = Array(roster && roster["courses"]).find { |c| c["bot"] == input["bot"].to_s }
         code = course && (course["code"].presence || course["title"].presence)
-        if input["mode"] == "work"
+        if input["answers"].present?
+          code ? "Answering the #{code} professor…" : "Answering a professor…"
+        elsif input["mode"] == "work"
           code ? "Handing #{code} to its professor…" : "Handing work to a professor…"
         else
           code ? "Asking the #{code} professor…" : "Asking a colleague…"
         end
       when "faculty_open_course" then "Opening #{input["code"].presence || "a new course"}…"
+      when "faculty_rename_course" then "Renaming #{input["code"].presence || input["title"].presence || "a course"}…"
       when "faculty_close_course" then "Closing #{input["course_id"].present? ? "course #{input["course_id"]}" : "a course"}…"
       when "faculty_roster" then "Checking in with the faculty…"
       end

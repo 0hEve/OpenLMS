@@ -716,6 +716,7 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.ok(deanTools.includes("faculty_open_course"));
   assert.ok(deanTools.includes("faculty_close_course"));
   assert.equal(deanTools.includes("faculty_complete_course"), false);
+  assert.ok(deanTools.includes("faculty_rename_course"));
   assert.ok(deanTools.includes("faculty_coordinate"));
   assert.ok(deanTools.includes("list_courses"));
   assert.equal(deanTools.includes("create_course"), false);
@@ -736,10 +737,15 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.equal(courseTools.includes("faculty_open_course"), false);
   assert.equal(courseTools.includes("faculty_close_course"), false);
   assert.ok(courseTools.includes("faculty_complete_course"));
+  assert.ok(courseTools.includes("faculty_rename_course"));
+  assert.ok(courseTools.includes("faculty_ask_dean"));
   assert.equal(courseTools.includes("delete_course"), false);
   assert.equal(courseTools.includes("create_course"), false);
   const coordTool = courseToolList.find((t) => t.name === "faculty_coordinate");
   assert.deepEqual(coordTool.inputSchema.properties.mode.enum, ["consult"]);
+  assert.equal("answers" in coordTool.inputSchema.properties, false);
+  assert.equal(deanTools.includes("faculty_ask_dean"), false);
+  assert.ok(deanServer.listTools().find((t) => t.name === "faculty_coordinate").inputSchema.properties.answers);
 
   const consultServer = new MCPServer({ name: "openlms", version: "0.1.0", role: "consult", scopedCourseId: "42" });
   registerFacultyCapabilities(consultServer, client);
@@ -891,6 +897,50 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
     }
   });
 }
+
+test("faculty_rename_course renames the professor's record, then its Canvas course, for the Dean or the course's own professor", async () => {
+  const mockCanvas = await startMockCanvas({ "PUT /api/v1/courses/88": { id: 88, name: "MIT 1.050: Engineering Mechanics I", course_code: "MIT 1.050" } });
+  const mockRuntime = await startMockCanvas({
+    "PATCH /faculty/courses/88": { course_id: 88, bot: "course-88", code: "MIT 1.050", title: "Engineering Mechanics I" },
+  });
+  const prevUrl = process.env.OPENLMS_AGENTS_URL;
+  const prevToken = process.env.OPENLMS_RUN_TOKEN;
+  process.env.OPENLMS_AGENTS_URL = mockRuntime.baseUrl;
+  process.env.OPENLMS_RUN_TOKEN = "rt_test_course_token";
+  try {
+    const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "88" });
+    registerFacultyCapabilities(server, client);
+    const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "faculty_rename_course", arguments: args } });
+
+    assert.equal((await call({})).result.isError, true);
+    assert.equal(mockRuntime.requests.length, 0);
+
+    const res = await call({ code: "MIT 1.050" });
+    assert.equal(res.result.isError, false);
+    assert.equal(mockRuntime.requests[0].path, "/faculty/courses/88");
+    assert.deepEqual(mockRuntime.requests[0].body, { code: "MIT 1.050" });
+    assert.deepEqual(mockCanvas.requests[0].body, { course: { name: "MIT 1.050: Engineering Mechanics I", course_code: "MIT 1.050" } });
+
+    assert.equal((await call({ course_id: 99, code: "X 1" })).result.isError, true, "a professor renames only its own course");
+    assert.equal(mockRuntime.requests.length, 1);
+
+    const dean = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(dean, client);
+    const deanCall = (args) => dean.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "faculty_rename_course", arguments: args } });
+    assert.equal((await deanCall({ code: "MIT 1.050" })).result.isError, true, "the Dean must name the course");
+    assert.equal((await deanCall({ course_id: 88, code: "MIT 1.050" })).result.isError, false);
+    assert.equal(mockRuntime.requests[1].path, "/faculty/courses/88");
+    assert.equal(mockCanvas.requests[1].path, "/api/v1/courses/88");
+  } finally {
+    if (prevUrl === undefined) delete process.env.OPENLMS_AGENTS_URL;
+    else process.env.OPENLMS_AGENTS_URL = prevUrl;
+    if (prevToken === undefined) delete process.env.OPENLMS_RUN_TOKEN;
+    else process.env.OPENLMS_RUN_TOKEN = prevToken;
+    await mockCanvas.close();
+    await mockRuntime.close();
+  }
+});
 
 test("faculty_complete_course checks the learner's progress before concluding the course", async () => {
   const state = { modules: [{ name: "Week 1", state: "completed" }, { name: "Week 2", state: "started" }], ungraded: [{ id: 9 }] };
