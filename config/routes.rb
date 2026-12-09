@@ -1071,6 +1071,7 @@ CanvasRails::Application.routes.draw do
   # …and the Dean's, through the openlms MCP server with the AI professor's token.
   scope "api/v1/openlms/office_hours", controller: :office_hours_api, defaults: { format: "json" } do
     post "widgets", action: :create_widget
+    post "widgets/close", action: :close_widgets
     put "plan", action: :update_plan
   end
   # Local AI faculty runtime (agent-runtime/): provider sign-in, models, selection.

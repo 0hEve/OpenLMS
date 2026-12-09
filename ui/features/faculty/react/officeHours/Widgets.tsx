@@ -515,11 +515,7 @@ export function WidgetView({widget, disabled, onAnswer}: Props<Widget>) {
             <IconArrowOpenDownLine size="x-small" />
           )}
           <span className="oh-widget-lip-title">{widget.title || KIND_LABELS[widget.kind]()}</span>
-          <span>
-            {widget.response?.set_by === 'dean'
-              ? I18n.t('Handled by the Dean')
-              : I18n.t('Answered')}
-          </span>
+          {widget.response?.set_by !== 'dean' && <span>{I18n.t('Answered')}</span>}
         </button>
         {expanded && <div className="oh-widget-pane">{pane}</div>}
       </div>

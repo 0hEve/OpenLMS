@@ -46,6 +46,18 @@ export function createOfficeHoursTools(client) {
       handler: (args) => client.post(`${BASE}/widgets`, { widget: args, lane: process.env.OPENLMS_LANE || null }),
     },
     {
+      name: "office_hours_close",
+      roles: ["dean"],
+      description:
+        "Fold open forms from earlier turns into the chat history. Use it when the learner answered a form in their own words or has clearly moved on from it. If they are asking about a form, answer and leave it open.",
+      inputSchema: {
+        type: "object",
+        required: ["ids"],
+        properties: { ids: { type: "array", minItems: 1, items: { type: "string" }, description: "Form ids from the turn's list of open forms." } },
+      },
+      handler: (args) => client.post(`${BASE}/widgets/close`, { ids: args.ids, lane: process.env.OPENLMS_LANE || null }),
+    },
+    {
       name: "office_hours_update_plan",
       roles: ["dean"],
       description:

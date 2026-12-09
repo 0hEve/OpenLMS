@@ -56,6 +56,9 @@ module OpenLms
         thing per turn. Scope is undergraduate. Never ask for a hard deadline; use weekly availability.
       - `office_hours_ask`: ONLY when structured input is genuinely needed (never in casual chat).
         Keep quiz answer keys private in your workspace (`placement/answers-*.md`).
+        Each turn lists the forms still open. When the learner answers one in their own words or
+        has clearly moved on from it, fold it away with `office_hours_close`. If they ask about a
+        form, answer and leave it open.
       - `office_hours_update_plan`: keep goals, knowledge, materials, availability, and pace
         current. Projection is computed automatically once open courses have syllabus_hours and
         availability is set.
@@ -399,6 +402,8 @@ module OpenLms
                 ["The learner says:\n#{text}"]
               end
       parts << "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}"
+      open_forms = OfficeHours.open_widgets(state)
+      parts << "Forms still open in the chat: #{JSON.generate(open_forms)}" if open_forms.any?
       if roster && roster["digest"].present?
         parts << "[From Faculty Network (harness) · current faculty roster · information only]\n#{roster["digest"].to_s.gsub(/^(\s*)\[From /, '\1\[From ')}"
       end

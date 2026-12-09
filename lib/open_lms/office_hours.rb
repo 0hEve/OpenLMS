@@ -185,17 +185,27 @@ module OpenLms
       kinds << "material" if raw.key?("materials")
       kinds << "quiz" if stage && stage > GOAL_STAGES.index("placement")
       kinds << "proposal" if stage && stage > GOAL_STAGES.index("proposed")
-      return if kinds.empty?
+      return [] if kinds.empty?
 
       state["pending_widgets"] = Array(state["pending_widgets"]).reject { |w| w["kind"] == "availability" } if kinds.include?("availability")
-      Array(state["messages"]).each do |m|
-        Array(m["widgets"]).each do |w|
-          next unless kinds.include?(w["kind"]) && w["response"].nil?
+      close_widgets!(state) { |w| kinds.include?(w["kind"]) }
+    end
 
-          w["response"] = (w["kind"] == "availability") ? state.dig("plan", "availability").merge("set_by" => "dean") : { "set_by" => "dean" }
-          w["answered_at"] = Time.now.utc.iso8601
-        end
+    # Marks open forms from earlier turns as settled by the Dean; returns their ids.
+    def self.close_widgets!(state)
+      now = Time.now.utc.iso8601
+      Array(state["messages"]).flat_map { |m| Array(m["widgets"]) }.filter_map do |w|
+        next unless w["response"].nil? && yield(w)
+
+        availability = state.dig("plan", "availability") if w["kind"] == "availability"
+        w["response"] = (availability || {}).merge("set_by" => "dean")
+        w["answered_at"] = now
+        w["id"]
       end
+    end
+
+    def self.open_widgets(state)
+      Array(state["messages"]).flat_map { |m| Array(m["widgets"]) }.select { |w| w["response"].nil? }.map { |w| w.slice("id", "kind", "title") }
     end
 
     def self.material_kind(ref)

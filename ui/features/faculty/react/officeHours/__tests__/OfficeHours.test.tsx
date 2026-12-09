@@ -222,7 +222,7 @@ describe('OfficeHours', () => {
       courses: [{code: 'MATH 221', title: 'Linear Algebra', status: 'full' as const}],
     }
     render(<WidgetView widget={widget} disabled={false} onAnswer={vi.fn()} />)
-    const lip = screen.getByRole('button', {name: /Your path\s*Handled by the Dean/})
+    const lip = screen.getByRole('button', {name: 'Your path'})
     expect(lip).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Approve and start')).not.toBeInTheDocument()
 

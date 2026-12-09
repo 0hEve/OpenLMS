@@ -115,4 +115,15 @@ RSpec.describe OpenLms::OfficeHours do
     described_class.close_settled_widgets!(state, { "stage" => "approved" })
     expect(proposal["response"]).to eq("set_by" => "dean")
   end
+  it "lets the Dean fold chosen open forms and lists the ones still open" do
+    quiz = described_class.build_widget("kind" => "quiz", "title" => "Placement", "questions" => [{ "prompt" => "2 + 2?" }])
+    choice = described_class.build_widget("kind" => "choice", "options" => [{ "label" => "A" }, { "label" => "B" }])
+    state = { "plan" => described_class.merge_plan(nil, {}), "messages" => [{ "widgets" => [quiz] }, { "widgets" => [choice] }] }
+    expect(described_class.open_widgets(state)).to eq([{ "id" => quiz["id"], "kind" => "quiz", "title" => "Placement" }, { "id" => choice["id"], "kind" => "choice" }])
+
+    expect(described_class.close_widgets!(state) { |w| w["id"] == quiz["id"] }).to eq([quiz["id"]])
+    expect(quiz["response"]).to eq("set_by" => "dean")
+    expect(described_class.open_widgets(state).pluck("id")).to eq([choice["id"]])
+    expect(described_class.close_widgets!(state) { |w| w["id"] == quiz["id"] }).to eq([])
+  end
 end

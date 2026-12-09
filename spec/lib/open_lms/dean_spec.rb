@@ -57,6 +57,24 @@ RSpec.describe OpenLms::Dean do
     expect { dean.submit(text: "Second tab") }.to raise_error(OpenLms::Dean::Busy)
   end
 
+  it "tells the Dean which forms are still open so it can fold the ones the learner moved past" do
+    rt = build_runtime
+    dean = described_class.new(store:, runtime: rt)
+    form = OpenLms::OfficeHours.build_widget("kind" => "material", "title" => "Any notes?")
+    store.update { |s| s.merge!("messages" => [OpenLms::OfficeHours.message("dean", "Notes?", "widgets" => [form])]) }
+
+    dean.submit(text: "What counts as notes?")
+    prompt = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }[2][:prompt]
+    expect(prompt).to include(%(Forms still open in the chat: [{"id":"#{form["id"]}","kind":"material","title":"Any notes?"}]))
+    expect(described_class::SYSTEM_PROMPT).to include("office_hours_close")
+
+    rt.calls.clear
+    store.update { |s| s["threads"] << { "id" => "th_0123456789ab", "title" => "Python" } }
+    described_class.new(store:, runtime: rt, thread: "th_0123456789ab").submit(text: "Should I learn Python too?")
+    side_prompt = rt.calls.find { |c| c[0] == :post && c[1] == "/runs" }[2][:prompt]
+    expect(side_prompt).not_to include("Forms still open")
+  end
+
   it "clears reserved starting state if runtime fails during POST /runs" do
     rt = Object.new
     rt.define_singleton_method(:get) do |path, timeout: 10| # rubocop:disable Lint/UnusedBlockArgument
