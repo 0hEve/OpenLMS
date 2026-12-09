@@ -20,7 +20,6 @@ import {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
-import {Flex} from '@instructure/ui-flex'
 import {IconAddLine, IconArrowOpenDownLine, IconStarSolid} from '@instructure/ui-icons'
 import {Menu} from '@instructure/ui-menu'
 import {Spinner} from '@instructure/ui-spinner'
@@ -270,7 +269,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
           </div>
         )}
         {messages.length === 0 && !loading && (
-          <Flex gap="x-small" wrap="wrap" className="oh-suggest">
+          <div className="oh-suggest">
             {EXAMPLES.map(e => (
               <Button
                 key={e()}
@@ -281,7 +280,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
                 {e()}
               </Button>
             ))}
-          </Flex>
+          </div>
         )}
         <form
           className="oh-compose"
