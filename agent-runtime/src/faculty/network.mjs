@@ -169,7 +169,8 @@ export class FacultyNetwork {
 
       const botId = `course-${ws.courseId}`;
       const botLabel = ws.courseCode ? `${ws.courseCode} Professor` : `${ws.title} Professor`;
-      const skillsIndex = formatSkillsIndex(listFacultySkills({ skillsRoot, audience: "course" }));
+      // Consultations author nothing, so they get the quality standard by path only.
+      const skillsIndex = formatSkillsIndex(listFacultySkills({ skillsRoot, audience: "course" }), { inline: !isConsult });
       const learnerProfile = readCapped(path.join(root.deanDir, "students", "student-1.md"));
       const extra = [
         `Course: ${ws.courseCode ? `${ws.courseCode} — ` : ""}${ws.title} (Canvas course_id: ${ws.courseId}, Department of ${dept.name}).`,

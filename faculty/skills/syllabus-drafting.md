@@ -11,10 +11,11 @@ Use this playbook when bootstrapping a new course or revising its syllabus.
 ## Steps
 1. **Inspect sources and department context:**
    - Read any mounted folders in `sources/`, reference URLs in `resource-map.md`, and your department's `CONTEXT.md`.
+   - Research 2–3 reference courses and the standard textbooks (Course Design Standard §1) and record them in `resource-map.md` before you choose units.
    - If prerequisites overlap with another course in your department, consult that colleague via `faculty_coordinate({ bot: "course-<other>", mode: "consult", message: "..." })`.
 2. **Write the canonical syllabus source:**
-   - Author the editable source under `artifacts/` (e.g., `artifacts/syllabus.typ` or `artifacts/syllabus.tex`; compile to PDF if tools are installed, or publish clean structured HTML via `set_syllabus`).
-   - Break the course into clear units/modules with realistic study-hour estimates covering instruction, practice, problem sets, and assessments—do not assume lectures+quizzes is the only method.
+   - Author the editable source under `artifacts/` (e.g., `artifacts/syllabus.tex`, built with `openlms-doc build`; see the documents playbook).
+   - Break the course into clear units/modules, each with 3–6 measurable objectives (start `course-map.md`), and realistic study-hour estimates covering instruction, practice, problem sets, and assessments—do not assume lectures+quizzes is the only method.
 3. **Record authoritative hours:**
    - Call `set_syllabus` on your Canvas course so the learner can read the syllabus inside OpenLMS.
    - Call `faculty_course_update({ syllabus_hours: <total>, status_note: "Syllabus drafted" })` so the Dean's learning plan and projected finish date stay accurate.

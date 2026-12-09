@@ -20,6 +20,7 @@ Use this playbook when the learner introduces a new learning goal (broad like "t
    - Call `office_hours_ask(kind: "material")` once to accept a local folder path or a URL (e.g., MIT OCW). If they skip, build from open courseware and standard undergraduate curricula.
 4. **Run a diagnostic placement quiz:**
    - Write an original placement quiz tailored to their stated background (typically 5–12 focused questions probing prerequisites and target concepts).
+   - Make it discriminate: order questions from prerequisite to target level, and leave out `options` on some questions so the learner has to work an answer out. Build each multiple-choice distractor from a real misconception; an obviously wrong option tells you nothing.
    - Save the private answer key in your workspace (`placement/answers-<goal-id>.md`). **Never** put answers in the widget.
    - Send the quiz with `office_hours_ask(kind: "quiz")`.
    - When answers return, grade them honestly from your key, note strengths and gaps, and update the plan via `office_hours_update_plan`.
