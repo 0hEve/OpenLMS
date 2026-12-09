@@ -500,6 +500,8 @@ export function provisionCourseWorkspace({
     sourceUrls: resolvedUrls,
     libraryRoot: resolvedLibrary ? resolveCanonicalPath(resolvedLibrary) : null,
     artifacts: existing.artifacts || {},
+    // Set when the Dean drops or completes the course; the professor stays retired.
+    ...(existing.closedAt ? { closedAt: existing.closedAt, closedAs: existing.closedAs, closeReason: existing.closeReason ?? null } : {}),
     createdAt: existing.createdAt || new Date().toISOString(),
     updatedAt: existing.updatedAt,
   };

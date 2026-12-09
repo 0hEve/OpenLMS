@@ -58,6 +58,7 @@ export function activityLabel(activity: Activity[] = []) {
   if (name === 'office_hours_update_plan') return I18n.t('Updating your learning plan')
   if (name === 'faculty_roster') return I18n.t('Checking in with the faculty…')
   if (name === 'faculty_open_course') return I18n.t('Opening a new course…')
+  if (name === 'faculty_close_course') return I18n.t('Closing a course…')
   if (name === 'faculty_coordinate') return I18n.t('Consulting a course professor…')
   if (tool.startsWith('mcp:openlms/')) return I18n.t('Checking OpenLMS')
   if (/web_?search/i.test(tool)) return I18n.t('Searching the web')

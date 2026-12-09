@@ -105,7 +105,8 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     return faculty().registerCourse({ courseId });
   }
 
-  const listCourses = () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome });
+  // Open courses only: a dropped or completed course's professor is retired.
+  const listCourses = () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome }).filter((ws) => !ws.closedAt);
 
   /**
    * Dream for a course or the Dean, holding its lane so no other turn edits the
@@ -158,6 +159,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
       if (!/^[1-9]\d*$/.test(String(courseId))) throw new ProfessorError(422, "course id must be a Canvas course ID");
       const type = typeof body.type === "string" ? body.type : "";
       if (!EVENT_TYPE.test(type)) throw new ProfessorError(422, "type must look like submission.submitted");
+      if (load(String(courseId))?.metadata.closedAt) throw new ProfessorError(409, `course ${courseId} is closed`);
       const b = bot(String(courseId));
       if (!b) throw new ProfessorError(404, `course ${courseId} has no professor yet`);
 
@@ -176,6 +178,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         .hold(b.botId, async () => {
           const fresh = load(b.courseId);
           if (!fresh) throw new Error("the course workspace is gone");
+          if (fresh.metadata.closedAt) return null; // closed while this event waited
           b.workspace = fresh;
           return b.handleEvent(event);
         })

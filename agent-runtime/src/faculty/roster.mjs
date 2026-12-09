@@ -31,7 +31,11 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
     listDepartments({ facultyRoot }).map((d) => [d.slug, { slug: d.slug, name: singleLine(d.name), courses: [] }]),
   );
 
-  const courses = listCourseWorkspaces({ facultyRoot }).map((ws) => {
+  const workspaces = listCourseWorkspaces({ facultyRoot });
+  const closed = workspaces
+    .filter((ws) => ws.closedAt)
+    .map((ws) => ({ course_id: Number(ws.courseId), code: singleLine(ws.courseCode || `COURSE-${ws.courseId}`), title: singleLine(ws.title), closed_as: ws.closedAs, closed_at: ws.closedAt }));
+  const courses = workspaces.filter((ws) => !ws.closedAt).map((ws) => {
     const dept = normalizeDepartment(ws.department || "General Studies");
     if (!deptMap.has(dept.slug)) deptMap.set(dept.slug, { slug: dept.slug, name: singleLine(dept.name), courses: [] });
     const bot = `course-${ws.courseId}`;
@@ -91,6 +95,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
       ]
     : ["No course professors provisioned yet."];
 
+  if (closed.length) lines.push(`Closed courses (no professor): ${closed.map((c) => `${c.code} (${c.title}, ${c.closed_as})`).join("; ")}`);
   if (active.length) {
     lines.push("Assignments currently in flight:", ...active.map((a) => `- ${a.id}: ${a.mode} -> ${a.bot_label} (${a.bot}), status=${a.status}`));
   }
@@ -99,6 +104,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
     dean: { bot: "dean", name: "Dean of Faculty", state: runs ? runs.laneState("office-hours") : "idle" },
     departments,
     courses,
+    closed_courses: closed,
     assignments,
     digest: escapeEnvelope(lines.join("\n")),
   };

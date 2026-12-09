@@ -24,6 +24,8 @@ async function callRuntime(method, path, body = undefined, timeoutMs = 170_000) 
   return json;
 }
 
+const MIN_REASON_CHARS = 10;
+
 export function createFacultyNetworkTools(client) {
   return [
     {
@@ -108,6 +110,38 @@ export function createFacultyNetworkTools(client) {
           return { ...provisioned, ...(canvasCourse ? { canvas_course: canvasCourse } : {}) };
         } catch (err) {
           throw new Error(`Canvas course ${courseId} exists, but setup failed: ${err.message}. Retry faculty_open_course with course_id=${courseId}.`);
+        }
+      },
+    },
+    {
+      name: "faculty_close_course",
+      roles: ["dean"],
+      annotations: { destructiveHint: true },
+      description:
+        "Drop or complete a course for the learner and retire its Course Professor (its in-flight work stops; its workspace and memory are kept). " +
+        "'dropped' deletes the Canvas course so it leaves every view; 'completed' concludes it so it stays under past courses with its grades. " +
+        "Only when the learner asked for it and said why.",
+      inputSchema: {
+        type: "object",
+        required: ["course_id", "outcome", "reason"],
+        properties: {
+          course_id: { type: "integer" },
+          outcome: { type: "string", enum: ["dropped", "completed"] },
+          reason: { type: "string", description: "The learner's own reason, quoted from their message." },
+        },
+      },
+      handler: async (args) => {
+        const courseId = Number(requireParam(args, "course_id"));
+        const outcome = requireParam(args, "outcome");
+        if (!["dropped", "completed"].includes(outcome)) throw new Error("outcome must be 'dropped' or 'completed'.");
+        if (String(args.reason ?? "").trim().length < MIN_REASON_CHARS) {
+          throw new Error("reason must quote why the learner wants this. Ask them why before closing the course.");
+        }
+        await client.delete(`/courses/${courseId}`, { event: outcome === "dropped" ? "delete" : "conclude" });
+        try {
+          return await callRuntime("POST", `/faculty/courses/${courseId}/close`, omitUndefined({ outcome, reason: args.reason }), 30_000);
+        } catch (err) {
+          throw new Error(`Canvas course ${courseId} is ${outcome}, but retiring its professor failed: ${err.message}. Retry faculty_close_course.`);
         }
       },
     },

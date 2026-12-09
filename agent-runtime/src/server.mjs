@@ -325,6 +325,20 @@ export function createAgentServer({ config, token, providers, settings, runs, me
           const body = await readJson(req);
           return send(res, 201, await network.openCourse(body, runCtx));
         }
+        // The Dean dropped or completed a course: retire its professor and stop its work.
+        if (parts[1] === "courses" && method === "POST" && parts.length === 4 && parts[3] === "close") {
+          const closed = network.closeCourse(parts[2], await readJson(req), runCtx);
+          if (closed.bot) {
+            for (const rec of network.ledger.list({ activeOnly: true }).filter((r) => r.bot === closed.bot)) {
+              if (rec.runId) await cancelRunById(rec.runId);
+              network.ledger.complete(rec.id, { status: "cancelled", error: `Course ${closed.closed_as}.` });
+            }
+            for (const run of runs.list()) {
+              if (!run.finishedAt && (run.lane === closed.bot || run.lane === `${closed.bot}:events`)) await cancelRunById(run.id);
+            }
+          }
+          return send(res, 200, closed);
+        }
         // Canvas events for a course's professor. Rails sends these, never an agent.
         if (parts[1] === "courses" && method === "POST" && parts.length === 4 && parts[3] === "events") {
           if (!isAdminToken) throw new HttpError(403, "admin token required");

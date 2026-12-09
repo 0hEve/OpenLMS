@@ -450,3 +450,48 @@ test("Dean cannot widen a course sandbox via faculty_open_course.materials and r
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("closing a course retires its professor: off the roster, no events, no work, stays closed", async () => {
+  const { dir, config } = makeTempConfig();
+  const providers = {
+    anthropic: fakeProvider("anthropic", async () => ({ status: "completed" })),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const settings = new SettingsStore(config.settingsFile);
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "c".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings, runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+  const post = (p, body) => fetch(`${base}${p}`, { method: "POST", headers, body: JSON.stringify(body) });
+
+  try {
+    assert.equal((await post("/faculty/courses", { course_id: 301, code: "HIST 1", title: "World History", department: "History" })).status, 201);
+    assert.equal((await post("/faculty/courses", { course_id: 302, code: "MATH 1", title: "Algebra", department: "Mathematics" })).status, 201);
+
+    assert.equal((await post("/faculty/courses/301/close", { outcome: "maybe", reason: "I lost interest in it" })).status, 422);
+    assert.equal((await post("/faculty/courses/301/close", { outcome: "dropped" })).status, 422);
+    const closeRes = await post("/faculty/courses/301/close", { outcome: "dropped", reason: "I lost interest in history" });
+    assert.equal(closeRes.status, 200);
+    const closed = await closeRes.json();
+    assert.equal(closed.bot, "course-301");
+    assert.equal(closed.closed_as, "dropped");
+    // Closing again keeps the first outcome.
+    assert.equal((await (await post("/faculty/courses/301/close", { outcome: "completed", reason: "Finished every unit" })).json()).closed_as, "dropped");
+
+    const roster = await (await fetch(`${base}/faculty/roster`, { headers })).json();
+    assert.deepEqual(roster.courses.map((c) => c.course_id), [302]);
+    assert.equal(roster.closed_courses[0].course_id, 301);
+    assert.match(roster.digest, /Closed courses \(no professor\): HIST 1 \(World History, dropped\)/);
+
+    assert.equal((await post("/faculty/courses/301/events", { type: "submission.submitted" })).status, 409);
+    assert.equal((await post("/faculty/coordinate", { bot: "course-301", mode: "work", message: "Build week 2" })).status, 409);
+    assert.equal((await post("/faculty/courses", { course_id: 301, code: "HIST 1", title: "World History" })).status, 409);
+    // A course with no professor closes without error.
+    assert.equal((await (await post("/faculty/courses/999/close", { outcome: "completed", reason: "Finished every unit" })).json()).bot, null);
+  } finally {
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
