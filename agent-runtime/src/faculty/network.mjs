@@ -393,9 +393,13 @@ export class FacultyNetwork {
     if (body.authored_through !== undefined) patch.authoredThroughAt = body.authored_through ? cleanLine(body.authored_through, 64) : null;
     if (body.projected_completion !== undefined) patch.projectedCompletionAt = body.projected_completion ? cleanLine(body.projected_completion, 64) : null;
     if (body.status_note !== undefined) patch.statusNote = body.status_note ? cleanLine(body.status_note, 300) : null;
-    if (!Object.keys(patch).length) throw new CoordinationError(422, "Provide syllabus_hours, authored_through, projected_completion, or status_note.");
+    if (body.course_complete !== undefined) {
+      if (typeof body.course_complete !== "boolean") throw new CoordinationError(422, "course_complete must be true or false.");
+      patch.completedAt = body.course_complete ? ws.metadata.completedAt || new Date().toISOString() : null;
+    }
+    if (!Object.keys(patch).length) throw new CoordinationError(422, "Provide syllabus_hours, authored_through, projected_completion, status_note, or course_complete.");
 
     const u = updateCourseMetadata(ws, patch);
-    return { course_id: Number(u.courseId), syllabus_hours: u.syllabusHours ?? null, authored_through: u.authoredThroughAt ?? null, projected_completion: u.projectedCompletionAt ?? null, status_note: u.statusNote ?? null };
+    return { course_id: Number(u.courseId), syllabus_hours: u.syllabusHours ?? null, authored_through: u.authoredThroughAt ?? null, projected_completion: u.projectedCompletionAt ?? null, status_note: u.statusNote ?? null, completed_at: u.completedAt ?? null };
   }
 }

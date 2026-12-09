@@ -29,6 +29,9 @@ module OpenLms
     # Requirements the learner meets by reading or posting. Submissions and scores send
     # their own events, and a score can come from the professor's grading.
     PROGRESS_REQUIREMENTS = %w[must_view must_mark_done must_contribute].freeze
+    # The longest stretch of the plan one unfinished item stands for. A far-off item
+    # (a final exam) must not count as weeks of work and stop the professor authoring.
+    MAX_ITEM_DAYS = 7
 
     class << self
       attr_writer :enabled
@@ -52,13 +55,43 @@ module OpenLms
 
       # Runs as a job. No professor for the course (404) or a rejected event (422) drops
       # it; anything else (runtime stopped, restarted with a new token, failing) retries.
-      def deliver(course_id, event)
+      # The event carries the learner's unfinished work as of now, so the professor tops
+      # up material as it is finished, not as the calendar runs on.
+      def deliver(course_id, event, user_id = nil)
+        ahead = user_id && work_ahead(Course.find_by(id: course_id), user_id)
+        event = event.merge(work_ahead: ahead) if ahead
         AgentRuntime.new.post("/faculty/courses/#{course_id}/events", event, timeout: 10)
       rescue AgentRuntime::Error => e
         raise unless [404, 422].include?(e.status)
 
         Rails.logger.info("[openlms] #{event[:type]} for course #{course_id} not sent: #{e.message}")
         nil
+      end
+
+      # How much of the professor's plan the learner has left to do: { days:, items: }.
+      # Each published, dated assignment (quizzes included) stands for the days between
+      # its due date and the one before it, split among items due together and capped at
+      # MAX_ITEM_DAYS. Work handed in, excused or graded is done; overdue work still counts.
+      def work_ahead(course, user_id)
+        return unless course
+
+        assignments = course.assignments.published.where.not(due_at: nil).order(:due_at, :id).to_a
+        done = Submission.active
+                         .where(user_id:, assignment_id: assignments.map(&:id))
+                         .where("submitted_at IS NOT NULL OR excused OR score IS NOT NULL")
+                         .pluck(:assignment_id).to_set
+        days = 0.0
+        items = 0
+        previous = course.start_at || course.created_at
+        assignments.chunk_while { |a, b| a.due_at == b.due_at }.each do |due_together|
+          due_at = due_together.first.due_at
+          share = ((due_at - previous) / 1.day.to_f).clamp(0, MAX_ITEM_DAYS) / due_together.size
+          previous = [previous, due_at].max
+          left = due_together.count { |a| done.exclude?(a.id) }
+          days += share * left
+          items += left
+        end
+        { days: days.round(1), items: }
       end
 
       private
@@ -71,6 +104,7 @@ module OpenLms
         return unless learner_in?(assignment&.context, submission.user)
 
         enqueue(assignment.context_id,
+                { user: submission.user },
                 type: "submission.submitted",
                 title: assignment.title,
                 summary: "Handed in \"#{assignment.title}\" (attempt #{submission.attempt}, #{submission.submission_type}).",
@@ -88,6 +122,7 @@ module OpenLms
 
         score = ": #{quiz_submission.score.to_f.round(2)}/#{quiz.points_possible.round(2)}" if quiz.points_possible.to_f.positive?
         enqueue(quiz.context_id,
+                { user: quiz_submission.user },
                 type: "quiz.completed",
                 title: quiz.title,
                 summary: "Finished \"#{quiz.title}\"#{score} " \
@@ -110,13 +145,14 @@ module OpenLms
           # the pending report then, after any queued earlier in this transaction.
           ActiveRecord::Base.connection.after_transaction_commit { Delayed::Job.where(singleton:, locked_by: nil).delete_all }
           enqueue(course.id,
+                  { user: progression.user },
                   type: "module.completed",
                   title: context_module.name,
                   summary: "Completed the module \"#{context_module.name}\".",
                   payload: { module_id: context_module.id })
         else
           enqueue(course.id,
-                  { singleton:, on_conflict: :overwrite, run_at: PROGRESS_QUIET.from_now },
+                  { user: progression.user, singleton:, on_conflict: :overwrite, run_at: PROGRESS_QUIET.from_now },
                   type: "module.progress_updated",
                   title: context_module.name,
                   summary: "Made progress in the module \"#{context_module.name}\".",
@@ -133,6 +169,7 @@ module OpenLms
         return unless learner_in?(assignment&.context, comment.author)
 
         enqueue(assignment.context_id,
+                { user: comment.author },
                 type: "student.message",
                 title: "Comment on #{assignment.title}",
                 summary: "Commented on \"#{assignment.title}\": #{comment.comment.to_s.squish.truncate(1000)}",
@@ -155,6 +192,7 @@ module OpenLms
                    { file_id: annotation.attachment_id }
                  end
         enqueue(course.id,
+                { user: annotation.user },
                 type: "annotation.created",
                 title: "Note on #{name}",
                 summary: "Left a note on \"#{name}\" page #{annotation.page + 1}: #{annotation.contents.to_s.squish.truncate(1000)}",
@@ -166,8 +204,9 @@ module OpenLms
         course.is_a?(Course) && user.present? && course.user_is_student?(user, include_all: true)
       end
 
-      def enqueue(course_id, job = {}, **event)
-        OpenLms::FacultyEvents.delay(max_attempts: MAX_ATTEMPTS, **job).deliver(course_id, event)
+      def enqueue(course_id, job, **event)
+        user = job.delete(:user)
+        OpenLms::FacultyEvents.delay(max_attempts: MAX_ATTEMPTS, **job).deliver(course_id, event, user.id)
       end
     end
   end

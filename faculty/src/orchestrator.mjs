@@ -19,39 +19,74 @@ import {
 const MS_PER_DAY = 86400000;
 
 /**
- * Evaluate the course's linear rolling authoring horizon (~`bufferDays` ahead).
- * Never imposes a hard course cutoff: if the learner moves faster or studies
- * extra hours, material keeps coming and `projectedCompletionAt` adapts.
+ * Evaluate the course's rolling authoring buffer: how much unfinished work sits
+ * ahead of the learner (`workAhead`, measured by OpenLMS when the learner acts),
+ * against ~`bufferDays` of the plan. Finishing work shrinks it, so the professor
+ * tops up as the learner goes, however fast. A course the professor marked
+ * complete needs nothing more. Without a measurement (the Dean's course.created)
+ * it falls back to how far the calendar is authored.
  */
 export function evaluateBufferStatus({
   authoredThroughAt = null,
   projectedCompletionAt = null,
+  completedAt = null,
+  workAhead = null,
   bufferDays = 28,
   now = new Date(),
 } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : Date.parse(now);
   const authoredMs = authoredThroughAt ? Date.parse(authoredThroughAt) : null;
   const targetThroughAt = new Date(nowMs + bufferDays * MS_PER_DAY).toISOString();
+  const base = { bufferDays, targetThroughAt, projectedCompletionAt };
+
+  if (completedAt) {
+    return { ...base, needsAuthoring: false, reason: "course_complete", remainingBufferDays: workAhead?.days ?? 0, unfinishedItems: workAhead?.items ?? null };
+  }
+
+  if (workAhead) {
+    const needsAuthoring = workAhead.days < bufferDays;
+    return {
+      ...base,
+      needsAuthoring,
+      reason: needsAuthoring ? "below_buffer_horizon" : "buffer_healthy",
+      remainingBufferDays: workAhead.days,
+      unfinishedItems: workAhead.items,
+    };
+  }
 
   if (authoredMs === null || Number.isNaN(authoredMs)) {
-    return {
-      needsAuthoring: true,
-      reason: "unauthored",
-      remainingBufferDays: 0,
-      targetThroughAt,
-      projectedCompletionAt,
-    };
+    return { ...base, needsAuthoring: true, reason: "unauthored", remainingBufferDays: 0, unfinishedItems: null };
   }
 
   const remainingBufferDays = Math.max(0, Math.round((authoredMs - nowMs) / MS_PER_DAY));
   const needsAuthoring = authoredMs < nowMs + bufferDays * MS_PER_DAY;
   return {
+    ...base,
     needsAuthoring,
     reason: needsAuthoring ? "below_buffer_horizon" : "buffer_healthy",
     remainingBufferDays,
-    targetThroughAt,
-    projectedCompletionAt,
+    unfinishedItems: null,
   };
+}
+
+function describeBuffer(s) {
+  if (s.reason === "course_complete") return "course_complete";
+  if (s.unfinishedItems === null) return `${s.reason} (${s.remainingBufferDays}d remaining; target through ${s.targetThroughAt})`;
+  return `${s.reason} (${s.remainingBufferDays}d of unfinished work in ${s.unfinishedItems} item(s) ahead of the learner; target ${s.bufferDays}d)`;
+}
+
+function bufferDirective(s) {
+  if (s.reason === "course_complete") {
+    return "The course is marked complete: author no new material. Reopen it with `faculty_course_update({ course_complete: false })` only if the learner asks for more or a check shows a gap.";
+  }
+  if (!s.needsAuthoring) {
+    return "Enough unfinished work is ahead of the learner. Check observed pace vs. weekly availability and update projected completion if needed.";
+  }
+  const ahead = s.unfinishedItems === null ? "" : ` Only ${s.remainingBufferDays}d of unfinished work is ahead of the learner.`;
+  return [
+    `Rolling buffer is below target (${s.reason}).${ahead} Author and publish the next item(s) now, each with a due date in the learner's study slots after the last one, until about ${s.bufferDays}d of unfinished work is ahead. Adapt to what \`memory/\` says about the learner's mastery and update projected completion.`,
+    "Author only what the learner still needs: skip practice on what they have already shown they have mastered. If the syllabus is covered and they have shown mastery, author nothing and mark the course done with `faculty_course_update({ course_complete: true })`.",
+  ].join(" ");
 }
 
 function actionDirective(eventType, bufferStatus) {
@@ -63,15 +98,13 @@ function actionDirective(eventType, bufferStatus) {
         `3. Author canonical syllabus source in \`artifacts/\` -> compile to PDF -> upload to Canvas, then author the first rolling horizon through ${bufferStatus.targetThroughAt} and record an initial projected completion date.`,
       ].join("\n");
     case "submission.submitted":
-      return "Grade against your rubric and private `solution_keys/` via `openlms` MCP, add inline PDF annotations where helpful, and update mastery/projected pace.";
+      return `Grade against your rubric and private \`solution_keys/\` via \`openlms\` MCP, add inline PDF annotations where helpful, and update mastery/projected pace. Then: ${bufferDirective(bufferStatus)}`;
     case "quiz.completed":
-      return "Inspect question-level misses via `openlms` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong.";
+      return `Inspect question-level misses via \`openlms\` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong. Then: ${bufferDirective(bufferStatus)}`;
     case "module.progress_updated":
     case "module.completed":
     case "schedule.tick":
-      return bufferStatus.needsAuthoring
-        ? `Rolling buffer is below target (${bufferStatus.reason}). Author and publish the next unit(s) through ${bufferStatus.targetThroughAt}, adapting to what \`memory/\` says about the learner's mastery and updating projected completion.`
-        : "Rolling buffer is healthy. Check observed pace vs. weekly availability and update projected completion if needed.";
+      return bufferDirective(bufferStatus);
     case "student.message":
     case "annotation.created":
       return "Respond pedagogically (Socratic guidance, targeted clarification, or schedule/availability update via `shift_course_dates`).";
@@ -92,7 +125,7 @@ function buildWakePrompt(workspace, event, memoryBundle, bufferStatus) {
     `- **Student:** \`${event.studentId}\``,
     `- **Goal:** ${goal || "Teach the course to mastery"}${learningPath ? ` (Path: ${learningPath})` : ""}`,
     `- **Weekly availability:** ${avail} | **Projected completion:** ${projectedCompletionAt || "adaptive"}`,
-    `- **Rolling buffer:** ${bufferStatus.reason} (${bufferStatus.remainingBufferDays}d remaining; target through ${bufferStatus.targetThroughAt})`,
+    `- **Rolling buffer:** ${describeBuffer(bufferStatus)}`,
     "",
     "## Event Payload",
     "```json",
@@ -174,6 +207,8 @@ export class CourseBot {
       const bufferStatus = evaluateBufferStatus({
         authoredThroughAt: this.workspace.metadata?.authoredThroughAt,
         projectedCompletionAt: this.workspace.metadata?.projectedCompletionAt,
+        completedAt: this.workspace.metadata?.completedAt,
+        workAhead: event.workAhead,
         bufferDays: this.workspace.metadata?.bufferDays ?? 28,
         now: event.timestamp ? new Date(event.timestamp) : new Date(),
       });

@@ -137,7 +137,7 @@ export function createFacultyNetworkTools(client) {
     {
       name: "faculty_course_update",
       roles: ["course"],
-      description: "Update your course's authoritative host state (syllabus_hours, authored_through ISO date, projected_completion, status_note).",
+      description: "Update your course's authoritative host state (syllabus_hours, authored_through ISO date, projected_completion, status_note). Set course_complete: true once the syllabus is covered and the learner has shown mastery, which stops new authoring; false reopens it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -145,13 +145,14 @@ export function createFacultyNetworkTools(client) {
           authored_through: { type: "string" },
           projected_completion: { type: "string" },
           status_note: { type: "string" },
+          course_complete: { type: "boolean" },
         },
       },
       handler: (args) =>
         callRuntime(
           "PATCH",
           "/faculty/course",
-          omitUndefined({ syllabus_hours: args.syllabus_hours, authored_through: args.authored_through, projected_completion: args.projected_completion, status_note: args.status_note }),
+          omitUndefined({ syllabus_hours: args.syllabus_hours, authored_through: args.authored_through, projected_completion: args.projected_completion, status_note: args.status_note, course_complete: args.course_complete }),
           15_000,
         ),
     },
