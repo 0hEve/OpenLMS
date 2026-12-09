@@ -130,6 +130,21 @@ describe OpenLms::FacultyEvents do
       expect(job.payload_object.args.last).to include(type: "module.progress_updated", payload: { module_id: context_module.id })
     end
 
+    it "does not report progress the professor's grade made" do
+      assignment = course.assignments.create!(title: "PS1", submission_types: "online_text_entry", points_possible: 10)
+      tag = context_module.add_item(type: "assignment", id: assignment.id)
+      context_module.completion_requirements = tags.map { |t| { id: t.id, type: "must_view" } } +
+                                               [{ id: tag.id, type: "min_score", min_score: 5 }]
+      context_module.save!
+      assignment.submit_homework(student, submission_type: "online_text_entry", body: "answer")
+      Delayed::Job.delete_all
+
+      assignment.grade_student(student, grade: 9, grader: professor)
+      expect(context_module.context_module_progressions.find_by(user: student).requirements_met).to include(include(type: "min_score"))
+      expect(progress_jobs).to be_empty
+      expect(queued).to be_empty
+    end
+
     it "sends module.completed at once and drops the pending progress report" do
       tags.each { |tag| tag.context_module_action(student, :read) }
 
@@ -157,20 +172,20 @@ describe OpenLms::FacultyEvents do
       expect(event[:payload]).to eql({ file_id: attachment.id, annotation_id: annotation.id })
     end
 
-    it "points notes on a submitted file at the assignment, which the professor's tools take" do
+    it "points notes on a submitted file at the assignment and file index, which the professor's tools take" do
       assignment = course.assignments.create!(title: "Proofs", submission_types: "online_upload")
-      upload = attachment_model(context: student, filename: "proofs.pdf", content_type: "application/pdf")
-      submission = assignment.submit_homework(student, submission_type: "online_upload", attachments: [upload])
+      uploads = %w[part1.pdf part2.pdf].map { |name| attachment_model(context: student, filename: name, content_type: "application/pdf") }
+      submission = assignment.submit_homework(student, submission_type: "online_upload", attachments: uploads)
       Delayed::Job.delete_all
 
-      DocumentAnnotation.create!(attachment: upload,
+      DocumentAnnotation.create!(attachment: uploads.last,
                                  submission:,
                                  user: student,
                                  annotation_type: "point",
                                  contents: "Is step 2 right?",
                                  geometry: { "x" => 0.1, "y" => 0.2 })
       _course_id, event = queued.sole
-      expect(event[:payload]).to include(assignment_id: assignment.id)
+      expect(event[:payload]).to include(assignment_id: assignment.id, attachment_index: 1)
       expect(event[:payload]).not_to have_key(:file_id)
     end
 
@@ -210,12 +225,14 @@ describe OpenLms::FacultyEvents do
       expect(described_class.deliver(42, event)).to be_nil
     end
 
-    it "raises so the job retries when the runtime is down or failing" do
+    it "raises so the job retries when the runtime is down, restarted or failing" do
       stub_request(:post, url).to_raise(Errno::ECONNREFUSED)
       expect { described_class.deliver(42, event) }.to raise_error(OpenLms::AgentRuntime::Unavailable)
 
-      stub_request(:post, url).to_return(status: 500, body: "{}")
-      expect { described_class.deliver(42, event) }.to raise_error(OpenLms::AgentRuntime::Error)
+      [401, 500].each do |status|
+        stub_request(:post, url).to_return(status:, body: "{}")
+        expect { described_class.deliver(42, event) }.to raise_error(OpenLms::AgentRuntime::Error)
+      end
     end
   end
 end

@@ -20,12 +20,15 @@
 module OpenLms
   # Wakes a course's AI professor (agent runtime, POST /faculty/courses/:id/events)
   # when the learner acts in the course. The professor grades and comments through
-  # the API, which saves the same rows, so only a student's own actions count. The
-  # job is queued inside the save's transaction: no commit, no event.
+  # the API, which saves the same rows, so only a student's own actions count. Jobs
+  # are queued when the learner's save commits: no commit, no event.
   module FacultyEvents
     MAX_ATTEMPTS = 5 # the runtime may be restarting; jobs default to one attempt
     # Progress saves on every page the learner opens: wake once it has been quiet this long.
     PROGRESS_QUIET = 15.minutes
+    # Requirements the learner meets by reading or posting. Submissions and scores send
+    # their own events, and a score can come from the professor's grading.
+    PROGRESS_REQUIREMENTS = %w[must_view must_mark_done must_contribute].freeze
 
     class << self
       attr_writer :enabled
@@ -47,12 +50,12 @@ module OpenLms
         end
       end
 
-      # Runs as a job. No professor for the course (404) drops the event; a stopped
-      # or failing runtime raises so the job retries.
+      # Runs as a job. No professor for the course (404) or a rejected event (422) drops
+      # it; anything else (runtime stopped, restarted with a new token, failing) retries.
       def deliver(course_id, event)
         AgentRuntime.new.post("/faculty/courses/#{course_id}/events", event, timeout: 10)
       rescue AgentRuntime::Error => e
-        raise if e.status >= 500
+        raise unless [404, 422].include?(e.status)
 
         Rails.logger.info("[openlms] #{event[:type]} for course #{course_id} not sent: #{e.message}")
         nil
@@ -83,17 +86,19 @@ module OpenLms
         quiz = quiz_submission.quiz
         return unless learner_in?(quiz&.context, quiz_submission.user)
 
+        score = ": #{quiz_submission.score.to_f.round(2)}/#{quiz.points_possible.round(2)}" if quiz.points_possible.to_f.positive?
         enqueue(quiz.context_id,
                 type: "quiz.completed",
                 title: quiz.title,
-                summary: "Finished \"#{quiz.title}\": #{quiz_submission.score.to_f.round(2)}/#{quiz.points_possible.to_f.round(2)} " \
+                summary: "Finished \"#{quiz.title}\"#{score} " \
                          "(attempt #{quiz_submission.attempt}#{", essays need grading" if quiz_submission.pending_review?}).",
                 payload: { quiz_id: quiz.id, assignment_id: quiz.assignment_id }.compact)
       end
 
       def progression_saved(progression)
         completed = progression.saved_change_to_workflow_state? && progression.completed?
-        return unless completed || Array(progression.requirements_met).size > Array(progression.requirements_met_before_last_save).size
+        met = Array(progression.requirements_met) - Array(progression.requirements_met_before_last_save)
+        return unless completed || met.any? { |r| PROGRESS_REQUIREMENTS.include?(r[:type]) }
 
         context_module = progression.context_module
         course = context_module&.context
@@ -101,8 +106,9 @@ module OpenLms
 
         singleton = "openlms_faculty_progress:course_#{course.id}"
         if completed
-          # This event reports the progress already.
-          Delayed::Job.where(singleton:, locked_at: nil).delete_all
+          # This event reports the progress already. Jobs are inserted on commit, so drop
+          # the pending report then, after any queued earlier in this transaction.
+          ActiveRecord::Base.connection.after_transaction_commit { Delayed::Job.where(singleton:, locked_by: nil).delete_all }
           enqueue(course.id,
                   type: "module.completed",
                   title: context_module.name,
@@ -142,7 +148,12 @@ module OpenLms
 
         name = annotation.attachment&.display_name
         # The professor's document tools reach a submission's file through its assignment.
-        target = assignment ? { assignment_id: assignment.id } : { file_id: annotation.attachment_id }
+        target = if assignment
+                   index = annotation.submission.versioned_attachments.map(&:id).index(annotation.attachment_id)
+                   { assignment_id: assignment.id, attachment_index: index&.nonzero? }
+                 else
+                   { file_id: annotation.attachment_id }
+                 end
         enqueue(course.id,
                 type: "annotation.created",
                 title: "Note on #{name}",

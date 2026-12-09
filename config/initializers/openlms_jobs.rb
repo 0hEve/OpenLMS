@@ -44,13 +44,8 @@ if ENV["OPENLMS_ON_DEMAND_JOBS"] == "1" && ENV["OPENLMS_HOME"].present?
     end
   end
 
-  Rails.configuration.to_prepare do
-    unless Delayed::Backend::ActiveRecord::Job.included_modules.include?(OpenLmsOnDemandJobs)
-      Delayed::Backend::ActiveRecord::Job.after_commit(on: :create) do
-        OpenLmsOnDemandJobs.ensure_worker_running!
-      end
-    end
-  end
+  # inst-jobs inserts job rows without ActiveRecord callbacks; its lifecycle hook runs for every job.
+  Delayed::Worker.lifecycle.after(:create) { |_args| OpenLmsOnDemandJobs.ensure_worker_running! }
 
   Rails.application.config.after_initialize do
     # Remove stale periodic institutional jobs and wake worker if real jobs are waiting.

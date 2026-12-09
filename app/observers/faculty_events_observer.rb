@@ -18,12 +18,15 @@
 # with this program. If not, see <http://www.gnu.org/licenses/>.
 
 # Hands the learner's saves to OpenLms::FacultyEvents, which wakes the course's
-# AI professor. Runs inside the save's transaction (after_save, not after_commit)
-# so the queued event commits or rolls back with the learner's action.
+# AI professor. after_save sees each save's own changes; the job itself is
+# inserted when the transaction commits.
 class FacultyEventsObserver < ActiveRecord::Observer
   observe :submission, "Quizzes::QuizSubmission", :context_module_progression, :submission_comment, :document_annotation
 
   def after_save(record)
     OpenLms::FacultyEvents.record(record)
+  rescue => e
+    # Never undo or fail the learner's work over a missed wake-up.
+    Rails.logger.error("[openlms] faculty event for #{record.class.name} #{record.id} failed: #{e.message}")
   end
 end
