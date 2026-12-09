@@ -119,7 +119,8 @@ module OpenLms
 
     def lane = (@thread == "main") ? LANE : "#{LANE}:#{@thread}"
 
-    def submit(text: nil, widget_id: nil, response: nil)
+    def submit(text: nil, widget_id: nil, response: nil, attachments: nil)
+      files = OfficeHours.normalize_attachments(attachments)
       prompt_args = nil
       cancel_compaction_id = nil
       state = store.update do |s|
@@ -142,10 +143,10 @@ module OpenLms
           prompt_args = { answer: [widget, normalized, summary] }
         else
           clean = text.to_s.strip
-          raise OfficeHours::Invalid, "Say something first." if clean.empty?
+          raise OfficeHours::Invalid, "Say something first." if clean.empty? && files.empty?
 
-          s["messages"] << OfficeHours.message("learner", clean)
-          prompt_args = { text: clean }
+          s["messages"] << OfficeHours.message("learner", clean, { "attachments" => files }.compact_blank)
+          prompt_args = { text: clean, attachments: files }
         end
         reserve_run!(s, kind: "learner")
         s
@@ -165,7 +166,7 @@ module OpenLms
         raise OfficeHours::Invalid, "There is nothing to retry." unless last
 
         widget = last["answers"] && OfficeHours.find_widget(s, last["answers"])
-        prompt_args = widget ? { answer: [widget, widget["response"], last["text"]] } : { text: last["text"] }
+        prompt_args = widget ? { answer: [widget, widget["response"], last["text"]] } : { text: last["text"], attachments: last["attachments"] }
         reserve_run!(s, kind: "learner")
         s
       end
@@ -260,11 +261,21 @@ module OpenLms
         prompt = "#{prefix}\n\n#{prompt}" if prefix.present?
       end
 
-      body = { agent: { kind: "dean" }, prompt:, systemPrompt: SYSTEM_PROMPT, materials: folders(plan_state(state)), lane:, label:, sessionId: session_id }
+      plan_folders = folders(plan_state(state))
+      materials = (plan_folders + OfficeHours.attachment_paths(state)).uniq
+      body = { agent: { kind: "dean" }, prompt:, systemPrompt: SYSTEM_PROMPT, materials:, lane:, label:, sessionId: session_id }
       run = begin
         @runtime.post("/runs", body, timeout: 30)
       rescue AgentRuntime::Error => e
         raise unless e.status == 422 && body[:materials].any? && e.message.match?(/material (folder|path)/i)
+
+        # An attachment the sandbox will not share (a private or system file) drops alone.
+        refused = (body[:materials] - plan_folders).find { |path| e.message.end_with?(path) }
+        if refused
+          refuse_attachment(refused, e.message)
+          body = body.merge(materials: body[:materials] - [refused], prompt: "#{body[:prompt]}\n\nNote: the runtime refused an attachment: #{e.message}")
+          retry
+        end
 
         refuse_folders(e.message)
         @runtime.post("/runs", body.merge(materials: [], prompt: "#{prompt}\n\nNote: the runtime refused the learner's folder: #{e.message}"), timeout: 30)
@@ -408,6 +419,13 @@ module OpenLms
       Array(state.dig("plan", "materials")).select { |m| m["kind"] == "folder" && m["status"] != "refused" }.pluck("ref").uniq
     end
 
+    def refuse_attachment(path, reason)
+      store.update do |s|
+        Array(s["messages"]).flat_map { |m| Array(m["attachments"]) }.each { |a| a["refused"] = reason[0, 300] if a["path"] == path }
+        s
+      end
+    end
+
     def refuse_folders(reason)
       @main.update do |s|
         Array(s.dig("plan", "materials")).each { |m| m.merge!("status" => "refused", "note" => reason[0, 300]) if m["kind"] == "folder" }
@@ -415,15 +433,19 @@ module OpenLms
       end
     end
 
-    def turn_prompt(state, roster: nil, text: nil, answer: nil)
+    def turn_prompt(state, roster: nil, text: nil, answer: nil, attachments: nil)
       parts = if answer
                 w, norm, summary = answer
                 list = ["The learner answered your #{w["kind"]} question (widget #{w["id"]}#{", \"#{w["title"]}\"" if w["title"]}).", "Their answer: #{summary}", "Structured answer: #{JSON.generate(norm)}"]
                 list << "Questions: #{JSON.generate(w["questions"])}" if w["kind"] == "quiz"
                 list
               else
-                ["The learner says:\n#{text}"]
+                [text.present? ? "The learner says:\n#{text}" : "The learner sent attachments without a message."]
               end
+      if attachments.present?
+        parts << "The learner attached these from their Mac. You may read each one where it is (read only); never edit or move them. Use them as a source for your own material and copy one into your workspace only if you must adapt it. Pass the ones a course needs to `faculty_open_course` as `materials`.\n" +
+                 attachments.map { |a| "- #{a["path"]} (#{a["kind"]})" }.join("\n")
+      end
       parts << "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}"
       open_forms = OfficeHours.open_widgets(state)
       parts << "Forms still open in the chat: #{JSON.generate(open_forms)}" if open_forms.any?

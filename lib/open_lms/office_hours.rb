@@ -35,6 +35,7 @@ module OpenLms
     MAX_MESSAGES = 1500
     MAX_TEXT = 20_000
     MAX_GOALS = 12
+    MAX_ATTACHMENTS = 20
 
     def self.home = ENV["OPENLMS_HOME"].presence || File.join(Dir.home, "Library", "Application Support", "OpenLMS")
     def self.state_dir = File.join(home, "faculty", "state", "office-hours")
@@ -94,6 +95,25 @@ module OpenLms
 
     def self.message(role, text, extra = {})
       { "id" => "msg_#{SecureRandom.hex(6)}", "role" => role, "text" => text.to_s[0, MAX_TEXT], "at" => Time.now.utc.iso8601 }.merge(extra)
+    end
+
+    # Files or folders the learner dropped into office hours, kept as paths on
+    # this Mac. The Dean reads them where they are; nothing is copied.
+    def self.normalize_attachments(raw)
+      Array(raw).first(MAX_ATTACHMENTS).map do |item|
+        path = (item.is_a?(String) ? item : stringify(item)["path"]).to_s.strip
+        raise Invalid, "Attach files from this Mac by dragging them in." unless path.start_with?("/")
+
+        path = File.expand_path(path)
+        raise Invalid, "#{File.basename(path)} is no longer on this Mac." unless File.exist?(path)
+
+        { "path" => path, "name" => File.basename(path), "kind" => File.directory?(path) ? "folder" : "file" }
+      end.uniq { |a| a["path"] }
+    end
+
+    # Every path the learner attached in this chat, for the Dean's read-only access.
+    def self.attachment_paths(state)
+      Array(state["messages"]).flat_map { |m| Array(m["attachments"]) }.reject { |a| a["refused"] }.pluck("path").uniq.last(50)
     end
 
     def self.find_widget(state, widget_id)

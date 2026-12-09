@@ -16,7 +16,8 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {cleanup, fireEvent, render, screen} from '@testing-library/react'
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
+import {FILES_DROPPED} from '../Attachments'
 import {activityLabel, OfficeHours} from '../OfficeHours'
 import {WidgetView} from '../Widgets'
 import type {OfficeHoursHook} from '../useOfficeHours'
@@ -166,6 +167,39 @@ describe('OfficeHours', () => {
     expect(activityLabel([{type: 'status', label: 'Catching up on the conversation…'}])).toBe(
       'Catching up on the conversation…',
     )
+  })
+
+  it('attaches files the Mac app drops on office hours and sends their paths', async () => {
+    const hook = makeHook({messages: [], plan: basePlan, run: null, updated_at: null})
+    render(<OfficeHours hook={hook} />)
+    const chat = screen.getByTestId('office-hours')
+    const drop = (target: Element | null, files: {path: string; name: string}[]) => {
+      document.elementFromPoint = vi.fn().mockReturnValue(target)
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(FILES_DROPPED, {
+            detail: {x: 10, y: 10, files: files.map(f => ({...f, kind: 'file'}))},
+          }),
+        )
+      })
+    }
+    const notes = {path: '/Users/me/Studies/notes.pdf', name: 'notes.pdf'}
+    const essay = {path: '/Users/me/Studies/essay.docx', name: 'essay.docx'}
+
+    drop(document.body, [notes])
+    expect(screen.queryByTestId('attachment-tray')).not.toBeInTheDocument()
+
+    drop(screen.getByLabelText('Message the Dean'), [notes, essay])
+    drop(chat, [notes])
+    expect(screen.getByTestId('attachment-tray')).toHaveTextContent('notes.pdf')
+    expect(within(screen.getByTestId('attachment-tray')).getAllByRole('listitem')).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', {name: 'Remove essay.docx'}))
+    expect(screen.getByTestId('attachment-tray')).not.toHaveTextContent('essay.docx')
+
+    fireEvent.click(screen.getByRole('button', {name: 'Send'}))
+    expect(hook.send).toHaveBeenCalledWith('', [expect.objectContaining(notes)])
+    await waitFor(() => expect(screen.queryByTestId('attachment-tray')).not.toBeInTheDocument())
   })
 
   it('switches threads from the picker, with a star on main', async () => {

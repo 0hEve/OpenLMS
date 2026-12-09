@@ -53,6 +53,21 @@ test("rejects material folders that are too broad or missing", () => {
   }
 });
 
+test("an attached file is readable on its own, never its folder, and never writable", () => {
+  const f = fixture();
+  const file = path.join(f.materials, "notes.tex");
+  fs.writeFileSync(path.join(f.materials, "other.tex"), "y");
+  const policy = buildSandboxPolicy({ workspace: f.workspace, readRoots: [file] }, { facultyRoot: f.facultyRoot, home: f.home });
+  assert.deepEqual(policy.readRoots, [file]);
+  assert.ok(canRead(policy, file));
+  assert.ok(!canRead(policy, path.join(f.materials, "other.tex")));
+  assert.ok(!canWrite(policy, file));
+  assert.throws(
+    () => buildSandboxPolicy({ workspace: f.workspace, readRoots: [path.join(f.home, ".ssh", "id_ed25519")] }, { facultyRoot: f.facultyRoot, home: f.home }),
+    SandboxError,
+  );
+});
+
 test("a symlink inside the workspace cannot widen the box", () => {
   const f = fixture();
   const policy = buildSandboxPolicy({ workspace: f.workspace }, { facultyRoot: f.facultyRoot, home: f.home });

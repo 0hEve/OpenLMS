@@ -265,7 +265,7 @@ export class FacultyNetwork {
       if (callerCtx) {
         const allowed = callerCtx.allowedReadRoots || [];
         for (const dir of materials) {
-          if (!isInsideAny(dir, allowed)) throw new SandboxError(`material folder is outside the learner folders shared with office hours: ${dir}`);
+          if (!isInsideAny(dir, allowed)) throw new SandboxError(`material path is outside the learner folders and files shared with office hours: ${dir}`);
         }
       }
     }

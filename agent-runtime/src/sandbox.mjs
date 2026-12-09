@@ -1,7 +1,7 @@
 // The box a faculty agent works in, shared by both providers:
 //
 //   workspace   read + write   the course agent's own folder under OPENLMS_HOME/faculty
-//   readRoots   read only      the learner's material folders (lecture notes, books, past papers)
+//   readRoots   read only      the learner's material folders and files (lecture notes, books, past papers)
 //   writeRoots  read + write   extra folders under the faculty root (rare)
 //
 // Everything else on disk is out of bounds. Each provider turns this policy
@@ -70,19 +70,22 @@ export function tooBroad(dir, home, { tmpdir = os.tmpdir() } = {}) {
   return secrets.some((s) => isInside(dir, s) || isInside(s, dir));
 }
 
-/** Validate one learner-supplied material folder against sandbox boundaries. */
+/**
+ * Validate one learner-supplied material folder, or a single file the learner
+ * attached, against sandbox boundaries. A file grants read access to itself only.
+ */
 export function validateMaterialDir(raw, { home, facultyRoot, openlmsHome }) {
   if (typeof raw !== "string" || !path.isAbsolute(raw)) {
-    throw new SandboxError(`material folder must be an absolute path: ${raw}`);
+    throw new SandboxError(`material path must be absolute: ${raw}`);
   }
   const dir = canonicalPath(raw);
   let stat;
   try {
     stat = fs.statSync(dir);
   } catch {
-    throw new SandboxError(`material folder does not exist: ${raw}`);
+    throw new SandboxError(`material path does not exist: ${raw}`);
   }
-  if (!stat.isDirectory()) throw new SandboxError(`material path is not a folder: ${raw}`);
+  if (!stat.isDirectory() && !stat.isFile()) throw new SandboxError(`material path is not a folder or file: ${raw}`);
   if (
     tooBroad(dir, home) ||
     isInside(facultyRoot, dir) ||
@@ -90,7 +93,7 @@ export function validateMaterialDir(raw, { home, facultyRoot, openlmsHome }) {
     isInside(openlmsHome, dir) ||
     isInside(dir, openlmsHome)
   ) {
-    throw new SandboxError(`material folder is too broad to share with an agent: ${raw}`);
+    throw new SandboxError(`material path is too broad or private to share with an agent: ${raw}`);
   }
   return dir;
 }

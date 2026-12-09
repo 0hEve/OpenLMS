@@ -19,6 +19,7 @@ echo "[openlms] compiling native Swift/WebKit app..."
 swiftc -O -swift-version 5 \
   -framework Cocoa \
   -framework WebKit \
+  -framework QuickLookThumbnailing \
   "$DESKTOP_DIR/Sources/ServiceStack.swift" \
   "$DESKTOP_DIR/Sources/SplashWindow.swift" \
   "$DESKTOP_DIR/Sources/MainWindow.swift" \
