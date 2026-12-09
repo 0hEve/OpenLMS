@@ -60,7 +60,10 @@ begin
     else
       if idle_timeout&.positive?
         idle_for = Process.clock_gettime(Process::CLOCK_MONOTONIC) - last_work_at
-        break if idle_for >= idle_timeout
+        # Wait for jobs due soon (retries, a debounced faculty event); a far-future job
+        # alone does not keep the worker running. A new job relaunches the worker.
+        break if idle_for >= idle_timeout &&
+                 !Delayed::Job.where(queue:, failed_at: nil, locked_by: nil).where(run_at: ..30.minutes.from_now).exists?
       end
       # rubocop:disable Lint/NoSleep
       sleep(sleep_delay) unless stop_requested
