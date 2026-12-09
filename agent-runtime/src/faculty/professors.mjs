@@ -25,6 +25,12 @@ const EVENT_TYPE = /^[a-z]+(?:\.[a-z_]+)+$/;
 // Any sign a turn got going: then retrying it could do the same work twice.
 const WORK_EVENTS = new Set(["tool.started", "tool.completed", "files.changed", "message", "sandbox.denied"]);
 const text = (value, max) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+// OpenLMS's count of the learner's unfinished work ({ days, items }), which sets the rolling buffer.
+function workAhead(value) {
+  const days = Number(value?.days);
+  const items = Number(value?.items);
+  return Number.isFinite(days) && days >= 0 && Number.isInteger(items) && items >= 0 ? { days, items } : undefined;
+}
 
 const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolve) => run.once("finished", resolve)));
 
@@ -161,6 +167,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         title: text(body.title, 200),
         summary: text(body.summary, 4000),
         payload: body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : {},
+        workAhead: workAhead(body.work_ahead),
       };
       // The whole event (turn, dreams, memory and git writes) holds the course lane, so
       // work the Dean assigns never runs in between. It starts after work already queued

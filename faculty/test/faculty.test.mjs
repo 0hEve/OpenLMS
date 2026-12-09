@@ -539,6 +539,27 @@ test("rolling horizon keeps extending with no hard deadline cutoff and weekly av
   assert.equal(extended.reason, "below_buffer_horizon");
   assert.equal(extended.targetThroughAt, "2027-06-02T00:00:00.000Z");
 
+  // The buffer follows the learner, not the calendar: four weeks authored but all finished
+  // in two days leaves nothing ahead, so the professor authors the next items now.
+  const raced = evaluateBufferStatus({ authoredThroughAt: "2027-03-01T00:00:00Z", workAhead: { days: 0, items: 0 }, bufferDays: 28, now });
+  assert.equal(raced.needsAuthoring, true);
+  assert.equal(raced.reason, "below_buffer_horizon");
+  assert.equal(raced.remainingBufferDays, 0);
+
+  // Finishing one item of a full buffer drops it below target at once.
+  const oneDone = evaluateBufferStatus({ authoredThroughAt: "2027-03-01T00:00:00Z", workAhead: { days: 25, items: 7 }, bufferDays: 28, now });
+  assert.equal(oneDone.needsAuthoring, true);
+
+  // A learner who has fallen behind still has the overdue work ahead: nothing new piles on.
+  const behind = evaluateBufferStatus({ authoredThroughAt: "2027-01-20T00:00:00Z", workAhead: { days: 30, items: 9 }, bufferDays: 28, now });
+  assert.equal(behind.needsAuthoring, false);
+  assert.equal(behind.reason, "buffer_healthy");
+
+  // A course the professor marked complete stops authoring, whatever is left.
+  const done = evaluateBufferStatus({ authoredThroughAt: "2027-03-01T00:00:00Z", completedAt: "2027-02-01T00:00:00Z", workAhead: { days: 0, items: 0 }, now });
+  assert.equal(done.needsAuthoring, false);
+  assert.equal(done.reason, "course_complete");
+
   const avail = normalizeWeeklyAvailability({ Monday: 1.5, wed: 2, sun: 3.5 });
   assert.equal(avail.weeklyHours, 7);
   assert.deepEqual(avail.weeklyAvailability, { mon: 1.5, wed: 2, sun: 3.5 });

@@ -153,7 +153,7 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 ## Teaching & Pacing Model
 - Weekly commitment: **${formatAvailability(weeklyAvailability, weeklyHours)}**. Do not enforce hard deadlines—maintain an adaptive **projected completion date**.
 - Assess prior knowledge first (diagnostic quiz/interview), pick the best format per topic, and let **mastery** decide progression.
-- Author linearly ~${bufferDays} days ahead on a rolling horizon; if the learner moves faster, keep material coming.
+- Keep ~${bufferDays} days of unfinished work ahead of the learner. As they finish work, author the next items, so a fast learner never runs out. Stop when the course is done or they have shown mastery, and mark it complete.
 
 ## Memory
 ${memoryConventions()}
@@ -494,6 +494,7 @@ export function provisionCourseWorkspace({
     bufferDays: resolvedBuffer,
     provider: resolvedProvider,
     authoredThroughAt: existing.authoredThroughAt || null,
+    completedAt: existing.completedAt || null,
     sessions: existing.sessions || {},
     sourceFolders: mountedSources.map((m) => m.targetPath),
     sourceUrls: resolvedUrls,

@@ -214,9 +214,10 @@ test("FacultyNetwork server: provisioning, solution_keys isolation, run tokens, 
             Authorization: `Bearer ${opts.mcpServer.env.OPENLMS_RUN_TOKEN}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ syllabus_hours: 48, authored_through: "2026-12-31", status_note: "Week 1 ready" }),
+          body: JSON.stringify({ syllabus_hours: 48, authored_through: "2026-12-31", status_note: "Week 1 ready", course_complete: true }),
         });
         assert.equal(res.status, 200);
+        assert.match((await res.json()).completed_at, /^\d{4}-/);
         run.emit({ type: "message", text: "Built syllabus (48h) and Week 1 modules." });
         return { status: "completed", sessionId: "sess_course_1" };
       }
@@ -321,6 +322,7 @@ test("FacultyNetwork server: provisioning, solution_keys isolation, run tokens, 
     const roster2 = await (await fetch(`${base}/faculty/roster`, { headers: adminHeaders })).json();
     assert.equal(roster2.courses[0].syllabus_hours, 48);
     assert.equal(roster2.courses[0].authored_through, "2026-12-31");
+    assert.ok(roster2.courses[0].completed_at, "the Dean sees the course is complete");
 
     // Verify course run got OPENLMS_SCOPED_COURSE_ID and run token (never adminToken).
     const courseEnv = observedMcpEnvs.find((e) => e.env.OPENLMS_MCP_ROLE === "course");

@@ -28,7 +28,7 @@ describe OpenLms::FacultyEvents do
   before { described_class.enabled = true }
   after { described_class.enabled = nil }
 
-  # [course_id, event] for each event queued to send now (not a pending progress report).
+  # [course_id, event, learner_id] for each event queued to send now (not a pending progress report).
   def queued
     Delayed::Job.where(tag: "OpenLms::FacultyEvents.deliver", singleton: nil).order(:id).map { |job| job.payload_object.args }
   end
@@ -39,8 +39,9 @@ describe OpenLms::FacultyEvents do
     it "wakes the professor when the learner hands in work" do
       assignment.submit_homework(student, submission_type: "online_text_entry", body: "answer")
 
-      course_id, event = queued.sole
+      course_id, event, learner_id = queued.sole
       expect(course_id).to be(course.id)
+      expect(learner_id).to be(student.id)
       expect(event[:type]).to eql("submission.submitted")
       expect(event[:payload]).to eql({ assignment_id: assignment.id })
     end
@@ -127,7 +128,7 @@ describe OpenLms::FacultyEvents do
       expect(queued).to be_empty
       job = progress_jobs.sole
       expect(job.run_at).to be > 14.minutes.from_now
-      expect(job.payload_object.args.last).to include(type: "module.progress_updated", payload: { module_id: context_module.id })
+      expect(job.payload_object.args.second).to include(type: "module.progress_updated", payload: { module_id: context_module.id })
     end
 
     it "does not report progress the professor's grade made" do
@@ -199,6 +200,47 @@ describe OpenLms::FacultyEvents do
     end
   end
 
+  describe ".work_ahead" do
+    let(:start) { 2.weeks.ago.beginning_of_day }
+
+    before { course.update!(start_at: start) }
+
+    def homework(title, due_at, published: true)
+      course.assignments.create!(title:, due_at:, submission_types: "online_text_entry", points_possible: 10,
+                                 workflow_state: published ? "published" : "unpublished")
+    end
+
+    def ahead
+      described_class.work_ahead(course, student.id)
+    end
+
+    it "counts the plan's days the learner has left, wherever the calendar is" do
+      ps1 = homework("PS1", start + 3.days)
+      ps2 = homework("PS2", start + 7.days)
+      ps3 = homework("PS3", start + 10.days)
+      homework("PS4", start + 14.days)
+      homework("Draft", start + 20.days, published: false)
+      course.assignments.create!(title: "Undated reading", submission_types: "online_text_entry")
+      expect(ahead).to eql({ days: 14.0, items: 4 })
+
+      # Done early, long before its due date: the buffer shrinks now, not when the date passes.
+      ps3.submit_homework(student, submission_type: "online_text_entry", body: "answer")
+      expect(ahead).to eql({ days: 11.0, items: 3 })
+
+      # Excused or graded without a hand-in is done too; overdue work still counts.
+      ps1.grade_student(student, excuse: true, grader: professor)
+      ps2.grade_student(student, grade: 8, grader: professor)
+      expect(ahead).to eql({ days: 4.0, items: 1 })
+    end
+
+    it "splits a day among items due together and caps one item at a week" do
+      homework("Quiz A", start + 2.days)
+      homework("Quiz B", start + 2.days)
+      homework("Final", start + 90.days)
+      expect(ahead).to eql({ days: 9.0, items: 3 })
+    end
+  end
+
   describe ".deliver" do
     let(:url) { "http://127.0.0.1:3941/faculty/courses/42/events" }
     let(:event) { { type: "quiz.completed", summary: "4/10" } }
@@ -217,6 +259,16 @@ describe OpenLms::FacultyEvents do
              .with(body: event.to_json, headers: { "Authorization" => "Bearer secret-token" })
              .to_return(status: 202, body: { queued: true }.to_json)
       expect(described_class.deliver(42, event)).to eql({ "queued" => true })
+      expect(stub).to have_been_requested
+    end
+
+    it "adds the learner's unfinished work when it knows the learner" do
+      course.assignments.create!(title: "PS1", due_at: 3.days.from_now, submission_types: "online_text_entry", workflow_state: "published")
+      url = "http://127.0.0.1:3941/faculty/courses/#{course.id}/events"
+      stub = stub_request(:post, url).with(body: hash_including("type" => "quiz.completed", "work_ahead" => { "days" => 7.0, "items" => 1 }))
+                                     .to_return(status: 202, body: "{}")
+      course.update!(start_at: 1.week.ago)
+      described_class.deliver(course.id, event, student.id)
       expect(stub).to have_been_requested
     end
 

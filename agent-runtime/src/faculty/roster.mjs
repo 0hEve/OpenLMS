@@ -49,6 +49,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
       syllabus_hours: ws.syllabusHours ?? null,
       authored_through: ws.authoredThroughAt || null,
       projected_completion: ws.projectedCompletionAt || null,
+      completed_at: ws.completedAt || null,
       status_note: ws.statusNote ? singleLine(ws.statusNote) : null,
       weekly_hours: ws.weeklyHours ?? null,
       ...(includeExcerpts
@@ -79,6 +80,7 @@ export function buildFacultyRoster({ facultyRoot, runs, ledger, callerBot = null
                 `state=${c.state}`,
                 full?.syllabus_hours && `syllabus=${full.syllabus_hours}h`,
                 full?.authored_through && `authored_through=${full.authored_through}`,
+                full?.completed_at && "complete",
                 full?.status_note && `note=${full.status_note}`,
               ]
                 .filter(Boolean)

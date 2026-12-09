@@ -189,6 +189,34 @@ test("each turn reads saved state fresh, and a finished module only journals", a
   assert.ok(fs.readdirSync(path.join(ws.courseDir, "students", "student-1", "journal")).some((f) => f.endsWith(".md")));
 });
 
+test("the buffer follows the learner's unfinished work, not the calendar, until the course is complete", async () => {
+  const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
+  updateCourseMetadata(ws, { authoredThroughAt: new Date(Date.now() + 40 * 86_400_000).toISOString() });
+  const submit = async (summary, workAhead) => {
+    const before = calls.length;
+    const res = await api("/faculty/courses/242/events", { method: "POST", body: { type: "submission.submitted", summary, work_ahead: workAhead } });
+    assert.equal(res.status, 202, JSON.stringify(res.body));
+    await until(() => calls.slice(before).some((c) => c.prompt.includes(summary)), "the submission turn");
+    await idle();
+    return calls.slice(before).find((c) => c.prompt.includes(summary));
+  };
+
+  // 40 days authored, but the learner finished almost all of it: author the next item now.
+  const fast = await submit("Handed in PS4 early", { days: 3.5, items: 1 });
+  assert.match(fast.prompt, /Rolling buffer:\*\* below_buffer_horizon \(3\.5d of unfinished work in 1 item\(s\) ahead of the learner; target 28d\)/);
+  assert.match(fast.prompt, /Grade against your rubric[\s\S]*Author and publish the next item\(s\) now/);
+
+  const full = await submit("Handed in PS5", { days: 30, items: 8 });
+  assert.match(full.prompt, /Rolling buffer:\*\* buffer_healthy \(30d of unfinished work/);
+  assert.doesNotMatch(full.prompt, /Author and publish/);
+
+  updateCourseMetadata(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }), { completedAt: new Date().toISOString() });
+  const finished = await submit("Handed in the last problem set", { days: 0, items: 0 });
+  assert.match(finished.prompt, /Rolling buffer:\*\* course_complete/);
+  assert.match(finished.prompt, /author no new material/);
+  updateCourseMetadata(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }), { completedAt: null });
+});
+
 test("the nightly dream runs on the dreaming model in a fresh session: courses first, then the Dean", async () => {
   const saved = await api("/settings", { method: "PATCH", body: { dreaming: { provider: "openai", model: "openai-dreamer", effort: "medium" } } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
