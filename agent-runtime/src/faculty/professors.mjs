@@ -1,9 +1,9 @@
 // The faculty/ course bots (PR #12), driven by this runtime. A bot turns a course
 // event into a wake prompt (event, memory index, rolling buffer) and journals it.
 // Each turn runs here as an ordinary course-professor run: same lane, sandbox,
-// scoped MCP tools and saved session as the work the Dean assigns. Memory upkeep
-// (dreams and compaction, for courses and the Dean) runs through the same bots on
-// the dreaming model, in fresh sessions; the memory keeper decides when.
+// scoped MCP tools and saved session as the work the Dean assigns. Dreams (for
+// courses and the Dean) run through the same bots on the dreaming model, in fresh
+// sessions; the memory keeper decides when.
 import {
   createProviderAdapter,
   FacultyOrchestrator,
@@ -43,7 +43,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     const dean = policy.role === "dean";
     if (policy.role !== "course" && !dean) throw new Error(`Unsupported faculty role: ${policy.role}`);
     if (dean && !memory) throw new Error("The Dean's live turns come from office hours, not the faculty bots");
-    const label = memory ? `${phase === "dream" ? "Dreaming" : "Compacting memory"}` : [phase, metadata?.eventType].filter(Boolean).join(" ");
+    const label = memory ? "Dreaming" : [phase, metadata?.eventType].filter(Boolean).join(" ");
     const start = () =>
       startRun({
         agent: dean ? { kind: "dean", mode: "work" } : { kind: "course", courseId: policy.courseId, mode: "work" },
@@ -51,7 +51,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         // The workspace's AGENTS.md (Claude does not load it from the workspace by itself).
         systemPrompt: spec.systemPrompt,
         label,
-        // The caller holds the lane (see dispatch and memoryTask); its turns run beside it.
+        // The caller holds the lane (see dispatch and dream); its turns run beside it.
         lane: dean ? `${DEAN_LANE}:events` : `course-${policy.courseId}:events`,
         memory,
       });
@@ -99,58 +99,42 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     return faculty().registerCourse({ courseId });
   }
 
-  /** Every provisioned course, registered as a bot (the Dean dream reads all of them). */
-  function allBots() {
-    return listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome })
-      .map((c) => {
-        try {
-          return bot(c.courseId);
-        } catch (error) {
-          log(`[professors] course ${c.courseId}: ${error.message}`);
-          return null;
-        }
-      })
-      .filter(Boolean);
-  }
+  const listCourses = () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome });
 
   /**
-   * Run one memory task ("dream" or "compact") for a course or the Dean, holding
-   * its lane so no other turn edits the same memory meanwhile. Live work comes
-   * first: a turn queued on the lane (or a Dean side thread) cancels the task's
-   * run and starts right after. A cut-short dream resumes later (memory-keeper);
-   * a cut-short compaction still spills the index under its cap. Resolves with
-   * the faculty result.
+   * Dream for a course or the Dean, holding its lane so no other turn edits the
+   * same memory meanwhile. Live work comes first: a turn queued on the lane (or
+   * a Dean side thread) cancels the dream run, waits while memory is put back,
+   * then starts; the memory keeper dreams again once the agent is quiet.
    */
-  function memoryTask({ kind, courseId = null }, task) {
+  function dream({ kind, courseId = null }) {
     const b = kind === "dean" ? null : bot(String(courseId));
     if (kind !== "dean" && !b) return Promise.reject(new ProfessorError(404, `course ${courseId} has no professor yet`));
     const lane = b ? b.botId : DEAN_LANE;
-    const work = async () => {
-      if (!b) {
-        for (const course of allBots()) {
-          const fresh = load(course.courseId);
-          if (fresh) course.workspace = fresh;
-        }
-        return task === "dream" ? faculty().runDeanDream() : faculty().runDeanCompaction();
-      }
-      const fresh = load(b.courseId);
-      if (!fresh) throw new Error("the course workspace is gone");
-      b.workspace = fresh;
-      return b.handleEvent({ type: task === "dream" ? "dream.requested" : "memory.compact" });
-    };
     return runs.hold(
       lane,
       async () => {
         const stopYielding = runs.yieldTo(lane, () => {
-          log(`[professors] ${lane}: live work arrived, pausing ${task}`);
+          log(`[professors] ${lane}: live work arrived, pausing the dream`);
           for (const r of runs.list()) {
-            if (r.memory && !r.finishedAt && r.lane === `${lane}:events`) {
-              cancelRun(r.id).catch((error) => log(`[professors] cancel ${r.id} failed: ${error.message}`));
-            }
+            if (r.memory && !r.finishedAt && r.lane === `${lane}:events`) cancelRun(r.id).catch((error) => log(`[professors] cancel ${r.id} failed: ${error.message}`));
           }
         });
         try {
-          return await work();
+          if (!b) {
+            // The Dean's dream reads every course's index, as saved now.
+            for (const { courseId: id } of listCourses()) {
+              try {
+                const course = bot(id);
+                if (course) course.workspace = load(id) || course.workspace;
+              } catch (error) {
+                log(`[professors] course ${id}: ${error.message}`);
+              }
+            }
+            return await faculty().runDeanDream();
+          }
+          b.workspace = load(b.courseId) || b.workspace;
+          return await b.handleEvent({ type: "dream.requested" });
         } finally {
           stopYielding();
         }
@@ -160,8 +144,8 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
   }
 
   return {
-    memoryTask,
-    listCourses: () => listCourseWorkspaces({ facultyRoot: config.facultyRoot, openlmsHome: config.openlmsHome }),
+    dream,
+    listCourses,
     load,
     /** Wake a course's professor with an event (submission, finished quiz, module progress...). */
     dispatch(courseId, body) {

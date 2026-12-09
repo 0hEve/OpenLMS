@@ -4,10 +4,10 @@ import path from "node:path";
 import { assertPathAccess } from "./sandbox.mjs";
 import { ensureStudentWorkspace, sanitizeId, slugify } from "./workspace.mjs";
 
-// MEMORY.md is the master index every run loads. Details live in `memory/`
-// notes below it; compaction keeps the index under these caps.
-export const MAX_MEMORY_LINES = 300;
-export const MAX_MEMORY_BYTES = 48 * 1024;
+// MEMORY.md is the master index every run loads; details live in `memory/`
+// notes below it. 200 lines / 25 KB is what Claude Code loads of its own index.
+export const MAX_MEMORY_LINES = 200;
+export const MAX_MEMORY_BYTES = 25 * 1024;
 export const MEMORY_DIRNAME = "memory";
 
 function fileStamp(date = new Date()) {
@@ -100,10 +100,9 @@ export function memoryStatus(filePath, { maxLines = MAX_MEMORY_LINES, maxBytes =
 }
 
 /**
- * Last-resort cap for MEMORY.md, used only when compaction did not bring it
- * under the caps. Nothing is deleted: the tail moves into
- * `memory/_overflow/<stamp>.md` and the index keeps a pointer to it, so the
- * next dream can fold it back in.
+ * Keep MEMORY.md under its caps without losing anything: the tail moves into
+ * `memory/_overflow/<stamp>.md` and the index keeps a pointer to it. The
+ * overflow makes a dream due, which folds it back into notes.
  */
 export function enforceMemoryCap(filePath, policy, { maxLines = MAX_MEMORY_LINES, maxBytes = MAX_MEMORY_BYTES } = {}) {
   assertPathAccess(policy, filePath, "write");
@@ -156,8 +155,8 @@ export function archiveStudentJournals(workspace, journals) {
   return archived;
 }
 
-/** Newest modification time among memory files under `dir` (MEMORY.md, `memory/`, and `extra`). */
-export function latestMemoryChange(dir, extra = []) {
+/** Newest modification time of the Markdown files at `targets` (files or folders). */
+export function newestMarkdownChange(targets) {
   let latest = 0;
   const visit = (target, depth = 0) => {
     let stat;
@@ -166,15 +165,13 @@ export function latestMemoryChange(dir, extra = []) {
     } catch {
       return;
     }
-    if (stat.isSymbolicLink()) return;
-    if (stat.isDirectory()) {
-      if (depth > 8) return;
+    if (stat.isDirectory() && depth <= 8) {
       for (const entry of fs.readdirSync(target)) if (!entry.startsWith(".")) visit(path.join(target, entry), depth + 1);
-      return;
+    } else if (stat.isFile() && target.endsWith(".md")) {
+      latest = Math.max(latest, stat.mtimeMs);
     }
-    if (stat.isFile() && target.endsWith(".md")) latest = Math.max(latest, stat.mtimeMs);
   };
-  for (const target of [path.join(dir, "MEMORY.md"), path.join(dir, MEMORY_DIRNAME), ...extra]) visit(target);
+  for (const target of targets) visit(target);
   return latest;
 }
 

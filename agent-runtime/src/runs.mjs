@@ -21,7 +21,7 @@ export class Run extends EventEmitter {
     this.effort = effort;
     this.lane = lane || null;
     this.label = label || null;
-    // Memory upkeep (a dream or compaction): it gives way to live work.
+    // A dream: it gives way to live work.
     this.memory = Boolean(memory);
     this.workspace = workspace;
     this.status = "queued";
@@ -120,51 +120,37 @@ export class RunRegistry {
   }
 
   /**
-   * Memory upkeep holding `lane` gives way to live work: the first other run or
-   * hold on the lane, or on a sub-lane such as a Dean side thread, calls
-   * `onPreempt`, and memory runs the holder starts after that are cancelled
-   * before they begin. Live runs on a sub-lane (which do not queue behind the
-   * hold) wait until the upkeep has stopped and put memory back. Returns a
-   * function that ends the yield.
+   * A dream holding `lane` gives way to live work: the first live run or hold
+   * on the lane, or on a sub-lane such as a Dean side thread, calls `onPreempt`
+   * and waits until the dream has stopped and put memory back. Dream runs
+   * started after that are cancelled before they begin. Returns a function that
+   * ends the yield.
    */
   yieldTo(lane, onPreempt) {
-    let resolve;
-    const done = new Promise((r) => {
-      resolve = r;
+    let end;
+    const done = new Promise((resolve) => {
+      end = resolve;
     });
-    const entry = { lane, preempted: false, onPreempt, done };
+    const entry = { lane, onPreempt, preempted: false, done };
     this.yielding.add(entry);
     return () => {
       this.yielding.delete(entry);
-      resolve();
+      end();
     };
   }
 
-  /** Live work on `lane`: interrupt upkeep that yields to it. Returns what to wait for. */
-  preempt(lane) {
-    const waits = [];
-    if (!lane) return waits;
-    for (const entry of this.yielding) {
-      if (lane !== entry.lane && !lane.startsWith(`${entry.lane}:`)) continue;
-      waits.push(entry.done);
-      if (entry.preempted) continue;
-      entry.preempted = true;
+  gate(lane, memory) {
+    const hits = lane ? [...this.yielding].filter((e) => lane === e.lane || lane.startsWith(`${e.lane}:`)) : [];
+    if (memory) return { cancel: hits.some((e) => e.preempted), waits: [] };
+    for (const e of hits.filter((h) => !h.preempted)) {
+      e.preempted = true;
       try {
-        entry.onPreempt();
+        e.onPreempt();
       } catch (error) {
-        this.log(`[runs] preempting ${entry.lane} failed: ${error.message}`);
+        this.log(`[runs] preempting ${e.lane} failed: ${error.message}`);
       }
     }
-    return waits;
-  }
-
-  /** Upkeep already interrupted on the lane `run` belongs to. */
-  preempted(lane) {
-    if (!lane) return false;
-    for (const entry of this.yielding) {
-      if (entry.preempted && (lane === entry.lane || lane.startsWith(`${entry.lane}:`))) return true;
-    }
-    return false;
+    return { cancel: false, waits: hits.map((e) => e.done) };
   }
 
   /**
@@ -177,13 +163,8 @@ export class RunRegistry {
    */
   start(meta, execute) {
     const run = new Run({ ...meta, transcriptDir: this.runsDir });
-    // Live work interrupts memory upkeep on its lane; upkeep already interrupted does not start.
-    let waits = [];
-    if (run.memory) {
-      if (this.preempted(run.lane)) run.cancelRequested = true;
-    } else {
-      waits = this.preempt(run.lane);
-    }
+    const { cancel, waits } = this.gate(run.lane, run.memory);
+    if (cancel) run.cancelRequested = true;
     const pool = meta.pool === "consult" ? this.consultPool : this.workPool;
     this.runs.set(run.id, run);
     const previous = Promise.all([((run.lane && this.lanes.get(run.lane)) || Promise.resolve()).catch(() => {}), ...waits]);
@@ -227,11 +208,11 @@ export class RunRegistry {
    * Hold a lane for work that spans several runs (a course event: its turn, its
    * dreams and the memory writes between them). Runs queued on the lane meanwhile
    * start once `fn` settles. `fn` must queue its own runs on another lane, such
-   * as `<lane>:events`, or it would wait for itself. A hold for live work
-   * interrupts memory upkeep on the lane (see yieldTo); `memory` marks upkeep.
+   * as `<lane>:events`, or it would wait for itself. A live hold interrupts a
+   * dream on the lane (see yieldTo); `memory` marks the dream's own hold.
    */
   hold(lane, fn, { memory = false } = {}) {
-    const waits = memory ? [] : this.preempt(lane);
+    const { waits } = this.gate(lane, memory);
     const previous = Promise.all([(this.lanes.get(lane) || Promise.resolve()).catch(() => {}), ...waits]);
     const job = previous.then(fn);
     const tail = job.catch(() => {});

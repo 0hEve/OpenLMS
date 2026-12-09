@@ -82,25 +82,23 @@ work the Dean assigns. Only the admin token may send events; answers `202` once 
 
 ### Memory upkeep
 
-Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 300 lines) over a
-`memory/` tree of notes the agent organizes itself. The memory keeper looks after it:
+Each agent's memory is `MEMORY.md` (the master index, loaded every run, under 200 lines / 25 KB)
+over a `memory/` tree of notes the agent organizes itself. After every faculty run, whatever is over
+the cap moves to `memory/_overflow/`, never deleted. The memory keeper checks every 5 minutes whether
+an agent should dream:
 
-- **Dreaming.** Once a night, from the hour set in Settings (`settings.dreaming.hour`, default 3 AM
-  local time), each course whose memory or event journals changed since its last dream dreams, then
-  the Dean: it verifies its notes against the evidence, merges duplicates, supersedes stale facts,
-  reorganizes `memory/` and rewrites the index. Course journals it folded in move to
-  `journal/archive/`. The Dean's dream gets each course's index inline. A night missed while the Mac
-  slept is caught up on the next check (every 5 minutes). A failed dream waits for the next night.
+- **When.** Once a night, from the hour set in Settings (`settings.dreaming.hour`, default 3 AM
+  local time), for each course whose memory or event journals changed since its last dream, then the
+  Dean. Sooner when the cap moved something into `memory/_overflow/`. A night missed while the Mac
+  slept is caught up on the next check; a failed dream waits for the next night.
+- **What.** The agent verifies its notes against the evidence, merges duplicates, supersedes stale
+  facts, folds the overflow back into notes and rewrites the index. Course journals it folded in move
+  to `journal/archive/`. The Dean's dream gets each course's index inline. Dreams run in fresh
+  sessions on the dreaming model (`settings.dreaming`, default Claude Opus 5.5 at medium effort) and
+  commit a git snapshot of the faculty root.
 - **Live work first.** An agent only dreams after 10 quiet minutes. A turn that arrives mid-dream
-  (an event, an assignment, a Dean chat or side thread) cancels the dream run, the memory goes back
-  to how it was before the dream, and the turn runs. The dream starts over once the agent has been
-  quiet for 10 minutes again.
-- **Compaction.** When a faculty run leaves `MEMORY.md` over the cap, a compaction run moves detail
-  into notes. Whatever is still over moves to `memory/_overflow/`, never deleted; the next dream folds it back.
-
-Both run in fresh sessions on the dreaming model (`settings.dreaming`, set in Settings > AI
-Providers; default Claude Opus 5.5 at medium effort), holding the agent's lane, and commit a git
-snapshot of the faculty root.
+  (an event, an assignment, a Dean chat or side thread) cancels the dream run, memory goes back to
+  how it was before the dream, and the turn runs. The dream starts over once the agent is quiet again.
 
 Events: `session`, `status`, `text.delta`, `reasoning.delta`, `message`, `reasoning`,
 `tool.started`, `tool.completed`, `files.changed`, `sandbox.denied`, `usage`, `error`,

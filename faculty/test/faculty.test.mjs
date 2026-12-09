@@ -87,7 +87,7 @@ test("provisions shared AGENTS.md course workspace with host-owned state, weekly
   }
   assert.ok(!fs.existsSync(path.join(ws.courseDir, "class-memory.md")));
   assert.ok(!fs.existsSync(path.join(ws.courseDir, "students/kevin/dreamed")));
-  assert.match(fs.readFileSync(path.join(ws.courseDir, "AGENTS.md"), "utf8"), /`MEMORY\.md` is the master index[\s\S]*under 300 lines[\s\S]*`memory\/` holds the notes/);
+  assert.match(fs.readFileSync(path.join(ws.courseDir, "AGENTS.md"), "utf8"), /`MEMORY\.md` is the master index[\s\S]*under 200 lines[\s\S]*`memory\/` holds the notes/);
   assert.ok(fs.existsSync(path.join(ws.deanDir, "MEMORY.md")));
   assert.ok(fs.existsSync(path.join(ws.deanDir, "memory")));
   assert.ok(fs.existsSync(path.join(ws.deanDir, "students", "kevin.md")));
@@ -331,7 +331,7 @@ test("a dream cut short for live work puts memory back and is due again right aw
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("compaction brings MEMORY.md under 300 lines; the cap spills what is left without losing it", async () => {
+test("a run that leaves MEMORY.md over 200 lines spills the rest losslessly, and the overflow makes a dream due", async () => {
   const tmp = makeTempDir();
   const orchestrator = new FacultyOrchestrator({
     facultyRoot: path.join(tmp, "faculty"),
@@ -340,57 +340,29 @@ test("compaction brings MEMORY.md under 300 lines; the cap spills what is left w
     commitSnapshots: false,
     providerFactory: () =>
       new MockProviderAdapter({
-        handler: async ({ phase, workspace }) => {
-          // A partial compaction: moves 100 lines into a note, still over the cap.
-          if (phase === "compact" && workspace.courseId) {
-            const lines = fs.readFileSync(workspace.memoryPath, "utf8").split("\n");
-            fs.mkdirSync(path.join(workspace.courseDir, "memory"), { recursive: true });
-            fs.writeFileSync(path.join(workspace.courseDir, "memory", "old.md"), lines.slice(1, 101).join("\n"));
-            fs.writeFileSync(workspace.memoryPath, [lines[0], "- [Old](memory/old.md)", ...lines.slice(101)].join("\n"));
-          }
+        handler: async ({ workspace }) => {
+          fs.writeFileSync(workspace.memoryPath, ["# Index", ...Array.from({ length: 499 }, (_, i) => `- fact ${i + 1}`)].join("\n"));
           return { output: "ok" };
         },
       }),
   });
   const ws = orchestrator.registerCourse({ courseId: "9", title: "Topology" }).workspace;
-  fs.writeFileSync(ws.memoryPath, ["# Index", ...Array.from({ length: 499 }, (_, i) => `- fact ${i + 1}`)].join("\n"));
-  assert.equal(memoryStatus(ws.memoryPath).lineCount, 500);
+  assert.equal(evaluateCourseDreamDue(ws).reason, "clock_started");
+  assert.equal(evaluateCourseDreamDue(ws).reason, "not_yet");
 
-  const { compaction } = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
-  assert.equal(compaction.compacted, true);
-  assert.equal(compaction.before.lineCount, 500);
-  assert.ok(compaction.memoryCap.trimmed, "the cap caught what compaction left over");
-  assert.ok(compaction.after.lineCount <= 300);
-  const overflow = fs.readFileSync(compaction.memoryCap.overflowPath, "utf8");
+  await orchestrator.dispatchEvent({ courseId: "9", type: "student.message", summary: "Remember everything" });
+  const status = memoryStatus(ws.memoryPath);
+  assert.ok(status.lineCount <= 200 && status.byteLength <= 25 * 1024);
   const index = fs.readFileSync(ws.memoryPath, "utf8");
-  const note = fs.readFileSync(path.join(ws.courseDir, "memory", "old.md"), "utf8");
+  const [file] = fs.readdirSync(path.join(ws.courseDir, "memory", "_overflow"));
+  assert.match(index, new RegExp(`memory/_overflow/${file.replace(".", "\\.")}`), "the index points at the overflow");
+  const overflow = fs.readFileSync(path.join(ws.courseDir, "memory", "_overflow", file), "utf8");
   for (let i = 1; i <= 499; i += 1) {
     const line = `- fact ${i}`;
-    const places = [index, note, overflow].filter((t) => t.split("\n").includes(line)).length;
-    assert.equal(places, 1, `${line} kept exactly once`);
+    assert.equal([index, overflow].filter((t) => t.split("\n").includes(line)).length, 1, `${line} kept exactly once`);
   }
-  // Under the cap: nothing to do.
-  const again = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
-  assert.equal(again.compaction.compacted, false);
-
-  // A failed compaction run (signed out) still leaves the index under the cap.
-  const bot = orchestrator.getBot("9");
-  const kept = bot.provider;
-  bot.provider = createProviderAdapter("runtime", { executor: async () => ({ status: "failed", error: "signed out" }) });
-  fs.writeFileSync(ws.memoryPath, Array.from({ length: 350 }, (_, i) => `- again ${i}`).join("\n"));
-  const failed = await orchestrator.dispatchEvent({ courseId: "9", type: "memory.compact" });
-  assert.equal(failed.compaction.compacted, false);
-  assert.match(failed.compaction.error, /signed out/);
-  assert.ok(failed.compaction.after.lineCount <= 300);
-  bot.provider = kept;
-
-  // The Dean's index compacts the same way.
-  const deanMemory = path.join(orchestrator.facultyRootInfo.deanDir, "MEMORY.md");
-  fs.writeFileSync(deanMemory, Array.from({ length: 320 }, (_, i) => `- d${i}`).join("\n"));
-  const dean = await orchestrator.runDeanCompaction();
-  assert.equal(dean.compacted, true);
-  assert.ok(memoryStatus(deanMemory).lineCount <= 300);
-
+  // The overflow does not wait for the night.
+  assert.equal(evaluateCourseDreamDue(ws).reason, "overflow");
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

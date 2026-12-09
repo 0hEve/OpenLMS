@@ -1,5 +1,10 @@
 import { DreamEngine } from "./dreaming.mjs";
-import { appendStudentJournal, readWorkingMemoryBundle, writeTranscript } from "./memory.mjs";
+import {
+  appendStudentJournal,
+  enforceMemoryCap,
+  readWorkingMemoryBundle,
+  writeTranscript,
+} from "./memory.mjs";
 import { createProviderAdapter } from "./providers.mjs";
 import { PermissionBroker } from "./sandbox.mjs";
 import {
@@ -148,14 +153,10 @@ export class CourseBot {
       const studentId = event.studentId || Object.keys(this.workspace.students)[0] || "student-1";
       if (!this.workspace.students[studentId]) ensureStudentWorkspace(this.workspace, studentId);
 
-      // Memory upkeep: the host decides when (nightly dreams, compaction over the cap).
+      // The host decides when to dream (memory-keeper).
       if (event.type === "dream.requested") {
         const dreamResult = await this.dreamEngine.runCourseDream({ workspace: this.workspace, provider: this.provider, broker: this.broker });
         return { botId: this.botId, courseId: this.courseId, eventType: event.type, dreamResult };
-      }
-      if (event.type === "memory.compact") {
-        const compaction = await this.dreamEngine.runCompaction({ workspace: this.workspace, provider: this.provider, broker: this.broker });
-        return { botId: this.botId, courseId: this.courseId, eventType: event.type, compaction };
       }
 
       const journalEntry =
@@ -201,6 +202,8 @@ export class CourseBot {
         response: run.output,
         metadata: { studentId, provider: this.provider.name },
       });
+
+      if (!run.placeholder) enforceMemoryCap(this.workspace.memoryPath, this.workspace.policy);
 
       return { botId: this.botId, courseId: this.courseId, eventType: event.type, journalEntry, bufferStatus, run, transcriptPath };
     });
@@ -287,15 +290,9 @@ export class FacultyOrchestrator {
     return bot.handleEvent(event);
   }
 
-  _deanTask(fn) {
-    const run = this._deanTail.then(fn);
-    this._deanTail = run.catch(() => {});
-    return run;
-  }
-
   /** Dream over the Dean's memory, cross-checked against every registered course. */
   runDeanDream({ provider = null } = {}) {
-    return this._deanTask(() =>
+    const run = this._deanTail.then(() =>
       this.dreamEngine.runDeanDream({
         facultyRootInfo: this.facultyRootInfo,
         courseWorkspaces: Array.from(this.bots.values()).map((b) => b.workspace),
@@ -303,16 +300,7 @@ export class FacultyOrchestrator {
         onApprovalRequest: this.onApprovalRequest,
       }),
     );
-  }
-
-  /** Bring the Dean's MEMORY.md back under its cap. */
-  runDeanCompaction({ provider = null } = {}) {
-    return this._deanTask(() =>
-      this.dreamEngine.runCompaction({
-        facultyRootInfo: this.facultyRootInfo,
-        provider: provider || this._createProvider(this.defaultProvider),
-        onApprovalRequest: this.onApprovalRequest,
-      }),
-    );
+    this._deanTail = run.catch(() => {});
+    return run;
   }
 }

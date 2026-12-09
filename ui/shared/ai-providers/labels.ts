@@ -82,26 +82,6 @@ export function resolveSelection(
   return {provider, model, effort: pickEffort(model, selection.effort)}
 }
 
-const MODEL_FAMILIES = ['sol', 'astra', 'terra', 'luna', 'opus', 'sonnet', 'fable', 'haiku']
-
-function familyOf(text: string): string | undefined {
-  const lower = text.toLowerCase()
-  return MODEL_FAMILIES.find(f => new RegExp(`(^|[^a-z])${f}([^a-z]|$)`).test(lower))
-}
-
-/**
- * The listed model for `id`: the same id, else the listed model of its family
- * (a saved "claude-opus-5-5" finds the harness's "opus" alias). Each provider
- * lists one model per family.
- */
-export function findModel(models: ProviderModel[], id: string | null): ProviderModel | undefined {
-  if (!id) return undefined
-  const exact = models.find(m => m.id === id)
-  if (exact) return exact
-  const family = familyOf(id)
-  return family ? models.find(m => familyOf(`${m.id} ${m.displayName}`) === family) : undefined
-}
-
 export function pickEffort(model: ProviderModel | undefined, wanted: string | null): string | null {
   if (!model || model.efforts.length === 0) return null
   if (wanted && model.efforts.includes(wanted)) return wanted

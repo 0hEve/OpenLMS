@@ -44,9 +44,9 @@ export {
   archiveStudentJournals,
   commitMemorySnapshot,
   enforceMemoryCap,
-  latestMemoryChange,
   listStudentJournals,
   memoryStatus,
+  newestMarkdownChange,
   readWorkingMemoryBundle,
   writeTranscript,
 } from "./memory.mjs";
@@ -55,7 +55,6 @@ export {
   DEFAULT_DREAM_HOUR,
   dreamSlot,
   DreamEngine,
-  buildCompactionPrompt,
   buildCourseDreamPrompt,
   buildDeanDreamPrompt,
   evaluateCourseDreamDue,

@@ -25,7 +25,6 @@ import {View} from '@instructure/ui-view'
 import {showFlashError} from '@instructure/platform-alerts'
 import {
   effortLabel,
-  findModel,
   providerName,
   saveDreaming,
   type AgentSettings,
@@ -61,17 +60,16 @@ function hourLabel(hour: number): string {
 }
 
 /**
- * The model that dreams: it consolidates the Dean's and each professor's
- * memory once a night, at the chosen local hour, and compacts MEMORY.md when
- * it grows past its cap. Any model a provider lists may dream, enabled for the
- * faculty or not.
+ * The model that dreams over the Dean's and each professor's memory, once a
+ * night at the chosen local hour. Any model a provider lists may dream,
+ * enabled for the faculty or not.
  */
 export function DreamingCard({overview, onSettings}: DreamingCardProps) {
   const [draft, setDraft] = useState<Dreaming | null>(null)
   const dreaming = draft ?? overview.settings.dreaming
   const provider = overview.providers.find(p => p.id === dreaming.provider)
   const models = provider?.models ?? []
-  const model = findModel(models, dreaming.model)
+  const model = models.find(m => m.id === dreaming.model)
 
   // Saves reach the runtime in the order chosen; only the newest settles the card.
   const latest = useRef(0)
@@ -91,22 +89,18 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
       })
   }
 
-  const chooseProvider = (id: ProviderId) => {
-    if (id === dreaming.provider) return
-    const target = overview.providers.find(p => p.id === id)
-    const first = target?.models.find(m => m.isDefault) ?? target?.models[0]
-    if (!first) return
-    save({
-      ...dreaming,
-      provider: id,
-      model: first.id,
-      effort: pickDreamEffort(first, dreaming.effort),
-    })
+  const chooseModel = (id: ProviderId, next: ProviderModel | undefined) => {
+    if (next)
+      save({
+        ...dreaming,
+        provider: id,
+        model: next.id,
+        effort: pickDreamEffort(next, dreaming.effort),
+      })
   }
-
-  const chooseModel = (id: string) => {
-    const next = models.find(m => m.id === id)
-    save({...dreaming, model: id, effort: pickDreamEffort(next, dreaming.effort)})
+  const chooseProvider = (id: ProviderId) => {
+    const listed = overview.providers.find(p => p.id === id)?.models ?? []
+    if (id !== dreaming.provider) chooseModel(id, listed.find(m => m.isDefault) ?? listed[0])
   }
 
   return (
@@ -123,69 +117,78 @@ export function DreamingCard({overview, onSettings}: DreamingCardProps) {
         {I18n.t('Dreaming')}
       </Heading>
       <Flex gap="small" wrap="wrap" alignItems="end">
-        <Flex.Item size="11rem" shouldShrink>
-          <SimpleSelect
-            renderLabel={I18n.t('Provider')}
-            value={dreaming.provider}
-            onChange={(_e, {value}) => chooseProvider(value as ProviderId)}
-            data-testid="dreaming-provider"
-          >
-            {overview.providers.map(p => (
-              <SimpleSelect.Option key={p.id} id={`dreaming-provider-${p.id}`} value={p.id}>
-                {providerName(p.id)}
-              </SimpleSelect.Option>
-            ))}
-          </SimpleSelect>
-        </Flex.Item>
-        <Flex.Item size="13rem" shouldShrink>
-          <SimpleSelect
-            renderLabel={I18n.t('Model')}
-            value={model ? model.id : ''}
-            placeholder={I18n.t('Choose a model')}
-            interaction={models.length ? 'enabled' : 'disabled'}
-            onChange={(_e, {value}) => chooseModel(String(value))}
-            data-testid="dreaming-model"
-          >
-            {models.map(m => (
-              <SimpleSelect.Option key={m.id} id={`dreaming-model-${m.id}`} value={m.id}>
-                {m.displayName}
-              </SimpleSelect.Option>
-            ))}
-          </SimpleSelect>
-        </Flex.Item>
+        <Choice
+          name="provider"
+          label={I18n.t('Provider')}
+          size="11rem"
+          value={dreaming.provider}
+          options={overview.providers.map(p => ({value: p.id, label: providerName(p.id)}))}
+          onChange={id => chooseProvider(id as ProviderId)}
+        />
+        <Choice
+          name="model"
+          label={I18n.t('Model')}
+          size="13rem"
+          value={model?.id ?? ''}
+          placeholder={I18n.t('Choose a model')}
+          options={models.map(m => ({value: m.id, label: m.displayName}))}
+          onChange={id =>
+            chooseModel(
+              dreaming.provider,
+              models.find(m => m.id === id),
+            )
+          }
+        />
         {model && model.efforts.length > 0 && (
-          <Flex.Item size="9rem" shouldShrink>
-            <SimpleSelect
-              renderLabel={I18n.t('Effort')}
-              value={pickDreamEffort(model, dreaming.effort) ?? ''}
-              onChange={(_e, {value}) =>
-                save({...dreaming, model: model.id, effort: String(value)})
-              }
-              data-testid="dreaming-effort"
-            >
-              {model.efforts.map(e => (
-                <SimpleSelect.Option key={e} id={`dreaming-effort-${e}`} value={e}>
-                  {effortLabel(e)}
-                </SimpleSelect.Option>
-              ))}
-            </SimpleSelect>
-          </Flex.Item>
+          <Choice
+            name="effort"
+            label={I18n.t('Effort')}
+            size="9rem"
+            value={pickDreamEffort(model, dreaming.effort) ?? ''}
+            options={model.efforts.map(e => ({value: e, label: effortLabel(e)}))}
+            onChange={effort => save({...dreaming, model: model.id, effort})}
+          />
         )}
-        <Flex.Item size="8rem" shouldShrink>
-          <SimpleSelect
-            renderLabel={I18n.t('Time')}
-            value={String(dreaming.hour)}
-            onChange={(_e, {value}) => save({...dreaming, hour: Number(value)})}
-            data-testid="dreaming-hour"
-          >
-            {HOURS.map(h => (
-              <SimpleSelect.Option key={h} id={`dreaming-hour-${h}`} value={String(h)}>
-                {hourLabel(h)}
-              </SimpleSelect.Option>
-            ))}
-          </SimpleSelect>
-        </Flex.Item>
+        <Choice
+          name="hour"
+          label={I18n.t('Time')}
+          size="8rem"
+          value={String(dreaming.hour)}
+          options={HOURS.map(h => ({value: String(h), label: hourLabel(h)}))}
+          onChange={hour => save({...dreaming, hour: Number(hour)})}
+        />
       </Flex>
     </View>
+  )
+}
+
+type ChoiceProps = {
+  name: string
+  label: string
+  size: string
+  value: string
+  options: {value: string; label: string}[]
+  onChange: (value: string) => void
+  placeholder?: string
+}
+
+function Choice({name, label, size, value, options, onChange, placeholder}: ChoiceProps) {
+  return (
+    <Flex.Item size={size} shouldShrink>
+      <SimpleSelect
+        renderLabel={label}
+        value={value}
+        placeholder={placeholder}
+        interaction={options.length ? 'enabled' : 'disabled'}
+        onChange={(_e, {value: next}) => onChange(String(next))}
+        data-testid={`dreaming-${name}`}
+      >
+        {options.map(o => (
+          <SimpleSelect.Option key={o.value} id={`dreaming-${name}-${o.value}`} value={o.value}>
+            {o.label}
+          </SimpleSelect.Option>
+        ))}
+      </SimpleSelect>
+    </Flex.Item>
   )
 }

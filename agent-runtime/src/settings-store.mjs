@@ -17,7 +17,7 @@ export function defaultSettings() {
       anthropic: { enabledModels: null },
     },
     selection: { provider: "anthropic", model: null, effort: "high" },
-    // Dreams and compaction run in the background, so they can use a stronger
+    // Dreams run in the background, so they can use a stronger
     // model than the live faculty. Opus 5.5 is what Anthropic's dreaming docs use.
     // `hour`: the local hour the nightly dream starts.
     dreaming: { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", hour: 3 },
@@ -154,7 +154,7 @@ function pickEffort(info, wanted) {
 }
 
 /**
- * Resolve the model + effort for a dream or compaction run. Any model the
+ * Resolve the model + effort for a dream run. Any model the
  * provider lists may dream, enabled for the faculty or not. A model the
  * provider no longer lists falls back to the faculty's model for it.
  */

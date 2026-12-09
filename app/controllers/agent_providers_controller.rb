@@ -69,7 +69,7 @@ class AgentProvidersController < ApplicationController
         { enabledModels: Array(value["enabled_models"] || value["enabledModels"]).map(&:to_s) }
       end
     end
-    # selection: the faculty's model. dreaming: the model for memory upkeep (dreams, compaction).
+    # selection: the faculty's model. dreaming: the model and hour for nightly dreams.
     %i[selection dreaming].each do |key|
       next unless params[key].respond_to?(:to_unsafe_h)
 

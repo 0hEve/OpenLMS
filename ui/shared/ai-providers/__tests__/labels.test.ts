@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {accountLine, findModel, pickEffort, resolveSelection} from '../labels'
+import {accountLine, pickEffort, resolveSelection} from '../labels'
 import {model, overviewFixture} from '../__fixtures__/overview'
 
 describe('resolveSelection', () => {
@@ -67,19 +67,5 @@ describe('accountLine', () => {
 
   it('is empty when signed out', () => {
     expect(accountLine(overviewFixture().providers[0])).toBeNull()
-  })
-})
-
-describe('findModel', () => {
-  const aliases = [
-    {...model('opus'), displayName: 'Opus 5.5'},
-    {...model('haiku'), displayName: 'Haiku 5.5'},
-  ]
-
-  it('finds the same id, else the listed model of its family', () => {
-    expect(findModel(aliases, 'haiku')?.id).toBe('haiku')
-    expect(findModel(aliases, 'claude-opus-5-5')?.id).toBe('opus')
-    expect(findModel(aliases, 'claude-sonnet-5-5')).toBeUndefined()
-    expect(findModel(aliases, null)).toBeUndefined()
   })
 })

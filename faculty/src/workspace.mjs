@@ -157,7 +157,7 @@ You are the AI Professor for **${header}** (Canvas Course ID: \`${courseId}\`, B
 
 ## Memory
 ${memoryConventions()}
-- Grep \`memory/\` before you decide something the learner's history bears on. A nightly dream verifies and reorganizes it; compaction runs when \`MEMORY.md\` goes over the cap.
+- Grep \`memory/\` before you decide something the learner's history bears on. A nightly dream verifies and reorganizes it.
 `;
 }
 

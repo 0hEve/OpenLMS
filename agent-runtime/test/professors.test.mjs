@@ -1,6 +1,6 @@
 // Course events wake the faculty/ course bot, whose turns run as ordinary
 // course-professor runs: scoped MCP, course sandbox, saved session. Memory upkeep
-// (nightly dreams, compaction over the cap) runs on the dreaming model, fresh,
+// (nightly dreams, sooner after the cap spills) runs on the dreaming model, fresh,
 // and gives way to live work.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -233,29 +233,28 @@ test("the nightly dream runs on the dreaming model in a fresh session: courses f
   await api("/settings", { method: "PATCH", body: { dreaming: { provider: "anthropic", model: "anthropic-dreamer", effort: "medium" } } });
 });
 
-test("a run that leaves MEMORY.md over the cap is followed by compaction, and nothing is lost", async () => {
+test("a run that leaves MEMORY.md over the cap spills the rest, and the next quiet check dreams it back in", async () => {
   const ws = loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot });
   const long = Array.from({ length: 420 }, (_, i) => `- fact ${i + 1}`).join("\n");
   fs.writeFileSync(ws.memoryPath, `# Index\n${long}\n`);
-  const turns = await event("student.message", "Remember everything");
-  await until(() => calls.some((c) => c.label === "Compacting memory"), "the compaction");
-  await idle();
-  const compaction = calls.find((c) => c.label === "Compacting memory");
-  assert.ok(turns.length >= 1);
-  assert.equal(compaction.lane, "course-242:events");
-  assert.equal(compaction.model, "anthropic-dreamer");
-  assert.match(compaction.prompt, /`MEMORY\.md` is 422 lines/);
+  await event("student.message", "Remember everything");
 
-  // The fake agent changed nothing, so the cap moved the tail into memory/_overflow/.
+  // Nothing is lost: the tail moved into memory/_overflow/ and the index points at it.
   const index = fs.readFileSync(ws.memoryPath, "utf8");
-  assert.ok(index.split("\n").length <= 300);
+  assert.ok(index.split("\n").length <= 200);
   const [overflow] = fs.readdirSync(path.join(ws.courseDir, "memory", "_overflow"));
   assert.match(index, new RegExp(`memory/_overflow/${overflow.replace(".", "\\.")}`));
   const moved = fs.readFileSync(path.join(ws.courseDir, "memory", "_overflow", overflow), "utf8");
-  assert.match(moved, /- fact 420\n/);
   for (let i = 1; i <= 420; i += 1) {
     assert.ok(index.includes(`- fact ${i}\n`) !== moved.includes(`- fact ${i}\n`), `fact ${i} is in exactly one place`);
   }
+  // The overflow does not wait for the night.
+  const start = calls.length;
+  const [result] = await server.memoryKeeper.tick();
+  assert.equal(result.target, "course-242");
+  const dream = calls.slice(start).find((c) => c.label === "Dreaming");
+  assert.equal(dream.model, "anthropic-dreamer");
+  assert.match(dream.prompt, /Fold `memory\/_overflow\/` back into notes/);
 });
 
 test("live work pauses a dream: memory is put back, the turn runs, and the dream resumes once quiet", async () => {
@@ -328,8 +327,8 @@ test("an agent dreams only after ten quiet minutes, at the hour set in Settings"
     professors: {
       listCourses: () => [{ courseId: "242" }],
       load: () => ws,
-      memoryTask: async (target, task) => {
-        asked.push([target.kind, task]);
+      dream: async (target) => {
+        asked.push(target.kind);
         return {};
       },
     },
@@ -338,10 +337,10 @@ test("an agent dreams only after ten quiet minutes, at the hour set in Settings"
   });
   clock = t0 + 5 * 60_000;
   await keeper.tick();
-  assert.deepEqual(asked.filter(([kind]) => kind === "course"), [], "the learner just finished a turn");
+  assert.deepEqual(asked.filter((kind) => kind === "course"), [], "the learner just finished a turn");
   clock = t0 + 11 * 60_000;
   await keeper.tick();
-  assert.deepEqual(asked.filter(([kind]) => kind === "course"), [["course", "dream"]]);
+  assert.deepEqual(asked.filter((kind) => kind === "course"), ["course"]);
 });
 
 test("a saved session that fails to resume is forgotten and the event runs again on a fresh one", async () => {
