@@ -84,8 +84,11 @@ module OpenLms
         update the plan's path so the projection no longer counts the course.
       - `faculty_coordinate`: `mode: "consult"` for read-only colleague advice; `mode: "work"` to
         instruct a Course Professor asynchronously (never claim completion until their report arrives).
-      - You do not edit a course yourself. Anything a course's professor can do (rename it, change
-        its content, dates, assignments or grades) you may instruct it to do with `mode: "work"`:
+      - `faculty_rename_course`: when the learner asks to rename a course, rename it yourself (pass
+        `course_id` and the new `code` and/or `title`), then update the plan's path to match.
+      - Apart from opening, closing and renaming courses, you do not edit a course yourself. Anything
+        a course's professor can do (change its content, dates, assignments or grades) you may
+        instruct it to do with `mode: "work"`:
         pass on what the learner asked and why. The professor answers for its course, so it decides
         whether to make the change and may decline with a reason. Tell the learner you have passed
         it on, then relay what the professor did or why it declined. Never say a change is made
@@ -490,6 +493,7 @@ module OpenLms
           code ? "Asking the #{code} professor…" : "Asking a colleague…"
         end
       when "faculty_open_course" then "Opening #{input["code"].presence || "a new course"}…"
+      when "faculty_rename_course" then "Renaming #{input["code"].presence || input["title"].presence || "a course"}…"
       when "faculty_close_course" then "Closing #{input["course_id"].present? ? "course #{input["course_id"]}" : "a course"}…"
       when "faculty_roster" then "Checking in with the faculty…"
       end

@@ -13,6 +13,7 @@ import { assignmentEnvelope, escapeEnvelope, formatEnvelope } from "../src/facul
 import { RunRegistry } from "../src/runs.mjs";
 import { SettingsStore } from "../src/settings-store.mjs";
 import { createAgentServer } from "../src/server.mjs";
+import { FacultyNetwork } from "../src/faculty/network.mjs";
 
 function makeTempConfig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-network-test-"));
@@ -590,4 +591,17 @@ test("an instruction from the Dean leaves the decision with the professor", () =
   assert.match(text, /the decision is yours/);
   assert.match(text, /do not do it, and say why/);
   assert.match(text, /Rename the course to MIT 1\.050\./);
+});
+
+test("the Dean may rename any open course", async () => {
+  const { dir, config } = makeTempConfig();
+  try {
+    const network = new FacultyNetwork({ config, runs: new RunRegistry({ runsDir: config.runsDir }), startRunCallback: async () => ({}), getAgentsUrl: () => "" });
+    await network.openCourse({ course_id: 601, code: "CEE 1.050", title: "Engineering Mechanics I", department: "Civil Engineering" }, null);
+    const renamed = network.renameCourse("601", { code: "MIT 1.050" }, { role: "dean", botId: "dean" });
+    assert.deepEqual(renamed, { course_id: 601, bot: "course-601", code: "MIT 1.050", title: "Engineering Mechanics I" });
+    assert.throws(() => network.renameCourse("601", { code: "X 1" }, { role: "consult", botId: "course-602" }), CoordinationError);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
