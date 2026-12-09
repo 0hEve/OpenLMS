@@ -222,6 +222,38 @@
 .oh-widget {
   margin-top: 0.25rem;
 }
+.oh-widget.is-closed {
+  margin-top: -0.45rem;
+}
+.oh-widget-lip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: 0.75rem;
+  padding: 0.2rem 0.65rem 0.3rem;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  background: #e6ebef;
+  color: #556572;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+.oh-widget-lip:hover {
+  background: #dbe1e6;
+}
+.oh-widget-lip:focus-visible {
+  outline: 2px solid #0374b5;
+  outline-offset: 2px;
+}
+.oh-widget-lip-title {
+  font-weight: 600;
+  color: #2d3b45;
+}
+.oh-widget-pane {
+  margin-top: 0.35rem;
+  opacity: 0.75;
+}
 .oh-card {
   background: #fff;
 }

@@ -26,8 +26,7 @@ class OfficeHoursApiController < ApplicationController
 
   def create_widget
     widget = OpenLms::OfficeHours.build_widget(params.require(:widget))
-    thread = params[:lane].to_s[/\Aoffice-hours:(th_[a-f0-9]{12})\z/, 1]
-    (thread ? store.thread(thread) : store).update do |state|
+    lane_store.update do |state|
       state["pending_widgets"] = (state["pending_widgets"] << widget).last(3)
       state
     end
@@ -38,21 +37,41 @@ class OfficeHoursApiController < ApplicationController
 
   def update_plan
     raw = params.require(:plan)
-    plan = nil
+    plan = threads = nil
     store.update do |state|
       plan = state["plan"] = OpenLms::OfficeHours.merge_plan(state["plan"], raw)
-      OpenLms::OfficeHours.close_availability_widgets!(state) if raw[:availability].present?
+      OpenLms::OfficeHours.close_settled_widgets!(state, raw)
+      threads = Array(state["threads"]).pluck("id")
       state
+    end
+    # Every thread shares this plan, so a form it settles is moot in all of them.
+    threads.each do |id|
+      store.thread(id).update { |state| OpenLms::OfficeHours.close_settled_widgets!(state, raw, plan:) }
     end
     render json: { plan: OpenLms::OfficeHours.present_plan(plan) }
   rescue OpenLms::OfficeHours::Invalid => e
     render json: { errors: [{ message: e.message }] }, status: :unprocessable_content
   end
 
+  # The Dean folds forms the learner answered in chat or moved on from.
+  def close_widgets
+    ids = Array(params.require(:ids)).map(&:to_s)
+    closed = lane_store.update { |state| OpenLms::OfficeHours.close_widgets!(state) { |w| ids.include?(w["id"]) } }
+    return render json: { errors: [{ message: "No open form has those ids." }] }, status: :unprocessable_content if closed.empty?
+
+    render json: { closed: }
+  end
+
   private
 
   def store
     @store ||= OpenLms::OfficeHours.new
+  end
+
+  # The office-hours thread the Dean run answers in (OPENLMS_LANE); main when absent.
+  def lane_store
+    thread = params[:lane].to_s[/\Aoffice-hours:(th_[a-f0-9]{12})\z/, 1]
+    thread ? store.thread(thread) : store
   end
 
   def require_faculty

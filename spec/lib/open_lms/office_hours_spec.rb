@@ -85,8 +85,56 @@ RSpec.describe OpenLms::OfficeHours do
 
     form = described_class.build_widget("kind" => "availability")
     state = { "plan" => plan, "messages" => [{ "widgets" => [form] }], "pending_widgets" => [described_class.build_widget("kind" => "availability")] }
-    described_class.close_availability_widgets!(state)
+    described_class.close_settled_widgets!(state, { "availability" => { "days" => { "mon" => 2 } } })
     expect(form["response"]).to include("weekly_hours" => 9.0, "set_by" => "dean")
     expect(state["pending_widgets"]).to be_empty
+  end
+
+  it "closes material, quiz and proposal forms the Dean settled in earlier turns" do
+    material, quiz, proposal = [
+      { "kind" => "material" },
+      { "kind" => "quiz", "questions" => [{ "prompt" => "2 + 2?" }] },
+      { "kind" => "proposal", "courses" => [{ "code" => "MATH 101", "title" => "Calc I" }] }
+    ].map { |w| described_class.build_widget(w) }
+    pending = described_class.build_widget("kind" => "material")
+    state = { "plan" => described_class.merge_plan(nil, { "goal" => { "text" => "Calculus" }, "stage" => "placement" }), "messages" => [{ "widgets" => [material, quiz, proposal] }], "pending_widgets" => [pending] }
+
+    described_class.close_settled_widgets!(state, { "stage" => "placement" })
+    expect([material, quiz, proposal].pluck("response")).to all(be_nil)
+
+    described_class.close_settled_widgets!(state, { "materials" => [{ "ref" => "https://ocw.mit.edu/18-01" }] })
+    expect(material["response"]).to eq("set_by" => "dean")
+    expect(state["pending_widgets"]).to eq([pending])
+
+    state["plan"] = described_class.merge_plan(state["plan"], { "stage" => "planning" })
+    described_class.close_settled_widgets!(state, { "stage" => "planning" })
+    expect(quiz["response"]).to eq("set_by" => "dean")
+    expect(proposal["response"]).to be_nil
+
+    state["plan"] = described_class.merge_plan(state["plan"], { "stage" => "approved" })
+    described_class.close_settled_widgets!(state, { "stage" => "approved" })
+    expect(proposal["response"]).to eq("set_by" => "dean")
+  end
+  it "lets the Dean fold chosen open forms and lists the ones still open" do
+    quiz = described_class.build_widget("kind" => "quiz", "title" => "Placement", "questions" => [{ "prompt" => "2 + 2?" }])
+    choice = described_class.build_widget("kind" => "choice", "options" => [{ "label" => "A" }, { "label" => "B" }])
+    state = { "plan" => described_class.merge_plan(nil, {}), "messages" => [{ "widgets" => [quiz] }, { "widgets" => [choice] }] }
+    expect(described_class.open_widgets(state)).to eq([{ "id" => quiz["id"], "kind" => "quiz", "title" => "Placement" }, { "id" => choice["id"], "kind" => "choice" }])
+
+    expect(described_class.close_widgets!(state) { |w| w["id"] == quiz["id"] }).to eq([quiz["id"]])
+    expect(quiz["response"]).to eq("set_by" => "dean")
+    expect(described_class.open_widgets(state).pluck("id")).to eq([choice["id"]])
+    expect(described_class.close_widgets!(state) { |w| w["id"] == quiz["id"] }).to eq([])
+  end
+  it "closes settled forms in a side thread using main's plan" do
+    hours = described_class.build_widget("kind" => "availability")
+    quiz = described_class.build_widget("kind" => "quiz", "questions" => [{ "prompt" => "2 + 2?" }])
+    side = store.thread("th_0123456789ab")
+    side.update { |s| s["messages"] = [{ "widgets" => [hours, quiz] }] }
+    plan = described_class.merge_plan(nil, { "goal" => { "text" => "Calculus" }, "stage" => "planning", "availability" => { "days" => { "sat" => 4 } } })
+
+    side.update { |s| described_class.close_settled_widgets!(s, { "stage" => "planning", "availability" => { "days" => { "sat" => 4 } } }, plan:) }
+    responses = side.read["messages"].first["widgets"].pluck("response")
+    expect(responses).to eq([{ "days" => { "sat" => 4.0 }, "weekly_hours" => 4.0, "set_by" => "dean" }, { "set_by" => "dean" }])
   end
 end

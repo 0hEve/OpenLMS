@@ -653,12 +653,13 @@ test("office hours tools post widgets and plan updates to the Dean's API", async
   const mock = await startMockCanvas({
     "POST /api/v1/openlms/office_hours/widgets": ({ body }) => ({ widget: { id: "w_1", ...body.widget } }),
     "PUT /api/v1/openlms/office_hours/plan": ({ body }) => ({ plan: body.plan }),
+    "POST /api/v1/openlms/office_hours/widgets/close": ({ body }) => ({ closed: body.ids }),
   });
 
   try {
     const server = createTestServer(mock.baseUrl);
     const names = server.listTools().map((t) => t.name);
-    for (const name of ["office_hours_ask", "office_hours_update_plan"]) {
+    for (const name of ["office_hours_ask", "office_hours_close", "office_hours_update_plan"]) {
       assert.ok(names.includes(name), `${name} is registered`);
     }
 
@@ -684,7 +685,16 @@ test("office hours tools post widgets and plan updates to the Dean's API", async
     });
     assert.equal(plan.result.isError, false);
 
-    const [widgetReq, planReq] = mock.requests;
+    const close = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 42,
+      method: "tools/call",
+      params: { name: "office_hours_close", arguments: { ids: ["w_1"] } },
+    });
+    assert.equal(close.result.isError, false);
+
+    const [widgetReq, planReq, closeReq] = mock.requests;
+    assert.deepEqual(closeReq.body, { ids: ["w_1"], lane: null });
     assert.equal(widgetReq.body.widget.kind, "choice");
     assert.equal(widgetReq.body.widget.options.length, 2);
     assert.equal(widgetReq.headers.authorization, "Bearer test-token-123");
