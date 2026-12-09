@@ -175,9 +175,7 @@ export class AssignmentLedger extends EventEmitter {
   finishTurn(id, { status, summary = null, error = null }) {
     const rec = this.records.get(id);
     if (!rec || TERMINAL.has(rec.status)) return rec;
-    if (status !== "completed" || !rec.pendingQuestion) {
-      return this.complete(id, { status, summary: rec.pendingQuestion ? [rec.pendingQuestion, summary].filter(Boolean).join("\n\n") : summary, error });
-    }
+    if (status !== "completed" || !rec.pendingQuestion) return this.complete(id, { status, summary, error });
     const now = new Date().toISOString();
     return this.save({
       ...rec,
@@ -260,7 +258,6 @@ export class AssignmentLedger extends EventEmitter {
       mode: r.mode,
       status: r.status,
       requester: r.requesterBot,
-      dean_replies: r.deanReplies || 0,
       summary: r.summary ? r.summary.slice(0, 600) : null,
       error: r.error || null,
       reported: !!r.reported,

@@ -436,10 +436,7 @@ export class FacultyNetwork {
 
   /** A professor writes back to the Dean on the instruction it is working on. */
   askDean(body, callerCtx) {
-    if (!callerCtx || callerCtx.role !== "course" || !callerCtx.assignmentId) {
-      throw new CoordinationError(403, "Only a course professor working on an instruction from the Dean may write back to it.");
-    }
-    const rec = this.ledger.get(callerCtx.assignmentId);
+    const rec = callerCtx?.role === "course" && callerCtx.assignmentId ? this.ledger.get(callerCtx.assignmentId) : null;
     if (!rec || rec.requesterBot !== "dean" || rec.bot !== callerCtx.botId) {
       throw new CoordinationError(403, "Only a course professor working on an instruction from the Dean may write back to it.");
     }

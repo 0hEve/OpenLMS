@@ -187,7 +187,6 @@ export function createFacultyNetworkTools(client) {
           throw new Error(`You may only rename your own course (${scopedCourseId}).`);
         }
         const courseId = scopedCourseId || Number(requireParam(args, "course_id"));
-        if (!Number.isInteger(Number(courseId)) || Number(courseId) <= 0) throw new Error("course_id must be a positive course ID.");
         if (!String(args.code ?? "").trim() && !String(args.title ?? "").trim()) throw new Error("Provide a new code, title, or both.");
         const renamed = await callRuntime("PATCH", `/faculty/courses/${courseId}`, omitUndefined({ code: args.code, title: args.title }), 15_000);
         const name = renamed.code ? `${renamed.code}: ${renamed.title}` : renamed.title;
