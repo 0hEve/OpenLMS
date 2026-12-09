@@ -20,5 +20,8 @@ Use this playbook when bootstrapping a new course or revising its syllabus.
    - Call `set_syllabus` on your Canvas course so the learner can read the syllabus inside OpenLMS.
    - Call `faculty_course_update({ syllabus_hours: <total>, status_note: "Syllabus drafted" })` so the Dean's learning plan and projected finish date stay accurate.
    - Check the course's US credit hours (`get_course` shows `credit_hours`). If none is set, or your syllabus changes the course's scope, set them with `update_course({ course_id, credit_hours })`: about 45 hours of a typical student's total work per credit (a standard semester course is 3–4), or the official credits of the real course it follows. Allowed values are 0, 0.25 (a very short course of a few hours), and 0.5 to 12 in steps of 0.5; use 0 for a course that should not count toward the GPA. Credits weight the learner's GPA, so base them on the course's scope, never on the learner's pace or weekly hours.
-4. **Update memory:**
+4. **Lay out the build plan:**
+   - Call `faculty_course_update({ add_tasks: [...] })` with every authoring task for the first rolling horizon, in the order the learner will meet them: the course setup (front page, assignment groups, modules), then one task per page, problem set (with its key), quiz, and week of calendar sessions.
+   - Author no module content in the same turn. OpenLMS wakes you to build the plan a few tasks at a time (see the rolling-horizon playbook).
+5. **Update memory:**
    - Record concise pointers (not full syllabus text) in `memory/` notes linked from `MEMORY.md`, and in `resource-map.md`.

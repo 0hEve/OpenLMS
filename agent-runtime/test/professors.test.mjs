@@ -49,6 +49,8 @@ const resetBlocker = () => {
 resetBlocker();
 // While `hold` is set, a dream half-rewrites MEMORY.md and then waits until it is interrupted.
 const dreamGate = { hold: false, interrupt: null };
+// Runs inside a turn, like the professor's own tool calls.
+let onTurn = null;
 const provider = (id) => ({
   id,
   label: id,
@@ -67,6 +69,7 @@ const provider = (id) => ({
     const hit = failures.findIndex((matches) => matches(run, opts));
     if (hit >= 0) failures.splice(hit, 1);
     calls.push({ lane: run.lane, label: run.label, provider: run.provider, ...opts });
+    if (onTurn) await onTurn(run, opts);
     if (opts.prompt.includes("BLOCK")) await blocker.promise;
     if (opts.prompt.includes("ABORT_ON_SHUTDOWN")) return { status: "cancelled" };
     if (run.label === "Dreaming" && dreamGate.hold) {
@@ -221,11 +224,11 @@ test("the buffer follows the learner's unfinished work, not the calendar, until 
   // 40 days authored, but the learner finished almost all of it: author the next item now.
   const fast = await submit("Handed in PS4 early", { days: 3.5, items: 1 });
   assert.match(fast.prompt, /Rolling buffer:\*\* below_buffer_horizon \(3\.5d of unfinished work in 1 item\(s\) ahead of the learner; target 28d\)/);
-  assert.match(fast.prompt, /Grade against your rubric[\s\S]*Author and publish the next item\(s\) now/);
+  assert.match(fast.prompt, /Grade against your rubric[\s\S]*Lay out the next item\(s\) in your build plan/);
 
   const full = await submit("Handed in PS5", { days: 30, items: 8 });
   assert.match(full.prompt, /Rolling buffer:\*\* buffer_healthy \(30d of unfinished work/);
-  assert.doesNotMatch(full.prompt, /Author and publish/);
+  assert.doesNotMatch(full.prompt, /Lay out the next item/);
 
   updateCourseMetadata(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }), { completedAt: new Date().toISOString() });
   const finished = await submit("Handed in the last problem set", { days: 0, items: 0 });
@@ -562,6 +565,58 @@ test("a run queued behind another resumes the session that run saved", async () 
   const one = calls.find((c) => c.prompt.includes("QUEUED-1"));
   const two = calls.find((c) => c.prompt.includes("QUEUED-2"));
   assert.equal(two.sessionId, `sess-${calls.indexOf(one) + 1}`, "not the session saved before both were queued");
+});
+
+test("a top-up lays out tasks, the professor builds them after the turn, a turn that builds nothing pauses it, and a failed one retries", async () => {
+  const update = (opts, body) =>
+    fetch(`${base}/faculty/course`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${opts.mcpServer.env.OPENLMS_RUN_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  let stuck = true;
+  // Build turns that fail before doing anything, like a signed-out provider.
+  let signedOut = 0;
+  onTurn = async (run, opts) => {
+    if (run.label === "awake course.build" && signedOut > 0) {
+      signedOut -= 1;
+      throw new Error("signed out");
+    }
+    if (opts.prompt.includes("Handed in PS6")) await update(opts, { add_tasks: ["Unit 3 notes", "PS3 and key", "Quiz 3"] });
+    const next = /- \[ \] `(t\d+)` (.*)/.exec(opts.prompt);
+    if (run.label === "awake course.build" && !(stuck && next[2] === "Quiz 3")) await update(opts, { done_tasks: [next[1]] });
+  };
+  const builds = () => calls.filter((c) => c.label === "awake course.build");
+  const journal = path.join(config.facultyRoot, "courses", "course-242", "students", "student-1", "journal");
+  const journaled = fs.readdirSync(journal).length;
+  try {
+    const before = calls.length;
+    await api("/faculty/courses/242/events", { method: "POST", body: { type: "submission.submitted", summary: "Handed in PS6", work_ahead: { days: 2, items: 1 } } });
+    await until(() => builds().length === 3, "three build turns");
+    await idle();
+    assert.deepEqual(calls.slice(before).map((c) => c.label), ["awake submission.submitted", "awake course.build", "awake course.build", "awake course.build"]);
+    assert.match(builds()[2].prompt, /## Build Plan \(2 of 3 closed\)\n- \[ \] `t3` Quiz 3/);
+    assert.equal(fs.readdirSync(journal).length, journaled + 1, "only the learner's event is journaled");
+    assert.deepEqual(
+      loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }).metadata.buildTasks.map((t) => t.status),
+      ["done", "done", "open"],
+      "the turn that closed nothing paused the build",
+    );
+
+    // The next trigger builds the rest. A build turn that fails (here on its saved
+    // session, then fresh) stays in the inbox and runs again.
+    stuck = false;
+    signedOut = 2;
+    server.professors.continueBuild(242);
+    await until(() => builds().length === 6, "the failed build turns and the inbox retry");
+    await idle();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(builds().length, 6, "then it stops");
+    assert.match(builds()[5].prompt, /An earlier turn on this event stopped before it finished/);
+    assert.deepEqual(loadCourseWorkspace({ courseId: "242", facultyRoot: config.facultyRoot }).metadata.buildTasks.at(-1).status, "done");
+  } finally {
+    onTurn = null;
+  }
 });
 
 test("refuses bad events and agents", async () => {

@@ -495,6 +495,8 @@ export function provisionCourseWorkspace({
     provider: resolvedProvider,
     authoredThroughAt: existing.authoredThroughAt || null,
     completedAt: existing.completedAt || null,
+    // The professor's build plan: the authoring tasks it laid out after the syllabus.
+    buildTasks: existing.buildTasks || [],
     sessions: existing.sessions || {},
     sourceFolders: mountedSources.map((m) => m.targetPath),
     sourceUrls: resolvedUrls,
@@ -564,6 +566,11 @@ export function registerArtifactSource(
   };
   updateCourseMetadata(workspace, { artifacts: { ...workspace.metadata.artifacts, [key]: artifact } });
   return artifact;
+}
+
+/** The tasks in a course's build plan that are still to author. */
+export function openBuildTasks(metadata) {
+  return (metadata?.buildTasks || []).filter((task) => task.status === "open");
 }
 
 export function updateCourseMetadata(workspace, changes) {
