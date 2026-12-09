@@ -12,6 +12,7 @@ import { writeNewFile } from "../src/local-files.mjs";
 import { fetchPublic } from "../src/tools/web.mjs";
 import { MCPServer } from "../src/server.mjs";
 import { registerFacultyCapabilities } from "../src/tools/index.mjs";
+import { CREDIT_HOURS } from "../src/helpers.mjs";
 
 function startMockCanvas(routes) {
   const requests = [];
@@ -570,6 +571,14 @@ test("a course professor sets its course's credit hours with update_course", asy
     assert.ok(!mock.requests.some((r) => r.method === "PUT" && r.path === "/api/v1/courses/10"), "no empty course update");
 
     assert.equal((await call({ course_id: 99, credit_hours: 3 })).result.isError, true, "other course");
+
+    const before = mock.requests.length;
+    for (const credit_hours of [-1, 0.1, 0.75, 1.25, 1.75, 12.5, "3"]) {
+      const bad = await call({ course_id: 10, credit_hours });
+      assert.equal(bad.result.isError, true, `credit_hours ${credit_hours}`);
+      assert.match(bad.result.content[0].text, /0, 0\.25, or 0\.5 to 12/);
+    }
+    assert.equal(mock.requests.length, before, "invalid credits never reach Canvas");
   } finally {
     await mock.close();
   }
@@ -721,6 +730,32 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   });
   assert.equal(denied.result.isError, true);
   assert.match(denied.result.content[0].text, /unavailable for role/);
+});
+
+test("credit_hours allows 0, 0.25, and 0.5 to 12 in halves", () => {
+  assert.deepEqual(CREDIT_HOURS.slice(0, 5), [0, 0.25, 0.5, 1, 1.5]);
+  assert.equal(CREDIT_HOURS.at(-1), 12);
+  assert.equal(CREDIT_HOURS.length, 26);
+  assert.ok(![0.75, 1.25, 1.75].some((v) => CREDIT_HOURS.includes(v)));
+});
+
+test("faculty_open_course refuses invalid credit_hours before creating a course", async () => {
+  const mockCanvas = await startMockCanvas({});
+  try {
+    const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(server, client);
+    const res = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "faculty_open_course", arguments: { code: "MATH 1", title: "Refresher", department: "Mathematics", credit_hours: 0.75 } },
+    });
+    assert.equal(res.result.isError, true);
+    assert.equal(mockCanvas.requests.length, 0);
+  } finally {
+    await mockCanvas.close();
+  }
 });
 
 test("faculty_open_course creates Canvas course, enrolls learner, and provisions faculty workspace", async () => {

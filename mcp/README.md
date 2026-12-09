@@ -60,7 +60,7 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 - `get_lms_status` — Verify connectivity, current user, default account, and course count
 - `list_courses` / `get_course` — Inspect courses (optionally with syllabus & structural overview)
 - `create_course` — Create a course (publishes and enrolls the local learner as a Student by default)
-- `update_course` / `delete_course` — Edit metadata, dates, grading weights, or publish/conclude/delete
+- `update_course` / `delete_course` — Edit metadata, dates, grading weights, credit hours (`credit_hours`: 0, 0.25, or 0.5–12 in halves), or publish/conclude/delete
 - `set_syllabus` — Set/replace HTML syllabus (optionally set as home view)
 - `list_enrollments` / `enroll_user` — View enrollments/grades or enroll a user
 - `manage_course_tabs` — List or hide/reorder course navigation tabs

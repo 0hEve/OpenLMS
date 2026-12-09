@@ -1,4 +1,4 @@
-import { CREDIT_HOURS_SCHEMA, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
+import { CREDIT_HOURS_SCHEMA, checkCreditHours, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
 
 const runtimeUrl = () =>
   (process.env.OPENLMS_AGENTS_URL || `http://127.0.0.1:${process.env.OPENLMS_AGENTS_PORT || "3941"}`).replace(/\/+$/, "");
@@ -61,6 +61,7 @@ export function createFacultyNetworkTools(client) {
         const code = requireParam(args, "code");
         const title = requireParam(args, "title");
         const department = requireParam(args, "department");
+        checkCreditHours(args.credit_hours);
 
         let courseId = args.course_id ? Number(args.course_id) : null;
         let canvasCourse = null;

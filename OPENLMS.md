@@ -72,11 +72,13 @@ relicense it; its closed-source successor (BetterCampus) is not used.
 - **Grades** (`/grades`, `grades.js` / `grades.css`; replaces Canvas's grades page): term goal,
   class goals, term and cumulative GPA with a trend over every term, a card per class with a
   What if slider, and term history. Grades come from the REST API (posted grades only).
-- **Settings** (sidebar): dark mode, credits per course and the grade scale. Dark mode is the
+- **Credits**: the AI faculty sets each course's US credit hours (the `credit_hours` course
+  setting: 0, 0.25, or 0.5 to 12 in halves) from the course's scope. The GPA weights courses by
+  them; 0 keeps a course out of it, and a course without credits counts as 3.
+- **Settings** (sidebar): dark mode and the grade scale. Dark mode is the
   `widget_dashboard_dark_mode` user preference; `_head` passes it to `campus.js`, which themes
-  every page, and Better Canvas follows it. Credits and the scale are Canvas user custom data
-  (`edu.openlms`, `grades/credits` and `grades/scale`; goals are `grades/goals`), used by the
-  Grades page and the rail.
+  every page, and Better Canvas follows it. The scale is Canvas user custom data
+  (`edu.openlms`, `grades/scale`; goals are `grades/goals`), used by the Grades page and the rail.
 - `runtime.js` gives Better Canvas the part of the `chrome.*` API it uses (storage, messages),
   so the upstream code runs unmodified.
 - Setup builds it (`script/openlms/setup extensions`, also part of `setup assets`); the output

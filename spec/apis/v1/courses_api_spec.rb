@@ -5470,12 +5470,16 @@ describe CoursesController, type: :request do
                      { expected_status: })
           end
 
-          it "stores credit hours rounded to the nearest half and shows them in the course json" do
-            expect(put_credit_hours("3.7")["credit_hours"]).to be 3.5
+          it "stores credit hours and shows them in the course json" do
+            expect(put_credit_hours("3.5")["credit_hours"]).to be 3.5
             expect(@course.reload.credit_hours).to be 3.5
 
             json = api_call(:get, "/api/v1/courses/#{@course.id}", { controller: "courses", action: "show", id: @course.to_param, format: "json" })
             expect(json["credit_hours"]).to be 3.5
+          end
+
+          it "accepts 0.25 credit hours for a very short course" do
+            expect(put_credit_hours("0.25")["credit_hours"]).to be 0.25
           end
 
           it "clears credit hours with an empty value" do
@@ -5489,9 +5493,9 @@ describe CoursesController, type: :request do
             expect(@course.reload.credit_hours).to be 0.0
           end
 
-          it "rejects credit hours outside 0 to 12" do
+          it "rejects anything but 0, 0.25, or 0.5 to 12 in steps of 0.5" do
             put_credit_hours(4)
-            %w[-1 13 abc].each { |value| put_credit_hours(value, expected_status: 400) }
+            %w[-1 0.1 0.75 1.25 1.75 3.7 12.5 13 abc].each { |value| put_credit_hours(value, expected_status: 400) }
             expect(@course.reload.credit_hours).to be 4.0
           end
         end

@@ -25,13 +25,23 @@ export function shiftIsoDate(isoString, deltaDays) {
 }
 
 // OpenLMS GPA weight. Shared so the Dean and Course Professors use one rule.
+// Must match Course::CREDIT_HOURS: 0, 0.25, then 0.5 to 12 in halves.
+export const CREDIT_HOURS = [0, 0.25, ...Array.from({ length: 24 }, (_, i) => (i + 1) / 2)];
+
 export const CREDIT_HOURS_SCHEMA = {
   type: "number",
-  minimum: 0,
-  maximum: 12,
+  enum: CREDIT_HOURS,
   description:
-    "US credit hours from the course's scope: about 45 hours of a typical student's total work (instruction, practice, assessment) per credit, so a standard semester course is 3-4. Use 0 for courses that should not count toward the GPA: quick refreshers, short reviews, diagnostic-only courses. Use the official credits of the real course it is based on when known. Never derive it from the learner's pace or weekly hours.",
+    "US credit hours from the course's scope: about 45 hours of a typical student's total work (instruction, practice, assessment) per credit, so a standard semester course is 3-4. Allowed: 0, 0.25, or 0.5 to 12 in steps of 0.5 (so not 0.75, 1.25 or 1.75). Use 0.25 for a very short course of a few hours. Use 0 for courses that should not count toward the GPA: quick refreshers, short reviews, diagnostic-only courses. Use the official credits of the real course it is based on when known. Never derive it from the learner's pace or weekly hours.",
 };
+
+/** Throws before any Canvas call when credit_hours is not an allowed value. */
+export function checkCreditHours(value) {
+  if (value === undefined) return;
+  if (!CREDIT_HOURS.includes(value)) {
+    throw new Error(`credit_hours must be 0, 0.25, or 0.5 to 12 in steps of 0.5 (got ${JSON.stringify(value)}).`);
+  }
+}
 
 export function summarizeCourse(c) {
   if (!c) return null;

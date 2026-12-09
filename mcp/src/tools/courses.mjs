@@ -1,4 +1,4 @@
-import { CREDIT_HOURS_SCHEMA, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
+import { CREDIT_HOURS_SCHEMA, checkCreditHours, omitUndefined, requireParam, summarizeCourse } from "../helpers.mjs";
 
 export function createCourseTools(client) {
   return [
@@ -248,6 +248,7 @@ export function createCourseTools(client) {
       },
       handler: async (args) => {
         const courseId = requireParam(args, "course_id");
+        checkCreditHours(args.credit_hours);
         const courseBody = omitUndefined({
           name: args.name,
           course_code: args.course_code,
