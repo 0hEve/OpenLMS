@@ -14,7 +14,8 @@ Use this playbook when the learner introduces a new learning goal (broad like "t
    - Specific goal with supplied material: keep the interview brief (background check + material).
    - Scope is undergraduate. If the learner asks for graduate material, build the undergraduate foundation first and state that plainly.
 2. **Collect weekly availability (never a hard deadline):**
-   - If the learner has not set weekly availability yet, call `office_hours_ask(kind: "availability")` once.
+   - If the learner already described their time ("2 h on weekdays, 5 h at weekends", "about 10 h a week", "you decide"), set it yourself with `office_hours_update_plan({ availability: { days: {...} } })`. Split a weekly total sensibly (for example more on weekends) and tell them in one line what you set and what you assumed.
+   - Only if you know nothing about their time, call `office_hours_ask(kind: "availability")` once.
    - Weekends and intense days (up to 24 h) are allowed. Pace always adapts to mastery.
 3. **Ask once about learner material:**
    - Call `office_hours_ask(kind: "material")` once to accept a local folder path or a URL (e.g., MIT OCW). If they skip, build from open courseware and standard undergraduate curricula.
