@@ -59,6 +59,7 @@ This section describes the product. Build features so they serve this model.
 4. **Replace cloud-only Canvas features cleanly.** Where upstream Canvas relies on proprietary external services (e.g., New Quizzes LTI, CanvaDoc/DocViewer, IgniteAI), use native Canvas equivalents (e.g., Classic Quizzes) or build lightweight local replacements.
 5. **Optimize for a fast native Mac app.** Favor native Swift/WebKit (`desktop/`), Ruby 3.4 YJIT, cached classes, on-demand background jobs (`script/openlms/worker.rb`), and minified production JS bundles over heavyweight dev infrastructure.
 6. **Keep changes focused and verifiable.** Scope each PR to one cohesive problem or feature. Never commit local runtime configs (`config/*.yml`), logs, tokens, or compiled build artifacts.
+7. **No filler subtitles.** Do not add helper text, subtitles or example lines under headings, inputs or buttons unless the human asked for it. Ask first.
 
 ## Working in This Repo
 
