@@ -4,24 +4,22 @@
 // toolchain` warms (shells have no network), with the house class on the search
 // path. Markdown goes through Pandoc to LaTeX (PDF) and to Word (DOCX with
 // native equations). Every build returns one JSON report: errors, the warnings
-// that matter, page count, font embedding, the solutions-leak check and a
-// contact-sheet PNG of the pages for a visual pass.
+// that matter, the solutions-leak check and a contact sheet of the pages.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const TOOLCHAIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const TEX_DIR = path.join(TOOLCHAIN_DIR, "tex");
+const TOOLCHAIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Answer keys carry this in their PDF keywords and footer; the MCP publish guard refuses files that do.
 export const PRIVATE_MARKER = "OPENLMS-PRIVATE-SOLUTIONS";
 const PREVIEW_PAGES = 16;
 
 function run(cmd, args, opts = {}) {
   const res = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...opts });
-  if (res.error?.code === "ENOENT") return { missing: true, status: 127, stdout: "", stderr: `${cmd} is not installed` };
-  return { missing: false, status: res.status, stdout: res.stdout || "", stderr: res.stderr || "" };
+  if (res.error?.code === "ENOENT") throw new Error(`${cmd} is not installed; run script/openlms/setup toolchain`);
+  return { status: res.status, stdout: res.stdout || "", stderr: res.stderr || "" };
 }
 
 /**
@@ -30,7 +28,7 @@ function run(cmd, args, opts = {}) {
  * solution_keys/ folder marks the workspace, so artifacts/solution_keys/x.tex still
  * builds into the workspace's own solution_keys/build.
  */
-export function outputPlan(source, { solutions = false, out = null } = {}) {
+export function outputPlan(source, { solutions = false } = {}) {
   const dir = path.dirname(source);
   const slug = path.basename(source).replace(/\.[^.]+$/, "");
   let root = null;
@@ -41,282 +39,180 @@ export function outputPlan(source, { solutions = false, out = null } = {}) {
     if (name === "solution_keys") inKeys = true;
   }
   const isPrivate = solutions || inKeys;
-  let outDir = root ? path.join(root, isPrivate ? "solution_keys" : "artifacts", "build") : path.join(dir, "build");
-  if (out) outDir = path.resolve(out); // warm-up only; the CLI has no --out
-  return { slug, isPrivate, outDir, name: solutions ? `${slug}-solutions` : slug };
+  const outDir = root ? path.join(root, isPrivate ? "solution_keys" : "artifacts", "build") : path.join(dir, "build");
+  return { isPrivate, outDir, name: solutions ? `${slug}-solutions` : slug };
 }
 
 /** The errors and warnings in a TeX log that an author should act on. */
 export function parseTexLog(log) {
   const lines = log.split(/\r?\n/);
-  const errors = [];
+  const errors = new Map();
+  const warnings = new Map(); // keyed, because Tectonic reruns repeat them
   const missingFiles = new Set();
-  const warnings = [];
   const missingChars = new Set();
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const missing = line.match(/File `([^']+)' not found/);
-    if (missing && !missing[1].includes("#")) missingFiles.add(missing[1]);
+  lines.forEach((line, i) => {
+    const missing = line.match(/File `([^'#]+)' not found/);
+    if (missing) missingFiles.add(missing[1]);
     if (line.startsWith("! ")) {
       const message = line.replace(/^(!\s+)+/, "").replace(/\.+$/, "");
-      let lineNo = null;
-      for (let j = i + 1; j < Math.min(lines.length, i + 30); j++) {
-        const m = lines[j].match(/^l\.(\d+)/);
-        if (m) {
-          lineNo = Number(m[1]);
-          break;
-        }
-      }
-      if (!errors.some((e) => e.message === message && e.line === lineNo)) errors.push({ message, line: lineNo });
-      continue;
+      const at = lines.slice(i + 1, i + 30).find((l) => /^l\.\d+/.test(l));
+      const lineNo = at ? Number(at.match(/^l\.(\d+)/)[1]) : null;
+      errors.set(`${message}:${lineNo}`, { message, line: lineNo });
+      return;
     }
     const overfull = line.match(/^Overfull \\[hv]box \(([\d.]+)pt too (?:wide|high)\).*?lines? (\d+)/);
     if (overfull && Number(overfull[1]) > 1) {
-      warnings.push({ kind: "overfull", line: Number(overfull[2]), message: `content ${overfull[1]}pt past the margin` });
-      continue;
+      const w = { kind: "overfull", line: Number(overfull[2]), message: `content ${overfull[1]}pt past the margin` };
+      warnings.set(`${w.kind}:${w.line}`, w);
+      return;
     }
     const latex = line.match(/^(?:LaTeX|Package (\S+)) Warning: (.*)$/);
     if (latex) {
       let message = latex[2];
       for (let j = i + 1; j < lines.length && /^\(\S*\)\s/.test(lines[j]); j++) message += ` ${lines[j].replace(/^\(\S*\)\s+/, "")}`;
-      if (/There were undefined|Label\(s\) may have changed|Rerun to get/.test(message)) continue;
-      if (latex[1] && !/undefined|not found|missing/i.test(message)) continue; // package chatter
+      if (/There were undefined|Label\(s\) may have changed|Rerun to get/.test(message)) return;
+      if (latex[1] && !/undefined|not found|missing/i.test(message)) return; // package chatter
       const where = message.match(/on input line (\d+)/);
-      warnings.push({ kind: /undefined/i.test(message) ? "undefined" : "latex", line: where ? Number(where[1]) : null, message });
-      continue;
+      warnings.set(message, { kind: /undefined/i.test(message) ? "undefined" : "latex", line: where ? Number(where[1]) : null, message });
+      return;
     }
     const glyph = line.match(/^Missing character: There is no (.+?) in font (.+?)!/);
     if (glyph) missingChars.add(`${glyph[1]} (${glyph[2]})`);
-  }
-  return { errors, missingFiles: [...missingFiles], warnings: dedupe(warnings), missingChars: [...missingChars] };
-}
-
-function dedupe(list) {
-  const seen = new Set();
-  return list.filter((w) => {
-    const key = `${w.kind}:${w.line}:${w.message}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
   });
-}
-
-function tectonic(input, outDir, { online = false } = {}) {
-  const args = ["-X", "compile", "--keep-logs", "-Z", `search-path=${TEX_DIR}`, "--outdir", outDir, input];
-  if (!online) args.splice(2, 0, "--only-cached");
-  return run("tectonic", args, { cwd: path.dirname(input) });
-}
-
-/** Facts about a finished PDF: pages, keywords, fonts that are not embedded, private marker. */
-export function inspectPdf(pdf) {
-  const info = run("pdfinfo", [pdf]);
-  const pages = Number(info.stdout.match(/^Pages:\s+(\d+)/m)?.[1] || 0);
-  const keywords = info.stdout.match(/^Keywords:\s+(.*)$/m)?.[1] || "";
-  const fonts = run("pdffonts", [pdf]).stdout.split("\n").slice(2).filter(Boolean);
-  // pdffonts columns: name type encoding emb sub uni object ID; "emb" is 5th from the end (ID is two tokens).
-  const notEmbedded = fonts.filter((row) => row.trim().split(/\s+/).at(-5) === "no").map((row) => row.trim().split(/\s+/)[0]);
-  const text = run("pdftotext", ["-enc", "UTF-8", pdf, "-"]).stdout;
-  const privateMarker = keywords.includes(PRIVATE_MARKER) || text.includes(PRIVATE_MARKER);
-  return { pages, notEmbedded, privateMarker, bytes: fs.statSync(pdf).size };
+  return { errors: [...errors.values()], warnings: [...warnings.values()], missingFiles: [...missingFiles], missingChars: [...missingChars] };
 }
 
 /** One PNG with up to 16 pages side by side, so a single image read shows the whole layout. */
-export function contactSheet(pdf, png) {
+function contactSheet(pdf, png) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-preview-"));
   try {
-    const raster = run("pdftoppm", ["-png", "-r", "40", "-l", String(PREVIEW_PAGES), pdf, path.join(tmp, "p")]);
-    if (raster.status !== 0) return { error: raster.stderr.trim() || "pdftoppm failed" };
-    const pages = fs.readdirSync(tmp).filter((f) => f.endsWith(".png")).sort().map((f) => path.join(tmp, f));
+    const raster = run("pdftoppm", ["-png", "-scale-to", "300", "-l", String(PREVIEW_PAGES), pdf, path.join(tmp, "p")]);
+    if (raster.status !== 0) return { previewError: raster.stderr.trim() || "pdftoppm failed" };
+    const pages = fs.readdirSync(tmp).sort().map((f) => path.join(tmp, f));
     fs.mkdirSync(path.dirname(png), { recursive: true });
-    const tile = `${Math.min(4, pages.length)}x`;
-    const sheet = run("magick", ["montage", ...pages, "-tile", tile, "-geometry", "+6+6", "-background", "#c8c8c8", png]);
-    if (sheet.status !== 0) return { error: sheet.stderr.trim() || "magick montage failed" };
-    return { path: png };
+    const sheet = run("magick", ["montage", ...pages, "-tile", `${Math.min(4, pages.length)}x`, "-geometry", "+6+6", "-background", "#c8c8c8", png]);
+    return sheet.status === 0 ? { preview: png } : { previewError: sheet.stderr.trim() || "magick montage failed" };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-/** Render single pages at a readable size: `openlms-doc preview notes.pdf --pages 3-4`. */
-export function renderPages(pdf, { pages = "1", dpi = 110 } = {}) {
-  const [first, last = first] = String(pages).split("-").map(Number);
-  if (!first || !last || last < first) throw new Error(`bad page range: ${pages}`);
-  const dir = path.join(path.dirname(pdf), "preview");
-  fs.mkdirSync(dir, { recursive: true });
-  const prefix = path.join(dir, `${path.basename(pdf, ".pdf")}-page`);
-  const res = run("pdftoppm", ["-png", "-r", String(dpi), "-f", String(first), "-l", String(last), pdf, prefix]);
-  if (res.status !== 0) throw new Error(res.stderr.trim() || "pdftoppm failed");
-  return fs.readdirSync(dir).filter((f) => f.startsWith(path.basename(prefix))).sort().map((f) => path.join(dir, f))
-    .filter((f) => {
-      const n = Number(f.match(/-(\d+)\.png$/)?.[1]);
-      return n >= first && n <= last;
-    });
-}
-
-function countMath(file, from) {
-  const res = run("pandoc", [...(from ? ["-f", from] : []), "-t", "json", file]);
-  if (res.status !== 0) return null;
-  return (res.stdout.match(/"t":"Math"/g) || []).length;
-}
-
-/** Word output via Pandoc: equations become native Word (OMML) math; check none were lost. */
-function buildDocx(source, outFile, from) {
-  const res = run("pandoc", ["-f", from, "-o", outFile, `--resource-path=${path.dirname(source)}`, source]);
-  if (res.status !== 0) return { error: res.stderr.trim() || "pandoc failed" };
-  const want = countMath(source, from);
-  const got = countMath(outFile, "docx");
-  const report = { path: outFile, bytes: fs.statSync(outFile).size, equations: got };
-  if (want != null && got != null && got < want) report.warning = `${want - got} of ${want} equations did not survive the Word conversion`;
-  return report;
-}
+const countMath = (file, from) => (run("pandoc", ["-f", from, "-t", "json", file]).stdout.match(/"t":"Math"/g) || []).length;
 
 /**
- * Build one source file. Returns the JSON report the CLI prints.
+ * Build one source file and return the report the CLI prints.
  * @param {string} sourceArg .tex or .md file
- * @param {{solutions?: boolean, docx?: boolean, out?: string, preview?: boolean, online?: boolean}} opts
+ * @param {{solutions?: boolean, docx?: boolean, preview?: boolean, online?: boolean}} opts
  */
 export function build(sourceArg, opts = {}) {
   const source = path.resolve(sourceArg);
   if (!fs.existsSync(source)) throw new Error(`no such file: ${sourceArg}`);
   const ext = path.extname(source).toLowerCase();
-  if (![".tex", ".md", ".markdown"].includes(ext)) throw new Error("openlms-doc builds .tex and .md sources");
+  if (ext !== ".tex" && ext !== ".md") throw new Error("openlms-doc builds .tex and .md sources");
   if (opts.solutions && ext !== ".tex") throw new Error("--solutions needs a .tex source (use the openlms class's solution environment)");
   // Pandoc reads a .tex file's solution environments as ordinary text, and a Word
   // file carries no private marker, so Word output is for Markdown learner copies only.
   if (opts.docx && ext === ".tex") throw new Error("--docx needs a .md source; write Word worksheets in Markdown");
   const base = path.basename(source);
   if (!/^[\w.-]+$/.test(base)) throw new Error(`rename ${base}: use letters, digits, '.', '_' or '-' only`);
-
   const plan = outputPlan(source, opts);
   if (opts.docx && plan.isPrivate) throw new Error("--docx is for learner copies; answer keys are PDF only");
-  fs.mkdirSync(plan.outDir, { recursive: true });
-  const sourceDir = path.dirname(source);
-  const report = { ok: false, source, variant: plan.isPrivate ? "private" : "learner", outputs: [] };
 
-  // Every build goes through a hidden driver file next to the source, so
-  // relative \input and \includegraphics paths work and the job name is ours.
+  const sourceDir = path.dirname(source);
+  const pdf = path.join(plan.outDir, `${plan.name}.pdf`);
+  const log = path.join(plan.outDir, `${plan.name}.log`);
+  // A hidden driver next to the source keeps relative \input/\includegraphics working.
   const driver = path.join(sourceDir, `.${plan.name}.openlms.tex`);
+  const jobBase = path.join(plan.outDir, `.${plan.name}.openlms`);
+  const pandocTex = path.join(sourceDir, `.${plan.name}.pandoc.tex`);
+  fs.mkdirSync(plan.outDir, { recursive: true });
+  // Never report an old log or ship an old PDF from an earlier or interrupted build.
+  for (const stale of [pdf, log, `${jobBase}.pdf`, `${jobBase}.log`]) fs.rmSync(stale, { force: true });
+
+  const report = { ok: false, errors: [], warnings: [], outputs: [], variant: plan.isPrivate ? "private" : "learner", source };
   const lines = [];
   if (plan.isPrivate) {
     lines.push("\\PassOptionsToClass{solutions}{openlms}");
     // On the last page itself: beamer discards material added at the end of the document.
     lines.push(`\\AddToHook{shipout/lastpage}{\\special{pdf:docinfo <</Keywords (${PRIVATE_MARKER})>>}}`);
   }
-  let texSource = base;
-  if (ext !== ".tex") {
-    texSource = `.${plan.name}.pandoc.tex`;
-    const conv = run("pandoc", ["-f", "markdown", "-t", "latex", "-s", "-o", path.join(sourceDir, texSource), source]);
-    if (conv.status !== 0) {
-      report.errors = [{ message: conv.stderr.trim() || "pandoc failed" }];
-      return report;
-    }
+  if (ext === ".md") {
+    const conv = run("pandoc", ["-f", "markdown", "-t", "latex", "-s", "-o", pandocTex, source]);
+    if (conv.status !== 0) return { ...report, errors: [{ message: conv.stderr.trim() || "pandoc failed" }] };
   }
-  lines.push(`\\input{${texSource}}`);
+  lines.push(`\\input{${ext === ".md" ? path.basename(pandocTex) : base}}`);
   fs.writeFileSync(driver, `${lines.join("\n")}\n`);
-
-  const jobBase = path.join(plan.outDir, path.basename(driver, ".tex"));
-  const pdf = path.join(plan.outDir, `${plan.name}.pdf`);
-  const log = path.join(plan.outDir, `${plan.name}.log`);
-  // Never report an old log or ship an old PDF from an earlier or interrupted build.
-  for (const stale of [pdf, log, `${jobBase}.pdf`, `${jobBase}.log`]) fs.rmSync(stale, { force: true });
-
   let tex;
   try {
-    tex = tectonic(driver, plan.outDir, { online: opts.online });
+    const args = ["--keep-logs", "-Z", `search-path=${path.join(TOOLCHAIN_DIR, "tex")}`, "--outdir", plan.outDir, driver];
+    tex = run("tectonic", ["-X", "compile", ...(opts.online ? [] : ["--only-cached"]), ...args], { cwd: sourceDir });
   } finally {
     fs.rmSync(driver, { force: true });
-    if (texSource !== base) fs.rmSync(path.join(sourceDir, texSource), { force: true });
+    fs.rmSync(pandocTex, { force: true });
   }
-  if (tex.missing) {
-    report.errors = [{ message: "tectonic is not installed; run script/openlms/setup toolchain" }];
-    return report;
-  }
-
   if (fs.existsSync(`${jobBase}.log`)) fs.renameSync(`${jobBase}.log`, log);
   if (fs.existsSync(`${jobBase}.pdf`)) fs.renameSync(`${jobBase}.pdf`, pdf);
 
   const parsed = parseTexLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
-  report.log = fs.existsSync(log) ? log : null;
   report.errors = parsed.errors;
   report.warnings = parsed.warnings;
   if (parsed.missingChars.length) report.missingCharacters = parsed.missingChars;
   if (parsed.missingFiles.length) {
     report.missingFiles = parsed.missingFiles;
-    report.hint = opts.online
-      ? "These files are not in the TeX bundle."
-      : "Not in the offline TeX cache (shells have no network). Use a package that is cached, or ask for it to be added to faculty/toolchain/warmup.";
+    report.hint = "Not in the offline TeX cache (shells have no network). Use a package that is cached, or ask for it to be added to faculty/toolchain/warmup.";
   }
   if (tex.status !== 0 && !parsed.errors.length) {
     report.errors.push({ message: tex.stderr.split("\n").filter((l) => l.startsWith("error:")).join(" ") || `tectonic exited ${tex.status}` });
   }
+  if (fs.existsSync(log)) report.log = log;
   if (!fs.existsSync(pdf)) return report;
 
-  const facts = inspectPdf(pdf);
-  report.outputs.push({ path: pdf, pages: facts.pages, bytes: facts.bytes });
-  if (facts.notEmbedded.length) report.fontsNotEmbedded = facts.notEmbedded;
-  if (plan.isPrivate && !facts.privateMarker) report.errors.push({ message: "answer key is missing the private solutions marker" });
-  if (!plan.isPrivate && facts.privateMarker) {
+  // The class and the driver both write the marker into the PDF keywords, so pdfinfo alone tells keys apart.
+  const info = run("pdfinfo", [pdf]).stdout;
+  const pages = Number(info.match(/^Pages:\s+(\d+)/m)?.[1] || 0);
+  const marked = (info.match(/^Keywords:\s+(.*)$/m)?.[1] || "").includes(PRIVATE_MARKER);
+  if (!plan.isPrivate && marked) {
     // An answer key built into artifacts/ by mistake: take it out of the publishable folder.
     fs.rmSync(pdf, { force: true });
-    report.outputs = [];
-    report.errors.push({
-      message: "this build is an answer key (OPENLMS-PRIVATE-SOLUTIONS) and was deleted from the learner folder; remove the `solutions` class option and build keys with --solutions",
-    });
-    report.ok = false;
+    report.errors.push({ message: `this build is an answer key (${PRIVATE_MARKER}) and was deleted from the learner folder; remove the \`solutions\` class option and build keys with --solutions` });
     return report;
   }
+  if (plan.isPrivate && !marked) report.errors.push({ message: "answer key is missing the private solutions marker" });
+  report.outputs.push({ path: pdf, pages, bytes: fs.statSync(pdf).size });
 
   if (opts.docx) {
-    const docx = buildDocx(source, path.join(plan.outDir, `${plan.name}.docx`), ext === ".tex" ? "latex" : "markdown");
-    if (docx.error) report.errors.push({ message: `docx: ${docx.error}` });
-    else report.outputs.push(docx);
+    // Word output via Pandoc: equations become native Word (OMML) math; check none were lost.
+    const docx = path.join(plan.outDir, `${plan.name}.docx`);
+    const res = run("pandoc", ["-f", "markdown", "-o", docx, `--resource-path=${sourceDir}`, source]);
+    if (res.status !== 0) report.errors.push({ message: `docx: ${res.stderr.trim() || "pandoc failed"}` });
+    else {
+      const want = countMath(source, "markdown");
+      const got = countMath(docx, "docx");
+      const lost = got < want ? { warning: `${want - got} of ${want} equations did not survive the Word conversion` } : {};
+      report.outputs.push({ path: docx, bytes: fs.statSync(docx).size, equations: got, ...lost });
+    }
   }
   if (opts.preview !== false) {
-    const sheet = contactSheet(pdf, path.join(plan.outDir, "preview", `${plan.name}.png`));
-    report.preview = sheet.path || null;
-    if (sheet.error) report.previewError = sheet.error;
-    else if (facts.pages > PREVIEW_PAGES) report.previewNote = `contact sheet shows pages 1-${PREVIEW_PAGES} of ${facts.pages}`;
+    Object.assign(report, contactSheet(pdf, path.join(plan.outDir, "preview", `${plan.name}.png`)));
+    if (pages > PREVIEW_PAGES) report.previewNote = `contact sheet shows pages 1-${PREVIEW_PAGES} of ${pages}`;
   }
   report.ok = report.errors.length === 0;
   return report;
 }
 
-/** The report as the CLI prints it: what to act on first, paths relative to the working folder. */
-export function present(report, cwd = process.cwd()) {
-  const rel = (p) => {
-    const r = path.relative(cwd, p);
-    return r && !r.startsWith("..") && !path.isAbsolute(r) ? r : p;
-  };
-  const out = {
-    ok: report.ok,
-    errors: report.errors || [],
-    warnings: report.warnings || [],
-    outputs: (report.outputs || []).map((o) => ({ ...o, path: rel(o.path) })),
-  };
-  for (const key of ["preview", "previewNote", "previewError", "missingFiles", "hint", "missingCharacters", "fontsNotEmbedded"]) {
-    if (report[key] != null) out[key] = key === "preview" ? rel(report[key]) : report[key];
-  }
-  out.variant = report.variant;
-  out.source = rel(report.source);
-  if (report.log) out.log = rel(report.log);
-  return out;
-}
-
 /** Compile the warm-up documents online once so sandboxed (offline) builds find their packages. */
 export function warmup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-warmup-"));
-  const results = [];
   try {
     fs.cpSync(path.join(TOOLCHAIN_DIR, "warmup"), tmp, { recursive: true });
-    for (const file of fs.readdirSync(tmp).sort()) {
-      const runs = file === "notes.tex" ? [{}, { solutions: true }] : [{}];
-      for (const variant of runs) {
-        const r = build(path.join(tmp, file), { ...variant, online: true, preview: false, out: path.join(tmp, "build") });
-        results.push({ file, solutions: Boolean(variant.solutions), ok: r.ok, errors: r.errors });
-      }
-    }
+    const results = fs.readdirSync(tmp).sort().flatMap((file) =>
+      (file === "notes.tex" ? [false, true] : [false]).map((solutions) => {
+        const r = build(path.join(tmp, file), { solutions, online: true, preview: false });
+        return { file, solutions, ok: r.ok, errors: r.errors };
+      }),
+    );
+    return { ok: results.every((r) => r.ok), results };
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  return { ok: results.every((r) => r.ok), results };
 }

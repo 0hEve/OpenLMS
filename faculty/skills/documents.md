@@ -21,10 +21,10 @@ Your shell has no network. Everything below works offline from a TeX cache, Pand
 openlms-doc build artifacts/week3-notes.tex              # learner copy -> artifacts/build/week3-notes.pdf
 openlms-doc build artifacts/week3-notes.tex --solutions  # answer key  -> solution_keys/build/week3-notes-solutions.pdf
 openlms-doc build artifacts/worksheet.md --docx          # PDF + Word (Markdown only; equations stay real Word equations)
-openlms-doc preview artifacts/build/week3-notes.pdf --pages 4-5
+pdftoppm -png -r 110 -f 4 -l 5 artifacts/build/week3-notes.pdf artifacts/build/preview/p   # zoom into pages 4-5
 ```
 - The report is JSON. Fix every item in `errors`. Fix `warnings` too: `undefined` means a broken `\ref` or citation, and `overfull` means content runs past the margin at that source line.
-- Look at the `preview` contact sheet with your image tool before you publish. Check for clipped figures, empty pages and tables that run off the page. Zoom into single pages with `openlms-doc preview`.
+- Look at the `preview` contact sheet with your image tool before you publish. Check for clipped figures, empty pages and tables that run off the page. Zoom into single pages with `pdftoppm`.
 - Answer keys are stamped OPENLMS-PRIVATE-SOLUTIONS and go to `solution_keys/build/`. Never copy them into `artifacts/`, and release them only after the assignment is graded.
 - Publish only files from `artifacts/build/`. Give Word files a PDF beside them, because PDF is what the learner reads and annotates in OpenLMS.
 

@@ -151,7 +151,7 @@ setup_toolchain() {
     UV_PYTHON_INSTALL_DIR="$tc/python" uv venv --quiet --managed-python --python 3.13 "$tc/py"
   # Byte-compile now: site-packages is read only inside the sandbox.
   UV_PYTHON_INSTALL_DIR="$tc/python" uv pip install --quiet --compile-bytecode --python "$tc/py/bin/python" \
-    -r faculty/toolchain/python-requirements.txt
+    numpy scipy sympy matplotlib
 
   say "TeX packages for offline builds ($tc/tectonic)"
   TECTONIC_CACHE_DIR="$tc/tectonic" faculty/toolchain/bin/openlms-doc warmup >"$OPENLMS_HOME/logs/toolchain-warmup.json" ||

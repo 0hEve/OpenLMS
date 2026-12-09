@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { build, outputPlan, parseTexLog, present, PRIVATE_MARKER } from "../toolchain/lib/doc.mjs";
-import { pageOf, search, walk } from "../toolchain/lib/materials.mjs";
+import { build, outputPlan, parseTexLog, PRIVATE_MARKER } from "../toolchain/lib/doc.mjs";
+import { pagesByLine, search, walk } from "../toolchain/lib/materials.mjs";
 
 const has = (cmd) => spawnSync(cmd, ["--version"]).status === 0;
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-toolchain-")));
@@ -35,7 +35,6 @@ test("parseTexLog keeps what an author must fix and drops package chatter", () =
 test("learner copies build into artifacts/build and answer keys into solution_keys/build", () => {
   const ws = "/w/courses/1";
   assert.deepEqual(outputPlan(`${ws}/artifacts/week1/notes.tex`), {
-    slug: "notes",
     isPrivate: false,
     outDir: `${ws}/artifacts/build`,
     name: "notes",
@@ -49,22 +48,8 @@ test("learner copies build into artifacts/build and answer keys into solution_ke
   assert.equal(outputPlan("/scratch/x.tex").outDir, "/scratch/build");
 });
 
-test("the printed report leads with the verdict and uses workspace-relative paths", () => {
-  const out = present(
-    { ok: true, errors: [], warnings: [], outputs: [{ path: "/w/artifacts/build/a.pdf", pages: 2 }], preview: "/w/artifacts/build/preview/a.png", variant: "learner", source: "/w/artifacts/a.tex" },
-    "/w",
-  );
-  assert.deepEqual(Object.keys(out).slice(0, 4), ["ok", "errors", "warnings", "outputs"]);
-  assert.equal(out.outputs[0].path, "artifacts/build/a.pdf");
-  assert.equal(out.preview, "artifacts/build/preview/a.png");
-});
-
 test("PDF hits map back to their page", () => {
-  const lines = "page one\n\fpage two\nmore two\n\f\fpage four".split("\n");
-  assert.equal(pageOf(lines, 1), 1);
-  assert.equal(pageOf(lines, 2), 2);
-  assert.equal(pageOf(lines, 3), 2);
-  assert.equal(pageOf(lines, 4), 4);
+  assert.deepEqual(pagesByLine("page one\n\fpage two\nmore two\n\f\fpage four"), [1, 2, 2, 4]);
 });
 
 test("materials search follows sources/ links and reads Word files", { skip: !has("rg") || !has("pandoc") }, () => {

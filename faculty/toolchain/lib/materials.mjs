@@ -81,23 +81,22 @@ function readManifest(indexDir) {
 }
 
 /**
- * Bring the text mirror up to date for these roots.
- * @returns {{indexed: number, fresh: number, needsOcr: string[], failed: {file: string, error: string}[], mirrors: Map<string, string>}}
+ * Bring the text mirror up to date for these roots. Unchanged files are not re-read.
+ * @returns {{needsOcr: string[], failed: {file: string, error: string}[], mirrors: Map<string, string>}}
  *   mirrors maps each extracted file's mirror path to the original file.
  */
 export function index(roots, { indexDir, files = walk(roots) }) {
   fs.mkdirSync(indexDir, { recursive: true });
   const manifest = readManifest(indexDir);
-  const result = { indexed: 0, fresh: 0, needsOcr: [], failed: [], mirrors: new Map() };
+  const result = { needsOcr: [], failed: [], mirrors: new Map() };
   const present = new Set();
+  let changed = false;
   for (const file of files) {
     if (!extractable(file.display)) continue;
     present.add(file.display);
     const prior = manifest.files[file.display];
     let entry = prior;
-    if (prior && prior.mtimeMs === file.mtimeMs && prior.size === file.size && fs.existsSync(path.join(indexDir, prior.mirror))) {
-      result.fresh++;
-    } else {
+    if (!(prior && prior.mtimeMs === file.mtimeMs && prior.size === file.size && fs.existsSync(path.join(indexDir, prior.mirror)))) {
       const mirror = `${crypto.createHash("sha1").update(file.display).digest("hex").slice(0, 16)}.txt`;
       try {
         const text = extractText(file.real);
@@ -109,7 +108,7 @@ export function index(roots, { indexDir, files = walk(roots) }) {
           entry.needsOcr = text.replace(/\s/g, "").length < 5 * entry.pages;
         }
         manifest.files[file.display] = entry;
-        result.indexed++;
+        changed = true;
       } catch (err) {
         result.failed.push({ file: file.display, error: err.message });
         continue;
@@ -124,16 +123,21 @@ export function index(roots, { indexDir, files = walk(roots) }) {
     if (underRoots && !present.has(display)) {
       fs.rmSync(path.join(indexDir, entry.mirror), { force: true });
       delete manifest.files[display];
+      changed = true;
     }
   }
-  fs.writeFileSync(path.join(indexDir, MANIFEST), `${JSON.stringify(manifest, null, 1)}\n`);
+  if (changed) fs.writeFileSync(path.join(indexDir, MANIFEST), `${JSON.stringify(manifest, null, 1)}\n`);
   return result;
 }
 
-export function pageOf(lines, lineNo) {
+/** Page number of every line of pdftotext output (pages end with a form feed). */
+export function pagesByLine(text) {
   let page = 1;
-  for (let i = 0; i < lineNo - 1 && i < lines.length; i++) page += (lines[i].match(/\f/g) || []).length;
-  return page + ((lines[lineNo - 1] || "").match(/^\f+/)?.[0].length || 0);
+  return text.split("\n").map((line) => {
+    const here = page + (line.match(/^\f*/)[0].length);
+    page += (line.match(/\f/g) || []).length;
+    return here;
+  });
 }
 
 // Never worth handing to ripgrep.
@@ -159,7 +163,7 @@ export function search(pattern, roots, { indexDir, ignoreCase = false, context =
   if (context) args.push("-C", String(context));
 
   const hits = [];
-  const mirrorLines = new Map();
+  const pageMaps = new Map();
   let matches = 0;
   for (let i = 0; i < targets.length && matches <= max; i += BATCH) {
     const res = run("rg", [...args, "--", ...targets.slice(i, i + BATCH)]);
@@ -178,8 +182,8 @@ export function search(pattern, roots, { indexDir, ignoreCase = false, context =
       if (original) {
         hit.file = original;
         if (original.toLowerCase().endsWith(".pdf")) {
-          if (!mirrorLines.has(file)) mirrorLines.set(file, fs.readFileSync(file, "utf8").split("\n"));
-          hit.page = pageOf(mirrorLines.get(file), hit.line);
+          if (!pageMaps.has(file)) pageMaps.set(file, pagesByLine(fs.readFileSync(file, "utf8")));
+          hit.page = pageMaps.get(file)[hit.line - 1];
         }
       }
       hits.push(hit);

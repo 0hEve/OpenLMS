@@ -1,42 +1,34 @@
 #!/usr/bin/env node
 // Search the learner's material folders across PDF, Word, slides and text. See faculty/skills/documents.md.
 import fs from "node:fs";
+import { parseArgs } from "node:util";
 import { formatHits, search, show } from "../lib/materials.mjs";
 
 const USAGE = `usage (run from your workspace; folders default to ./sources):
   openlms-materials search <regex | -e regex> [folders...] [-i] [-C N] [--max N]
   openlms-materials show <file> [--pages 12 | 12-14]`;
 
-const INDEX_DIR = ".index/materials";
-const [cmd, ...rest] = process.argv.slice(2);
-const takesValue = new Set(["-e", "-C", "--max", "--pages"]);
-const value = (name) => {
-  const i = rest.indexOf(name);
-  return i >= 0 ? rest[i + 1] : undefined;
-};
-const positional = rest.filter((a, i) => !a.startsWith("-") && !takesValue.has(rest[i - 1]));
-
-function roots(list) {
-  if (list.length) return list;
-  if (fs.existsSync("sources")) return ["sources"];
-  throw new Error("no ./sources folder here; run from your workspace or name the folders to search");
-}
-
 try {
-  // `-e` lets a pattern start with a dash: openlms-materials search -e '-1'
-  const pattern = value("-e") ?? positional[0];
-  const folders = value("-e") === undefined ? positional.slice(1) : positional;
-  if (cmd === "search" && pattern) {
-    const max = Number(value("--max") || 200);
-    const result = search(pattern, roots(folders), {
-      indexDir: INDEX_DIR,
-      ignoreCase: rest.includes("-i"),
-      context: Number(value("-C") || 0),
-      max,
-    });
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      e: { type: "string" }, // lets a pattern start with a dash: search -e '-1'
+      i: { type: "boolean" },
+      C: { type: "string" },
+      max: { type: "string" },
+      pages: { type: "string" },
+    },
+  });
+  const [cmd, ...args] = positionals;
+  const pattern = cmd === "search" ? (values.e ?? args.shift()) : null;
+  if (pattern) {
+    const folders = args.length ? args : fs.existsSync("sources") ? ["sources"] : null;
+    if (!folders) throw new Error("no ./sources folder here; run from your workspace or name the folders to search");
+    const max = Number(values.max || 200);
+    const result = search(pattern, folders, { indexDir: ".index/materials", ignoreCase: values.i, context: Number(values.C || 0), max });
     console.log(formatHits(result, max));
-  } else if (cmd === "show" && positional[0]) {
-    process.stdout.write(show(positional[0], { pages: value("--pages") }));
+  } else if (cmd === "show" && args[0]) {
+    process.stdout.write(show(args[0], { pages: values.pages }));
   } else {
     console.error(USAGE);
     process.exitCode = 64;
