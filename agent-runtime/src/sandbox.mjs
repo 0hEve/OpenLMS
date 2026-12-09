@@ -66,8 +66,26 @@ export function tooBroad(dir, home, { tmpdir = os.tmpdir() } = {}) {
   if (withCanonical([...CONTAINERS, home, tmpdir]).includes(dir)) return true;
   // Another account's home folder.
   if (isInside(dir, "/Users") && !isInside(dir, home) && dir !== "/Users/Shared" && !isInside(dir, "/Users/Shared")) return true;
+  if (inCloudDrive(dir, home)) return false;
   const secrets = HOME_SECRETS.map((d) => path.join(home, d));
   return secrets.some((s) => isInside(dir, s) || isInside(s, dir));
+}
+
+/**
+ * Cloud drives live under ~/Library, which stays closed: OneDrive, Google Drive
+ * and Dropbox in ~/Library/CloudStorage/<drive>/, iCloud Drive in
+ * ~/Library/Mobile Documents/com~apple~CloudDocs/ and an app's iCloud folder in
+ * ~/Library/Mobile Documents/<app>/Documents/. Learners keep course material
+ * there, so anything below one drive may be shared; a whole drive may not.
+ */
+function inCloudDrive(dir, home) {
+  const below = (root) => (isInside(dir, root) ? path.relative(root, dir).split(path.sep).filter(Boolean) : null);
+  const storage = below(path.join(home, "Library", "CloudStorage"));
+  if (storage) return storage.length >= 2;
+  const mobile = below(path.join(home, "Library", "Mobile Documents"));
+  if (!mobile) return false;
+  if (mobile[0] === "com~apple~CloudDocs") return mobile.length >= 2;
+  return mobile[1] === "Documents" && mobile.length >= 3;
 }
 
 /**

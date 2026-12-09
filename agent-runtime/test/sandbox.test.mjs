@@ -144,6 +144,32 @@ test("system folders are refused under their macOS real paths too", () => {
   assert.ok(tooBroad("/Users/me/.local/share/keys", "/Users/me"));
 });
 
+test("folders inside a cloud drive can be shared, but not a whole drive or the rest of ~/Library", () => {
+  const home = "/Users/me";
+  const lib = (...p) => path.join(home, "Library", ...p);
+  for (const ok of [
+    lib("CloudStorage", "OneDrive-Uni", "Documents", "MIT 1.050"),
+    lib("CloudStorage", "GoogleDrive-me@example.com", "My Drive", "notes.pdf"),
+    lib("Mobile Documents", "com~apple~CloudDocs", "Physics"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Documents", "Vault"),
+  ]) {
+    assert.ok(!tooBroad(ok, home), ok);
+  }
+  for (const bad of [
+    lib("CloudStorage"),
+    lib("CloudStorage", "OneDrive-Uni"),
+    lib("Mobile Documents"),
+    lib("Mobile Documents", "com~apple~CloudDocs"),
+    lib("Mobile Documents", "iCloud~md~obsidian"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Documents"),
+    lib("Mobile Documents", "iCloud~md~obsidian", "Library", "state"),
+    lib("Keychains"),
+    lib("Application Support", "Notes"),
+  ]) {
+    assert.ok(tooBroad(bad, home), bad);
+  }
+});
+
 test("material folders inside OPENLMS_HOME are refused even with a custom faculty root", () => {
   const f = fixture();
   const openlmsHome = path.join(f.root, "olhome");
