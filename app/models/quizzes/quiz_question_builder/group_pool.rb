@@ -20,15 +20,16 @@
 class Quizzes::QuizQuestionBuilder
   # Draw a number of QuizQuestions from a QuizGroup.
   class GroupPool
-    def initialize(questions, picked, &mark_picked)
+    def initialize(questions, picked, seen = {}, &mark_picked)
       @questions = questions
       @picked = picked
+      @seen = seen
       @mark_picked = mark_picked
     end
 
     def draw(quiz_id, quiz_group_id, count)
-      # try picking as many questions as requested:
-      questions = @questions.shuffle.slice(0, count)
+      # OpenLMS: least-seen questions first (random among ties), so retakes rotate.
+      questions = @questions.sort_by { |q| [@seen[q[:id]].to_i, rand] }.slice(0, count)
 
       # and discard ones we already picked:
       questions.reject! { |q| @picked[:qq].include?(q[:id]) }

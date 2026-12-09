@@ -111,7 +111,7 @@ class Quizzes::QuizQuestionBuilder
 
                   # pulling from questions defined directly in a group
                   elsif descriptor[:entry_type] == QUIZ_GROUP_ENTRY
-                    pool = GroupPool.new(descriptor[:questions], @picked, &method(:mark_picked))
+                    pool = GroupPool.new(descriptor[:questions], @picked, @options[:seen] || {}, &method(:mark_picked))
                     pool.draw(quiz_id, descriptor[:id], descriptor[:pick_count]).each do |question|
                       question[:points_possible] = descriptor[:question_points]
                     end

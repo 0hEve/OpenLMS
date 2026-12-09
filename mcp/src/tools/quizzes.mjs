@@ -6,6 +6,7 @@ function formatQuizQuestionPayload(q) {
     question_text: q.question_text,
     question_type: q.question_type || "multiple_choice_question",
     position: q.position,
+    quiz_group_id: q.quiz_group_id,
     points_possible: q.points_possible ?? 1,
     correct_comments: q.correct_comments,
     incorrect_comments: q.incorrect_comments,
@@ -65,6 +66,49 @@ const ANSWER_SCHEMA = {
   },
 };
 
+const QUESTION_ITEM = {
+  type: "object",
+  required: ["question_text"],
+  properties: {
+    question_name: { type: "string" },
+    question_text: { type: "string", description: "HTML question prompt." },
+    question_type: { type: "string", enum: QUESTION_TYPE_ENUM },
+    points_possible: { type: "number" },
+    correct_comments: { type: "string" },
+    incorrect_comments: { type: "string" },
+    neutral_comments: { type: "string" },
+    answers: { type: "array", items: ANSWER_SCHEMA },
+  },
+};
+
+// Every question goes into a question group (pool), so Canvas shuffles the
+// order on each attempt and draws pick_count questions per pool. With retakes,
+// a pool needs twice what it draws so a retry shows different questions.
+export function planPools({ questions = [], question_pools = [], allowed_attempts }) {
+  const byPoints = new Map();
+  for (const q of questions) {
+    const points = q.points_possible ?? 1;
+    byPoints.set(points, [...(byPoints.get(points) || []), q]);
+  }
+  const pools = [
+    ...[...byPoints].map(([points, qs]) => ({ name: "Questions", points, questions: qs })),
+    ...question_pools.map((p) => ({ ...p, points: p.points ?? p.questions[0]?.points_possible ?? 1 })),
+  ].map((p) => ({ ...p, pick_count: p.pick_count ?? p.questions.length }));
+  const retakes = allowed_attempts === -1 || allowed_attempts > 1;
+  for (const p of pools) {
+    if (!(p.pick_count >= 1 && p.pick_count <= p.questions.length)) {
+      throw new Error(`Pool "${p.name}": pick_count must be between 1 and ${p.questions.length}.`);
+    }
+    if (retakes && p.questions.length < 2 * p.pick_count) {
+      throw new Error(
+        `Pool "${p.name}" draws ${p.pick_count} of ${p.questions.length} questions, but the quiz allows retakes. ` +
+          "Give each pool at least twice the questions it draws (question_pools with pick_count), or set allowed_attempts: 1.",
+      );
+    }
+  }
+  return pools;
+}
+
 export function createQuizTools(client) {
   return [
     {
@@ -123,7 +167,7 @@ export function createQuizTools(client) {
     {
       name: "create_quiz",
       description:
-        "Create a Classic Quiz (and optionally create all its questions and attach it to a module in a single call). Published by default after questions are added.",
+        "Create a Classic Quiz with its questions (and optionally attach it to a module) in one call. Answers are always shuffled and questions are reordered on each attempt. For retakes, use question_pools whose pick_count is at most half the pool. Published by default.",
       inputSchema: {
         type: "object",
         required: ["course_id", "title"],
@@ -138,7 +182,6 @@ export function createQuizTools(client) {
           },
           assignment_group_id: { type: "integer" },
           time_limit: { type: "integer", description: "Time limit in minutes." },
-          shuffle_answers: { type: "boolean" },
           show_correct_answers: { type: "boolean" },
           allowed_attempts: {
             type: "integer",
@@ -153,19 +196,20 @@ export function createQuizTools(client) {
           module_position: { type: "integer" },
           questions: {
             type: "array",
-            description: "Optional list of questions to create immediately inside the quiz.",
+            description: "Questions every attempt gets, in a shuffled order.",
+            items: QUESTION_ITEM,
+          },
+          question_pools: {
+            type: "array",
+            description: "Each attempt draws pick_count questions from each pool, preferring ones the learner has seen least.",
             items: {
               type: "object",
-              required: ["question_text"],
+              required: ["name", "questions"],
               properties: {
-                question_name: { type: "string" },
-                question_text: { type: "string", description: "HTML question prompt." },
-                question_type: { type: "string", enum: QUESTION_TYPE_ENUM },
-                points_possible: { type: "number" },
-                correct_comments: { type: "string" },
-                incorrect_comments: { type: "string" },
-                neutral_comments: { type: "string" },
-                answers: { type: "array", items: ANSWER_SCHEMA },
+                name: { type: "string" },
+                pick_count: { type: "integer", description: "Questions drawn per attempt (default: all)." },
+                points: { type: "number", description: "Points per drawn question." },
+                questions: { type: "array", items: QUESTION_ITEM },
               },
             },
           },
@@ -175,7 +219,8 @@ export function createQuizTools(client) {
         const courseId = requireParam(args, "course_id");
         const title = requireParam(args, "title");
         const shouldPublish = args.published !== false;
-        const hasQuestions = Array.isArray(args.questions) && args.questions.length > 0;
+        const pools = planPools(args);
+        const hasQuestions = pools.length > 0;
 
         // Create unpublished first if adding questions so points_possible calculates cleanly before publishing
         let quiz = await client.post(`/courses/${courseId}/quizzes`, {
@@ -185,7 +230,7 @@ export function createQuizTools(client) {
             quiz_type: args.quiz_type || "assignment",
             assignment_group_id: args.assignment_group_id,
             time_limit: args.time_limit,
-            shuffle_answers: args.shuffle_answers,
+            shuffle_answers: !["survey", "graded_survey"].includes(args.quiz_type),
             show_correct_answers: args.show_correct_answers ?? true,
             allowed_attempts: args.allowed_attempts,
             scoring_policy: args.scoring_policy,
@@ -198,17 +243,16 @@ export function createQuizTools(client) {
 
         const createdQuestions = [];
         if (hasQuestions) {
-          for (let i = 0; i < args.questions.length; i += 1) {
-            const q = await client.post(
-              `/courses/${courseId}/quizzes/${quiz.id}/questions`,
-              {
-                question: formatQuizQuestionPayload({
-                  ...args.questions[i],
-                  position: args.questions[i].position ?? i + 1,
-                }),
-              },
-            );
-            createdQuestions.push(summarizeQuestion(q));
+          for (const pool of pools) {
+            const { quiz_groups: [group] } = await client.post(`/courses/${courseId}/quizzes/${quiz.id}/groups`, {
+              quiz_groups: [{ name: pool.name, pick_count: pool.pick_count, question_points: pool.points }],
+            });
+            for (const q of pool.questions) {
+              const created = await client.post(`/courses/${courseId}/quizzes/${quiz.id}/questions`, {
+                question: formatQuizQuestionPayload({ ...q, quiz_group_id: group.id }),
+              });
+              createdQuestions.push(summarizeQuestion(created));
+            }
           }
 
           if (shouldPublish) {
@@ -244,7 +288,7 @@ export function createQuizTools(client) {
 
     {
       name: "update_quiz",
-      description: "Update a Classic Quiz's settings, dates, or published state.",
+      description: "Update a Classic Quiz's settings, dates, or published state. Attempts are set when the quiz is created.",
       inputSchema: {
         type: "object",
         required: ["course_id", "quiz_id"],
@@ -259,9 +303,7 @@ export function createQuizTools(client) {
           },
           assignment_group_id: { type: "integer" },
           time_limit: { type: ["integer", "null"] },
-          shuffle_answers: { type: "boolean" },
           show_correct_answers: { type: "boolean" },
-          allowed_attempts: { type: "integer" },
           scoring_policy: { type: "string", enum: ["keep_highest", "keep_latest"] },
           due_at: { type: ["string", "null"] },
           unlock_at: { type: ["string", "null"] },
@@ -279,9 +321,7 @@ export function createQuizTools(client) {
             quiz_type: args.quiz_type,
             assignment_group_id: args.assignment_group_id,
             time_limit: args.time_limit,
-            shuffle_answers: args.shuffle_answers,
             show_correct_answers: args.show_correct_answers,
-            allowed_attempts: args.allowed_attempts,
             scoring_policy: args.scoring_policy,
             due_at: args.due_at,
             unlock_at: args.unlock_at,

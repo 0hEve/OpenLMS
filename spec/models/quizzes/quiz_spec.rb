@@ -841,6 +841,23 @@ describe Quizzes::Quiz do
       expect(s.submission_data).to eql({})
     end
 
+    it "rotates group questions the learner has not seen yet on a retake" do
+      u = User.create!(name: "some user")
+      q = @course.quizzes.create!(title: "pool quiz", allowed_attempts: -1)
+      g = q.quiz_groups.create!(name: "pool", pick_count: 2, question_points: 1)
+      4.times { |i| q.quiz_questions.create!(question_data: { name: "q#{i}", question_type: "essay_question" }, quiz_group: g) }
+      q.generate_quiz_data
+      q.save!
+
+      first = q.generate_submission(u)
+      first_ids = first.quiz_data.pluck(:id)
+      Quizzes::SubmissionGrader.new(first).grade_submission
+
+      second = q.generate_submission(u)
+      expect(second.attempt).to eq 2
+      expect(second.quiz_data.pluck(:id) & first_ids).to be_empty
+    end
+
     it "sets end_at to lock_at when end_at is nil or after lock_at" do
       lock_at = 1.minute.from_now
       u = User.create!(name: "some user")
