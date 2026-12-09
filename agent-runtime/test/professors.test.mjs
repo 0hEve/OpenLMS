@@ -68,6 +68,7 @@ const provider = (id) => ({
     if (hit >= 0) failures.splice(hit, 1);
     calls.push({ lane: run.lane, label: run.label, provider: run.provider, ...opts });
     if (opts.prompt.includes("BLOCK")) await blocker.promise;
+    if (opts.prompt.includes("ABORT_ON_SHUTDOWN")) return { status: "cancelled" };
     if (run.label === "Dreaming" && dreamGate.hold) {
       fs.writeFileSync(path.join(opts.policy.workspace, "MEMORY.md"), "# half-rewritten by a dream\n");
       await new Promise((resolve) => {
@@ -141,6 +142,8 @@ before(async () => {
     // Tests dream right after a turn; the app waits for the agent to be quiet first.
     memoryOptions: { quietMs: 0 },
     canvas,
+    // Failed events come back from the inbox quickly here.
+    professorOptions: { retryBaseMs: 20 },
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -153,6 +156,7 @@ before(async () => {
 });
 
 after(async () => {
+  server.professors.stop();
   blocker.release();
   await idle();
   server.close();
@@ -451,14 +455,75 @@ test("a saved session that fails to resume is forgotten and the event runs again
   assert.equal(sessions().anthropic, `sess-${calls.indexOf(attempts[1]) + 1}`, "and its session is saved");
 });
 
-test("a failed turn that already did work is not run again", async () => {
+const inboxDir = path.join(agentsHome, "inbox", "course-242");
+const waiting = () => fs.readdirSync(inboxDir).filter((f) => f.endsWith(".json") && f !== "done.json");
+const journals = () => fs.readdirSync(path.join(config.facultyRoot, "courses", "course-242", "students", "student-1", "journal")).filter((f) => f.endsWith(".md")).length;
+
+test("a failed turn that already did work is not retried fresh at once, but comes back from the inbox told to check first", async () => {
   assert.ok(sessions().anthropic, "a saved session to resume");
   failures.push((run, opts) => opts.prompt.includes("EDITS") && opts.sessionId);
   await event("student.message", "EDITS then the connection drops");
-  await new Promise((r) => setTimeout(r, 50));
+  const journaled = journals();
+  await until(() => calls.filter((c) => c.prompt.includes("EDITS then")).length === 2, "the inbox retry");
   await idle();
-  assert.equal(calls.filter((c) => c.prompt.includes("EDITS then")).length, 1, "no second attempt");
-  assert.equal(sessions().anthropic, undefined, "the session is still forgotten");
+  const [first, second] = calls.filter((c) => c.prompt.includes("EDITS then"));
+  assert.equal(first.sessionId !== null, true);
+  assert.equal(second.sessionId, null, "the session is still forgotten");
+  assert.doesNotMatch(first.prompt, /stopped before it finished/);
+  assert.match(second.prompt, /stopped before it finished. Check what it already did/);
+  assert.equal(journals(), journaled, "the retry journals nothing new");
+  await until(() => waiting().length === 0, "the event to leave the inbox");
+});
+
+test("an event waits in the inbox while the provider cannot run it, and a resent id runs once", async () => {
+  // Signed out: every attempt fails before the turn does anything.
+  for (let i = 0; i < 4; i += 1) failures.push((run, opts) => opts.prompt.includes("While signed out"));
+  const before = calls.length;
+  const body = { id: "0f8fd7a2-9d7c-4b8e-a1f4-3b2c1d0e9f8a", type: "submission.submitted", summary: "While signed out: handed in PS6" };
+  const first = await api("/faculty/courses/242/events", { method: "POST", body });
+  assert.equal(first.status, 202, JSON.stringify(first.body));
+  assert.equal(first.body.duplicate, false);
+  const again = await api("/faculty/courses/242/events", { method: "POST", body });
+  assert.equal(again.body.duplicate, true, "Rails retried a send the runtime had already taken");
+  await until(() => calls.slice(before).filter((c) => c.prompt.includes("While signed out")).length === 5, "the provider to come back");
+  await idle();
+  await until(() => waiting().length === 0, "the event to leave the inbox");
+  const done = JSON.parse(fs.readFileSync(path.join(inboxDir, "done.json"), "utf8"));
+  assert.ok(done.includes(body.id));
+  const late = await api("/faculty/courses/242/events", { method: "POST", body });
+  assert.equal(late.body.duplicate, true, "handled ids are remembered");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(calls.slice(before).filter((c) => c.prompt.includes("While signed out")).length, 5);
+});
+
+test("a turn that keeps failing after doing work is parked, not retried forever", async () => {
+  for (let i = 0; i < 6; i += 1) failures.push((run, opts) => opts.prompt.includes("EDITS and PARK"));
+  const res = await api("/faculty/courses/242/events", { method: "POST", body: { type: "student.message", summary: "EDITS and PARK" } });
+  await until(() => fs.existsSync(path.join(inboxDir, "failed", `${res.body.id}.json`)), "the event to be parked");
+  await idle();
+  const parked = JSON.parse(fs.readFileSync(path.join(inboxDir, "failed", `${res.body.id}.json`), "utf8"));
+  assert.equal(parked.workAttempts, 3);
+  assert.equal(parked.lastError, "could not resume");
+  assert.deepEqual(waiting(), []);
+  failures.length = 0;
+});
+
+test("events left in the inbox when the app quit run at the next start", async () => {
+  const id = "evt_left-over-from-last-run";
+  const entry = {
+    id,
+    courseId: "242",
+    event: { type: "quiz.completed", summary: "Left over: scored 7/10", payload: {} },
+    receivedAt: new Date().toISOString(),
+    attempts: 0,
+    workAttempts: 0,
+    started: false,
+  };
+  fs.writeFileSync(path.join(inboxDir, `${id}.json`), JSON.stringify(entry));
+  assert.equal(server.professors.replayInbox(), 1);
+  await until(() => calls.some((c) => c.prompt.includes("Left over: scored 7/10")), "the replayed turn");
+  await idle();
+  await until(() => waiting().length === 0, "the event to leave the inbox");
 });
 
 test("an event waits for work already running in the course's lane, then reads state fresh", async () => {
@@ -502,6 +567,24 @@ test("a run queued behind another resumes the session that run saved", async () 
 test("refuses bad events and agents", async () => {
   assert.equal((await api("/faculty/courses/999/events", { method: "POST", body: { type: "quiz.completed" } })).status, 404);
   assert.equal((await api("/faculty/courses/242/events", { method: "POST", body: { type: "rm -rf" } })).status, 422);
+  assert.equal((await api("/faculty/courses/242/events", { method: "POST", body: { type: "quiz.completed", id: "../../x" } })).status, 422);
   assert.equal((await api("/faculty/courses/abc/events", { method: "POST", body: { type: "quiz.completed" } })).status, 422);
   assert.equal((await api("/faculty/courses/242/events", { method: "POST", body: { type: "quiz.completed" }, token: null })).status, 401);
+});
+
+test("shutting down while a turn is aborted keeps the event in the inbox for next start", async () => {
+  resetBlocker();
+  const res = await api("/faculty/courses/242/events", {
+    method: "POST",
+    body: { type: "submission.submitted", summary: "BLOCK ABORT_ON_SHUTDOWN: PS7" },
+  });
+  await until(() => calls.some((c) => c.prompt.includes("ABORT_ON_SHUTDOWN")), "the turn to start");
+  // Shutdown stops professors, then provider.dispose() aborts active turns as cancelled.
+  server.professors.stop();
+  blocker.release();
+  await idle();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(fs.existsSync(path.join(inboxDir, `${res.body.id}.json`)), "event stays on disk for replayInbox");
+  const done = JSON.parse(fs.readFileSync(path.join(inboxDir, "done.json"), "utf8"));
+  assert.ok(!done.includes(res.body.id), "not marked done");
 });

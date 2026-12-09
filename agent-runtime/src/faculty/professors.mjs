@@ -4,12 +4,16 @@
 // scoped MCP tools and saved session as the work the Dean assigns. Dreams (for
 // courses and the Dean) run through the same bots on the dreaming model, in fresh
 // sessions; the memory keeper decides when.
+import crypto from "node:crypto";
+import path from "node:path";
+
 import {
   createProviderAdapter,
   FacultyOrchestrator,
   listCourseWorkspaces,
   loadCourseWorkspace,
 } from "../../../faculty/src/index.mjs";
+import { createInbox } from "./inbox.mjs";
 
 // The Dean's main office-hours lane. Its memory upkeep holds it like a course event.
 export const DEAN_LANE = "office-hours";
@@ -22,6 +26,15 @@ export class ProfessorError extends Error {
 }
 
 const EVENT_TYPE = /^[a-z]+(?:\.[a-z_]+)+$/;
+const EVENT_ID = /^[A-Za-z0-9_-]{8,64}$/;
+// A failed event runs again after 1, 2, 4... minutes, at most an hour apart. Failures
+// before the turn did anything (provider signed out) cost nothing and never run out;
+// a turn that failed after doing work is tried this many times, then parked.
+const RETRY_BASE_MS = 60_000;
+const RETRY_MAX_MS = 60 * 60_000;
+const MAX_WORK_ATTEMPTS = 3;
+const RETRY_NOTE =
+  "An earlier turn on this event stopped before it finished. Check what it already did (grades, comments, published items) before doing any of it again.";
 // Any sign a turn got going: then retrying it could do the same work twice.
 const WORK_EVENTS = new Set(["tool.started", "tool.completed", "files.changed", "message", "sandbox.denied"]);
 const text = (value, max) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
@@ -39,8 +52,13 @@ const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolv
  * @param {object} deps.config   resolveConfig() output
  * @param {(body: object) => Promise<import("../runs.mjs").Run>} deps.startRun  the runtime's POST /runs
  */
-export function createProfessors({ config, runs, startRun, cancelRun = async () => {}, log = () => {} }) {
+export function createProfessors({ config, runs, startRun, cancelRun = async () => {}, log = () => {}, retryBaseMs = RETRY_BASE_MS }) {
   let orchestrator = null;
+  const inbox = createInbox(path.join(config.agentsHome, "inbox"));
+  // Whether the course's last turn got going (see WORK_EVENTS). Turns in a course run one at a time.
+  const turnDidWork = new Map();
+  let stopped = false;
+  const retryTimers = new Set();
 
   const savedSessions = (courseId) => load(courseId)?.metadata.sessions || {};
 
@@ -64,6 +82,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     const before = dean ? {} : savedSessions(policy.courseId);
     let run = await start();
     await settled(run);
+    if (!dean) turnDidWork.set(policy.courseId, run.events.some((e) => WORK_EVENTS.has(e.type)));
     // Memory runs start fresh and save no session, so there is nothing to retry.
     if (dean || memory) return { status: run.status, error: run.error, output: run.result || "", sessionId: null };
     // A saved session that no longer resumes fails the turn before it does anything, and is
@@ -79,6 +98,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
       log(`[professors] course ${policy.courseId}: saved session did not resume, retrying fresh`);
       run = await start();
       await settled(run);
+      turnDidWork.set(policy.courseId, run.events.some((e) => WORK_EVENTS.has(e.type)));
     }
     return { status: run.status, error: run.error, output: run.result || "", sessionId: run.sessionId };
   }
@@ -150,6 +170,68 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     );
   }
 
+  /**
+   * Run an inbox event. The whole event (turn, dreams, memory and git writes) holds the
+   * course lane, so work the Dean assigns never runs in between. It starts after work
+   * already queued and reads saved state then: the Dean and the professor change it
+   * between events. The event leaves the inbox only once its turn completes.
+   */
+  function deliver(entry) {
+    const { courseId } = entry;
+    let b;
+    try {
+      const ws = load(courseId);
+      b = ws && !ws.metadata.closedAt ? bot(courseId) : null;
+    } catch (error) {
+      // Retries come from a timer: a bad workspace must not take the runtime down.
+      log(`[professors] course ${courseId} inbox: ${error.message}`);
+      return;
+    }
+    if (!b) {
+      inbox.done(entry); // the course closed or is gone: nobody to teach it
+      return;
+    }
+    runs
+      .hold(b.botId, async () => {
+        const fresh = load(courseId);
+        if (!fresh || fresh.metadata.closedAt) return null; // closed while this event waited
+        b.workspace = fresh;
+        // A retry journals nothing new: the first try wrote the entry before its turn.
+        const retry = entry.started;
+        entry.started = true;
+        inbox.save(entry);
+        turnDidWork.delete(courseId);
+        const event = retry ? { ...entry.event, recordJournal: false, summary: [entry.event.summary, RETRY_NOTE].filter(Boolean).join("\n\n") } : entry.event;
+        return b.handleEvent(event);
+      })
+      .then(
+        () => inbox.done(entry),
+        (error) => {
+          // Runtime is shutting down: leave the event in the inbox for the next start.
+          if (stopped) return;
+          // Cancelled on purpose: the course closed, or the learner stopped the turn.
+          if (error.status === "cancelled") return inbox.done(entry);
+          entry.attempts += 1;
+          if (turnDidWork.get(courseId)) entry.workAttempts += 1;
+          entry.lastError = error.message;
+          if (entry.workAttempts >= MAX_WORK_ATTEMPTS) {
+            log(`[professors] course ${courseId} ${entry.event.type} failed ${entry.attempts} times, parked in the inbox: ${error.message}`);
+            return inbox.park(entry);
+          }
+          inbox.save(entry);
+          const wait = Math.min(retryBaseMs * 2 ** (entry.attempts - 1), RETRY_MAX_MS);
+          log(`[professors] course ${courseId} ${entry.event.type} failed (${error.message}), retrying in ${Math.round(wait / 1000)}s`);
+          const timer = setTimeout(() => {
+            retryTimers.delete(timer);
+            deliver(entry);
+          }, wait);
+          timer.unref?.();
+          retryTimers.add(timer);
+        },
+      )
+      .catch((error) => log(`[professors] course ${courseId} inbox: ${error.message}`));
+  }
+
   return {
     dream,
     listCourses,
@@ -163,6 +245,9 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
       const b = bot(String(courseId));
       if (!b) throw new ProfessorError(404, `course ${courseId} has no professor yet`);
 
+      let id = body.id;
+      if (id === undefined || id === null) id = `evt_${crypto.randomUUID()}`;
+      else if (typeof id !== "string" || !EVENT_ID.test(id)) throw new ProfessorError(422, "id must be 8-64 letters, digits, - or _");
       const event = {
         type,
         studentId: text(body.studentId, 64),
@@ -171,19 +256,25 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         payload: body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : {},
         workAhead: workAhead(body.work_ahead),
       };
-      // The whole event (turn, dreams, memory and git writes) holds the course lane, so
-      // work the Dean assigns never runs in between. It starts after work already queued
-      // and reads saved state then: the Dean and the professor change it between events.
-      runs
-        .hold(b.botId, async () => {
-          const fresh = load(b.courseId);
-          if (!fresh) throw new Error("the course workspace is gone");
-          if (fresh.metadata.closedAt) return null; // closed while this event waited
-          b.workspace = fresh;
-          return b.handleEvent(event);
-        })
-        .catch((error) => log(`[professors] course ${courseId} ${type} failed: ${error.message}`));
-      return { course_id: Number(courseId), bot: b.botId, type, lane: b.botId, queued: true };
+      // On disk before we answer, so Rails can stop retrying. A resent id is already here.
+      const entry = inbox.add(b.courseId, id, event);
+      if (entry) deliver(entry);
+      return { id, course_id: Number(courseId), bot: b.botId, type, lane: b.botId, queued: true, duplicate: !entry };
+    },
+
+    /** At startup: run the events a failed turn or a quit app left in the inbox. */
+    replayInbox() {
+      const pending = inbox.pending();
+      if (pending.length) log(`[professors] replaying ${pending.length} course event(s) from the inbox`);
+      for (const entry of pending) deliver(entry);
+      return pending.length;
+    },
+
+    /** At shutdown: stop retrying and keep any in-flight event in the inbox for next start. */
+    stop() {
+      stopped = true;
+      for (const timer of retryTimers) clearTimeout(timer);
+      retryTimers.clear();
     },
   };
 }

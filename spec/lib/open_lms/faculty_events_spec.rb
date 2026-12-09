@@ -44,6 +44,7 @@ describe OpenLms::FacultyEvents do
       expect(learner_id).to be(student.id)
       expect(event[:type]).to eql("submission.submitted")
       expect(event[:payload]).to eql({ assignment_id: assignment.id })
+      expect(event[:id]).to match(/\A\h{8}-/)
     end
 
     it "stays quiet when the professor grades or comments" do

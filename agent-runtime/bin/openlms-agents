@@ -25,6 +25,8 @@ server.listen(config.port, config.host, () => {
   log(`[openlms-agents] listening on http://${config.host}:${config.port} (token: ${config.tokenFile})`);
   // Daily dreams over the Dean's and each course's memory.
   server.memoryKeeper.start();
+  // Course events a failed turn or the last quit left unhandled.
+  server.professors.replayInbox();
 });
 
 let stopping = false;
@@ -33,6 +35,7 @@ async function shutdown(signal) {
   stopping = true;
   log(`[openlms-agents] ${signal}: stopping`);
   server.memoryKeeper.stop();
+  server.professors.stop();
   server.close();
   await Promise.allSettled(Object.values(providers).map((p) => p.dispose()));
   process.exit(0);
