@@ -180,6 +180,17 @@ export class FacultyNetwork {
         .filter(Boolean)
         .join("\n\n");
 
+      // Read the saved session when the run starts, not when it is queued: a run
+      // ahead of it in the lane may save a new one or forget a broken one.
+      let resumeSession = null;
+      const resolveSession = () => {
+        if (isConsult) return null;
+        if (sessionId) return (resumeSession = sessionId);
+        const latest = providerId
+          ? loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome })
+          : null;
+        return (resumeSession = latest?.metadata.sessions?.[providerId] || null);
+      };
       return {
         role,
         botId,
@@ -190,17 +201,25 @@ export class FacultyNetwork {
         pool: isConsult ? "consult" : "work",
         label: label || (isConsult ? `${botLabel} (consult)` : botLabel),
         systemPrompt: facultyInstructions(policy, extra, { role, skillsIndex, botLabel }),
-        sessionId: isConsult ? null : (sessionId ?? (providerId ? ws.metadata.sessions?.[providerId] || null : null)),
+        sessionId: isConsult ? null : sessionId,
+        resolveSession,
         scopedCourseId: ws.courseId,
         onFinish: (run) => {
           if (isConsult) return;
           try {
             enforceMemoryCap(ws.memoryPath, ws.policy);
           } catch {}
-          if (run.sessionId && run.provider) {
+          // A saved session that fails to resume would fail every later turn: forget it.
+          const forget = run.status === "failed" && resumeSession && run.provider;
+          if (forget || (run.sessionId && run.provider)) {
             try {
               const latest = loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
-              if (latest) updateCourseMetadata(latest, { sessions: { ...(latest.metadata.sessions || {}), [run.provider]: run.sessionId } });
+              if (latest) {
+                const sessions = { ...(latest.metadata.sessions || {}) };
+                if (forget) delete sessions[run.provider];
+                else sessions[run.provider] = run.sessionId;
+                updateCourseMetadata(latest, { sessions });
+              }
             } catch {}
           }
         },

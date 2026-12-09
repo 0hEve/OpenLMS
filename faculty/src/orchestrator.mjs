@@ -63,9 +63,9 @@ function actionDirective(eventType, bufferStatus) {
         `3. Author canonical syllabus source in \`artifacts/\` -> compile to PDF -> upload to Canvas, then author the first rolling horizon through ${bufferStatus.targetThroughAt} and record an initial projected completion date.`,
       ].join("\n");
     case "submission.submitted":
-      return "Grade against your rubric and private `solution_keys/` via `openlms_faculty` MCP, add inline PDF annotations where helpful, and update mastery/projected pace.";
+      return "Grade against your rubric and private `solution_keys/` via `openlms` MCP, add inline PDF annotations where helpful, and update mastery/projected pace.";
     case "quiz.completed":
-      return "Inspect question-level misses via `openlms_faculty` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong.";
+      return "Inspect question-level misses via `openlms` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong.";
     case "module.progress_updated":
     case "module.completed":
     case "schedule.tick":

@@ -83,6 +83,9 @@ function scopedArguments(courseId, tool, args) {
     }
   }
   if (args.page_url === "." || args.page_url === "..") throw new Error("Invalid page URL");
+  if (tool.name === "update_course" && args.event === "delete") {
+    throw new Error("A course agent cannot delete its course");
+  }
   return { ...args, course_id: courseId };
 }
 

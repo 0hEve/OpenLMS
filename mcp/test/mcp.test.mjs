@@ -995,3 +995,18 @@ test("withFileLink matches filenames with apostrophes after Canvas re-serialises
   const saved = withFileLink("", { courseId: 10, file }); // Canvas keeps ' unescaped inside "..."
   assert.equal(withFileLink(saved, { courseId: 10, file: { ...file, id: 6 } }).match(/data-openlms-file=/g).length, 1);
 });
+
+test("a course professor cannot delete its course", async () => {
+  const mock = await startMockCanvas({});
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "test-token-123" });
+    const server = new MCPServer({ name: "openlms-faculty", version: "0.1.0", role: "course", scopedCourseId: "10", guarded: true });
+    registerFacultyCapabilities(server, client);
+    const del = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "update_course", arguments: { course_id: 10, event: "delete" } } });
+    assert.equal(del.result.isError, true);
+    assert.match(del.result.content[0].text, /cannot delete/);
+    assert.equal(mock.requests.length, 0, "refused before reaching Canvas");
+  } finally {
+    await mock.close();
+  }
+});
