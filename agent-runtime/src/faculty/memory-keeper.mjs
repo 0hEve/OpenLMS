@@ -17,7 +17,7 @@ const MINUTE_MS = 60_000;
 // How long an agent must have been idle before it dreams (or resumes a paused dream).
 export const QUIET_MS = 10 * MINUTE_MS;
 
-export function createMemoryKeeper({ config, runs, professors, dreamHour = () => DEFAULT_DREAM_HOUR, quietMs = QUIET_MS, log = () => {}, now = () => new Date() }) {
+export function createMemoryKeeper({ config, runs, professors, missedWork = null, dreamHour = () => DEFAULT_DREAM_HOUR, quietMs = QUIET_MS, log = () => {}, now = () => new Date() }) {
   let timer = null;
   let firstTimer = null;
 
@@ -69,7 +69,10 @@ export function createMemoryKeeper({ config, runs, professors, dreamHour = () =>
       const run = () => {
         if (ticking) return;
         ticking = true;
-        this.tick()
+        // Missed work first: its check runs an hour before the dream, so the professor re-plans before memory is folded.
+        Promise.resolve(missedWork?.tick())
+          .catch((error) => log(`[missed-work] check failed: ${error.message}`))
+          .then(() => this.tick())
           .catch((error) => log(`[memory] check failed: ${error.message}`))
           .finally(() => {
             ticking = false;
