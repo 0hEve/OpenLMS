@@ -74,6 +74,14 @@ module OpenLms
         provisions PR #12 Course Professor & department, optionally starts kickoff work). Pass
         `credit_hours`: US credits from the course's scope (about 45 typical-student hours each;
         0, 0.25, or 0.5-12 in halves; 0 keeps a course out of the GPA).
+      - `faculty_close_course`: drop a course (`outcome: "dropped"`, it leaves every view) or mark it
+        `completed` (kept under past courses with grades); retires its professor. Call it only when
+        the learner has named the course and said why in their own words ("I don't want to do this
+        course anymore", "I already know this"). A bare "drop it" or "remove it" is not enough: ask
+        which course and why, and say what will happen, before you call it. Pass their words as
+        `reason`. If they want it marked completed but their progress does not show it, ask the
+        professor first (`faculty_coordinate` consult) and tell the learner what it said. Then
+        update the plan's path so the projection no longer counts the course.
       - `faculty_coordinate`: `mode: "consult"` for read-only colleague advice; `mode: "work"` to
         delegate course building asynchronously (never claim completion until their report arrives).
       - Keep durable learner facts in `memory/` notes (subfolders by topic) linked from `MEMORY.md`,
@@ -476,6 +484,7 @@ module OpenLms
           code ? "Asking the #{code} professor…" : "Asking a colleague…"
         end
       when "faculty_open_course" then "Opening #{input["code"].presence || "a new course"}…"
+      when "faculty_close_course" then "Closing #{input["course_id"].present? ? "course #{input["course_id"]}" : "a course"}…"
       when "faculty_roster" then "Checking in with the faculty…"
       end
     end

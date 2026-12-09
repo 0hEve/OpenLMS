@@ -266,6 +266,9 @@ export class FacultyNetwork {
         ? Math.round(Number(body.syllabus_hours) * 10) / 10
         : undefined;
 
+    const existing = loadCourseWorkspace({ courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+    if (existing?.metadata.closedAt) throw new CoordinationError(409, `Course ${courseId} was ${existing.metadata.closedAs}. Open a new course instead.`);
+
     const ws = provisionCourseWorkspace({
       courseId,
       title,
@@ -314,6 +317,7 @@ export class FacultyNetwork {
       const courseId = bot.slice(7);
       const ws = loadCourseWorkspace({ courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
       if (!ws) throw new CoordinationError(404, `No course professor provisioned for ${bot}. Call faculty_roster to see available bots.`);
+      if (ws.metadata.closedAt) throw new CoordinationError(409, `${bot} was ${ws.metadata.closedAs}; it takes no more work.`);
       agentSpec = { kind: "course", courseId, mode };
       botLabel = ws.courseCode ? `${ws.courseCode} Professor` : `${ws.title} Professor`;
     } else {
@@ -375,6 +379,28 @@ export class FacultyNetwork {
       status: "completed",
       reply: consultationReplyEnvelope({ from: `${botLabel} (bot)`, assignmentId: settled.id, reply: settled.summary }),
     };
+  }
+
+  /**
+   * Retire a course's professor once the Dean drops or completes the course.
+   * The workspace and its memory stay on disk; the course leaves the roster,
+   * takes no events, work or dreams. Returns the bot whose work to stop.
+   */
+  closeCourse(courseId, body, callerCtx) {
+    if (callerCtx && callerCtx.role !== "dean") throw new CoordinationError(403, "Only the Dean of Faculty may close courses.");
+    const id = String(courseId ?? "").trim();
+    if (!/^[1-9]\d*$/.test(id)) throw new CoordinationError(422, "course_id must be a positive Canvas course ID.");
+    const outcome = body.outcome === "completed" ? "completed" : body.outcome === "dropped" ? "dropped" : null;
+    if (!outcome) throw new CoordinationError(422, "outcome must be 'dropped' or 'completed'.");
+    const reason = cleanLine(body.reason, 300);
+    if (reason.length < 10) throw new CoordinationError(422, "reason must say why the course is closing.");
+    const ws = loadCourseWorkspace({ courseId: id, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
+    if (!ws) return { course_id: Number(id), bot: null, closed_as: outcome, note: "No course professor was provisioned for this course." };
+
+    const m = ws.metadata.closedAt
+      ? ws.metadata
+      : updateCourseMetadata(ws, { closedAt: new Date().toISOString(), closedAs: outcome, closeReason: reason });
+    return { course_id: Number(id), bot: `course-${id}`, code: ws.courseCode, title: ws.title, closed_as: m.closedAs, closed_at: m.closedAt };
   }
 
   updateCourseState(body, callerCtx) {

@@ -714,6 +714,7 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.ok(deanTools.includes("office_hours_update_plan"));
   assert.ok(deanTools.includes("faculty_roster"));
   assert.ok(deanTools.includes("faculty_open_course"));
+  assert.ok(deanTools.includes("faculty_close_course"));
   assert.ok(deanTools.includes("faculty_coordinate"));
   assert.ok(deanTools.includes("list_courses"));
   assert.equal(deanTools.includes("create_course"), false);
@@ -732,6 +733,7 @@ test("role-based MCP filtering isolates dean, course, and consult tool surfaces"
   assert.ok(courseTools.includes("faculty_course_update"));
   assert.equal(courseTools.includes("office_hours_ask"), false);
   assert.equal(courseTools.includes("faculty_open_course"), false);
+  assert.equal(courseTools.includes("faculty_close_course"), false);
   assert.equal(courseTools.includes("create_course"), false);
   const coordTool = courseToolList.find((t) => t.name === "faculty_coordinate");
   assert.deepEqual(coordTool.inputSchema.properties.mode.enum, ["consult"]);
@@ -834,6 +836,58 @@ test("faculty_open_course creates Canvas course, enrolls learner, and provisions
     await mockRuntime.close();
   }
 });
+
+test("faculty_close_course refuses without the learner's reason and leaves Canvas alone", async () => {
+  const mockCanvas = await startMockCanvas({});
+  try {
+    const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(server, client);
+    for (const args of [{ course_id: 88, outcome: "dropped" }, { course_id: 88, outcome: "dropped", reason: "drop it" }]) {
+      const res = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "faculty_close_course", arguments: args } });
+      assert.equal(res.result.isError, true);
+      assert.match(res.result.content[0].text, /Ask them why/);
+    }
+    assert.equal(mockCanvas.requests.length, 0);
+  } finally {
+    await mockCanvas.close();
+  }
+});
+
+for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]]) {
+  test(`faculty_close_course ${outcome}: ${event}s the Canvas course, then retires its professor`, async () => {
+    const mockCanvas = await startMockCanvas({ "DELETE /api/v1/courses/88": { [event]: true } });
+    const mockRuntime = await startMockCanvas({
+      "POST /faculty/courses/88/close": { course_id: 88, bot: "course-88", closed_as: outcome },
+    });
+    const prevUrl = process.env.OPENLMS_AGENTS_URL;
+    const prevToken = process.env.OPENLMS_RUN_TOKEN;
+    process.env.OPENLMS_AGENTS_URL = mockRuntime.baseUrl;
+    process.env.OPENLMS_RUN_TOKEN = "rt_test_dean_token";
+    try {
+      const client = new OpenLMSClient({ baseUrl: mockCanvas.baseUrl, token: "prof-token" });
+      const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+      registerFacultyCapabilities(server, client);
+      const res = await server.handleMessage({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "faculty_close_course", arguments: { course_id: 88, outcome, reason: "I don't want to do this course anymore" } },
+      });
+      assert.equal(res.result.isError, false);
+      assert.equal(mockCanvas.requests[0].method, "DELETE");
+      assert.match(mockCanvas.requests[0].search + mockCanvas.requests[0].rawBody, new RegExp(`event=${event}|"event":"${event}"`));
+      assert.deepEqual(mockRuntime.requests[0].body, { outcome, reason: "I don't want to do this course anymore" });
+    } finally {
+      if (prevUrl === undefined) delete process.env.OPENLMS_AGENTS_URL;
+      else process.env.OPENLMS_AGENTS_URL = prevUrl;
+      if (prevToken === undefined) delete process.env.OPENLMS_RUN_TOKEN;
+      else process.env.OPENLMS_RUN_TOKEN = prevToken;
+      await mockCanvas.close();
+      await mockRuntime.close();
+    }
+  });
+}
 
 function scopedServer(baseUrl, { guarded = true } = {}) {
   const client = new OpenLMSClient({ baseUrl, token: "test-token-123" });
