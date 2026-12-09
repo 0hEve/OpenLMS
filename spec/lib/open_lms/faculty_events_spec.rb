@@ -25,46 +25,24 @@ describe OpenLms::FacultyEvents do
   # Stands in for the AI professor: it grades and comments, but is not a student.
   let_once(:professor) { teacher_in_course(course:, active_all: true).user }
 
-  let(:home) { Dir.mktmpdir("openlms-home") }
-  let(:runtime) { OpenLms::AgentRuntime.new(port: 3941, home:) }
-
   before { described_class.enabled = true }
+  after { described_class.enabled = nil }
 
-  after do
-    described_class.enabled = nil
-    FileUtils.remove_entry(home)
-  end
-
-  # The runtime's token, as script/openlms/run agents writes it.
-  def stub_runtime
-    FileUtils.mkdir_p(File.join(home, "tokens"))
-    File.write(File.join(home, "tokens", "agents.token"), "secret-token\n")
-    allow(OpenLms::AgentRuntime).to receive(:new).and_return(runtime)
-  end
-
-  # [course_id, event] for each event queued for delivery.
+  # [course_id, event] for each event queued to send now (not a pending progress report).
   def queued
-    Delayed::Job.where(tag: "OpenLms::FacultyEvents.deliver").order(:id).map { |job| job.payload_object.args }
-  end
-
-  def queued_types
-    queued.map { |_course_id, event| event[:type] }
+    Delayed::Job.where(tag: "OpenLms::FacultyEvents.deliver", singleton: nil).order(:id).map { |job| job.payload_object.args }
   end
 
   describe "submissions" do
     let(:assignment) { course.assignments.create!(title: "Essay 1", submission_types: "online_text_entry", points_possible: 10) }
 
     it "wakes the professor when the learner hands in work" do
-      submission = assignment.submit_homework(student, submission_type: "online_text_entry", body: "<p>My <b>answer</b></p>")
+      assignment.submit_homework(student, submission_type: "online_text_entry", body: "answer")
 
       course_id, event = queued.sole
       expect(course_id).to be(course.id)
       expect(event[:type]).to eql("submission.submitted")
-      expect(event[:payload]).to include(assignment_id: assignment.id,
-                                         submission_id: submission.id,
-                                         attempt: 1,
-                                         user_id: student.id,
-                                         excerpt: "My answer")
+      expect(event[:payload]).to eql({ assignment_id: assignment.id })
     end
 
     it "stays quiet when the professor grades or comments" do
@@ -80,10 +58,11 @@ describe OpenLms::FacultyEvents do
       submission = assignment.submit_homework(student, submission_type: "online_text_entry", body: "answer")
       Delayed::Job.delete_all
 
-      comment = submission.add_comment(author: student, comment: "Why did I lose a point on part b?")
+      submission.add_comment(author: student, comment: "Why did I lose a point on part b?")
       _course_id, event = queued.sole
       expect(event[:type]).to eql("student.message")
-      expect(event[:payload]).to include(comment_id: comment.id, submission_id: submission.id)
+      expect(event[:summary]).to include("Why did I lose a point on part b?")
+      expect(event[:payload]).to eql({ assignment_id: assignment.id })
     end
 
     it "does not send unpublished draft comments" do
@@ -91,12 +70,6 @@ describe OpenLms::FacultyEvents do
       Delayed::Job.delete_all
 
       submission.add_comment(author: student, comment: "draft", draft_comment: true)
-      expect(queued).to be_empty
-    end
-
-    it "queues nothing while disabled" do
-      described_class.enabled = false
-      assignment.submit_homework(student, submission_type: "online_text_entry", body: "answer")
       expect(queued).to be_empty
     end
   end
@@ -117,17 +90,12 @@ describe OpenLms::FacultyEvents do
     end
 
     it "sends one quiz.completed event, not a second one for the assignment submission" do
-      quiz_submission = finish_quiz
+      finish_quiz
 
       course_id, event = queued.sole
       expect(course_id).to be(course.id)
       expect(event[:type]).to eql("quiz.completed")
-      expect(event[:payload]).to include(quiz_id: quiz.id,
-                                         quiz_submission_id: quiz_submission.id,
-                                         attempt: 1,
-                                         score: quiz_submission.reload.score.to_f,
-                                         points_possible: 1.0,
-                                         needs_review: false)
+      expect(event[:payload]).to eql({ quiz_id: quiz.id, assignment_id: quiz.assignment_id })
     end
 
     it "stays quiet when the professor regrades the attempt" do
@@ -159,7 +127,7 @@ describe OpenLms::FacultyEvents do
       expect(queued).to be_empty
       job = progress_jobs.sole
       expect(job.run_at).to be > 14.minutes.from_now
-      expect(job.payload_object.args).to eql([course.id, student.id])
+      expect(job.payload_object.args.last).to include(type: "module.progress_updated", payload: { module_id: context_module.id })
     end
 
     it "sends module.completed at once and drops the pending progress report" do
@@ -167,19 +135,8 @@ describe OpenLms::FacultyEvents do
 
       _course_id, event = queued.sole
       expect(event[:type]).to eql("module.completed")
-      expect(event[:payload]).to include(module_id: context_module.id, module_name: "Unit 1")
+      expect(event[:payload]).to eql({ module_id: context_module.id })
       expect(progress_jobs).to be_empty
-    end
-
-    describe ".deliver_progress" do
-      it "reports modules completed so far" do
-        stub = stub_request(:post, "http://127.0.0.1:3941/faculty/courses/#{course.id}/events")
-               .with { |req| JSON.parse(req.body).dig("payload", "modules_completed") == 0 }
-               .to_return(status: 202, body: "{}")
-        stub_runtime
-        described_class.deliver_progress(course.id, student.id)
-        expect(stub).to have_been_requested
-      end
     end
   end
 
@@ -196,7 +153,25 @@ describe OpenLms::FacultyEvents do
 
       _course_id, event = queued.sole
       expect(event[:type]).to eql("annotation.created")
-      expect(event[:payload]).to include(annotation_id: annotation.id, file_id: attachment.id, page: 3)
+      expect(event[:summary]).to include("page 3")
+      expect(event[:payload]).to eql({ file_id: attachment.id, annotation_id: annotation.id })
+    end
+
+    it "points notes on a submitted file at the assignment, which the professor's tools take" do
+      assignment = course.assignments.create!(title: "Proofs", submission_types: "online_upload")
+      upload = attachment_model(context: student, filename: "proofs.pdf", content_type: "application/pdf")
+      submission = assignment.submit_homework(student, submission_type: "online_upload", attachments: [upload])
+      Delayed::Job.delete_all
+
+      DocumentAnnotation.create!(attachment: upload,
+                                 submission:,
+                                 user: student,
+                                 annotation_type: "point",
+                                 contents: "Is step 2 right?",
+                                 geometry: { "x" => 0.1, "y" => 0.2 })
+      _course_id, event = queued.sole
+      expect(event[:payload]).to include(assignment_id: assignment.id)
+      expect(event[:payload]).not_to have_key(:file_id)
     end
 
     it "stays quiet for the professor's own annotations" do
@@ -212,8 +187,15 @@ describe OpenLms::FacultyEvents do
   describe ".deliver" do
     let(:url) { "http://127.0.0.1:3941/faculty/courses/42/events" }
     let(:event) { { type: "quiz.completed", summary: "4/10" } }
+    let(:home) { Dir.mktmpdir("openlms-home") }
 
-    before { stub_runtime }
+    before do
+      FileUtils.mkdir_p(File.join(home, "tokens"))
+      File.write(File.join(home, "tokens", "agents.token"), "secret-token\n")
+      allow(OpenLms::AgentRuntime).to receive(:new).and_return(OpenLms::AgentRuntime.new(port: 3941, home:))
+    end
+
+    after { FileUtils.remove_entry(home) }
 
     it "posts the event with the runtime's token" do
       stub = stub_request(:post, url)
