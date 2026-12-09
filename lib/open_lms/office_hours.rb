@@ -207,7 +207,7 @@ module OpenLms
           options = Array(q["options"]).map { |o| short(o, 500) }.compact_blank.first(8)
           { "id" => short(q["id"].presence || "q#{i + 1}", 60), "prompt" => short!(q["prompt"], 4000, "question prompt"), "topic" => short(q["topic"], 200), "options" => options.presence }.compact
         end
-      when "availability", "material"
+      when "material"
         widget["note"] = short(raw["note"], 1000)
       when "proposal"
         widget["courses"] = list(raw["courses"], "courses", min: 1, max: 30) { |c, _| course(c) }

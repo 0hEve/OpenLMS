@@ -67,7 +67,7 @@ export type ChoiceWidget = WidgetBase & {
   allow_other?: boolean
 }
 export type QuizWidget = WidgetBase & {kind: 'quiz'; questions: QuizQuestion[]}
-export type AvailabilityWidget = WidgetBase & {kind: 'availability'; note?: string}
+export type AvailabilityWidget = WidgetBase & {kind: 'availability'}
 export type MaterialWidget = WidgetBase & {kind: 'material'; note?: string}
 export type ProposalWidget = WidgetBase & {kind: 'proposal'; courses: PathCourse[]; note?: string}
 
