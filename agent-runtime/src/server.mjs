@@ -329,12 +329,12 @@ export function createAgentServer({ config, token, providers, settings, runs, me
         if (parts[1] === "courses" && method === "POST" && parts.length === 4 && parts[3] === "close") {
           const closed = network.closeCourse(parts[2], await readJson(req), runCtx);
           if (closed.bot) {
-            for (const rec of network.ledger.list({ activeOnly: true }).filter((r) => r.bot === closed.bot)) {
+            for (const rec of network.ledger.list({ activeOnly: true }).filter((r) => r.bot === closed.bot && r.runId !== runCtx?.runId)) {
               if (rec.runId) await cancelRunById(rec.runId);
               network.ledger.complete(rec.id, { status: "cancelled", error: `Course ${closed.closed_as}.` });
             }
             for (const run of runs.list()) {
-              if (!run.finishedAt && (run.lane === closed.bot || run.lane === `${closed.bot}:events`)) await cancelRunById(run.id);
+              if (run.id !== runCtx?.runId && !run.finishedAt && (run.lane === closed.bot || run.lane === `${closed.bot}:events`)) await cancelRunById(run.id);
             }
           }
           return send(res, 200, closed);

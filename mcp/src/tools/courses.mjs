@@ -313,6 +313,7 @@ export function createCourseTools(client) {
     {
       name: "delete_course",
       description: "Delete or conclude a course.",
+      roles: [], // agents close courses with faculty_close_course / faculty_complete_course
       annotations: { destructiveHint: true },
       inputSchema: {
         type: "object",
