@@ -409,13 +409,15 @@ export class FacultyNetwork {
   }
 
   /**
-   * Rename a course in the professor's own record (roster label, AGENTS.md).
-   * The MCP tool renames the Canvas course to match. A professor renames only its own course.
+   * Rename a course in its professor's record (roster label, AGENTS.md).
+   * The MCP tool renames the Canvas course to match. The Dean renames any
+   * course; a professor renames only its own.
    */
   renameCourse(courseId, body, callerCtx) {
     const id = String(courseId ?? "").trim();
-    if (callerCtx && !(callerCtx.role === "course" && String(callerCtx.courseId) === id)) {
-      throw new CoordinationError(403, "A course professor may only rename its own course.");
+    const ownCourse = callerCtx?.role === "course" && String(callerCtx.courseId) === id;
+    if (callerCtx && callerCtx.role !== "dean" && !ownCourse) {
+      throw new CoordinationError(403, "Only the Dean may rename other courses; a professor may only rename its own.");
     }
     if (!/^[1-9]\d*$/.test(id)) throw new CoordinationError(422, "course_id must be a positive Canvas course ID.");
     const code = body.code !== undefined ? cleanLine(body.code, 40) : undefined;

@@ -170,17 +170,24 @@ export function createFacultyNetworkTools(client) {
     },
     {
       name: "faculty_rename_course",
-      roles: ["course"],
+      roles: ["dean", "course"],
       description:
-        "Rename your course: its code, its title, or both. Renames the Canvas course the learner sees (\"<code>: <title>\") and your faculty record, so the roster and your label match.",
+        "Rename a course: its code, its title, or both. Renames the Canvas course the learner sees (\"<code>: <title>\") and its professor's faculty record, so the roster and the professor's label match. " +
+        "The Dean passes course_id; a professor renames only its own course.",
       inputSchema: {
         type: "object",
         properties: {
+          course_id: { type: "integer", description: "Course to rename (the Dean must pass it; a professor may leave it out)." },
           code: { type: "string", description: "New course code, e.g. 'MIT 1.050'." },
           title: { type: "string", description: "New course title." },
         },
       },
-      handler: async (args, { scopedCourseId: courseId } = {}) => {
+      handler: async (args, { scopedCourseId } = {}) => {
+        if (scopedCourseId && args.course_id != null && String(args.course_id) !== String(scopedCourseId)) {
+          throw new Error(`You may only rename your own course (${scopedCourseId}).`);
+        }
+        const courseId = scopedCourseId || Number(requireParam(args, "course_id"));
+        if (!Number.isInteger(Number(courseId)) || Number(courseId) <= 0) throw new Error("course_id must be a positive course ID.");
         if (!String(args.code ?? "").trim() && !String(args.title ?? "").trim()) throw new Error("Provide a new code, title, or both.");
         const renamed = await callRuntime("PATCH", `/faculty/courses/${courseId}`, omitUndefined({ code: args.code, title: args.title }), 15_000);
         const name = renamed.code ? `${renamed.code}: ${renamed.title}` : renamed.title;

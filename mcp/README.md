@@ -124,7 +124,7 @@ mcp/bin/openlms-mcp-simulator   # http://127.0.0.1:3940
 - `office_hours_ask`: a structured question under the Dean's reply (`choice`, `quiz`, `availability`, `material`, `proposal`)
 - `office_hours_close`: fold open forms the learner answered in chat or moved on from
 - `office_hours_update_plan`: goals, knowledge, materials, weekly availability, and pace (finish date is computed automatically from availability and syllabus hours)
-- `faculty_roster` / `faculty_open_course` / `faculty_close_course` / `faculty_coordinate` / `faculty_course_update` / `faculty_rename_course`: department roster, Canvas + PR #12 course provisioning, dropping or completing a course (retires its professor), inter-bot consult/work delegation, course metadata updates, and a professor renaming its own course
+- `faculty_roster` / `faculty_open_course` / `faculty_close_course` / `faculty_coordinate` / `faculty_course_update` / `faculty_rename_course`: department roster, Canvas + PR #12 course provisioning, dropping or completing a course (retires its professor), inter-bot consult/work delegation, course metadata updates, and renaming a course (the Dean any course, a professor its own)
 
 ## Testing
 
