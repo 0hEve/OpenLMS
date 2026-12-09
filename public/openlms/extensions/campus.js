@@ -86,6 +86,8 @@
       '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M3 8.5h14M7 2.8v3.4m6-3.4v3.4"/></svg>',
     inbox:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M3 11.5 5 4.5h10l2 7v4.5H3Zm0 0h4.2l1 2h3.6l1-2H17"/></svg>',
+    mentor:
+      '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M4.5 3.5h11A1.5 1.5 0 0 1 17 5v7.5a1.5 1.5 0 0 1-1.5 1.5H9.5L6 16.8V14H4.5A1.5 1.5 0 0 1 3 12.5V5a1.5 1.5 0 0 1 1.5-1.5Z"/><path fill="currentColor" d="m10 5.6.75 1.9 1.9.75-1.9.75L10 10.9l-.75-1.9-1.9-.75 1.9-.75Z"/></svg>',
     grades:
       '<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M3.5 16.5V9m4.5 7.5V4m4.5 12.5v-5m4.5 5V7"/></svg>',
     collapse:
@@ -222,6 +224,7 @@
     {id: 'grades', label: 'Grades', href: '/grades', icon: 'grades'},
     {id: 'calendar', label: 'Calendar', href: '/calendar', icon: 'calendar'},
     {id: 'inbox', label: 'Inbox', href: '/conversations', icon: 'inbox'},
+    {id: 'mentor', label: 'Mentor', href: '/mentor', icon: 'mentor'},
     {id: 'faculty', label: 'Faculty', href: '/faculty', icon: 'cap'},
   ]
 

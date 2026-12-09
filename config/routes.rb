@@ -1059,6 +1059,7 @@ CanvasRails::Application.routes.draw do
 
   get "calendar" => "calendars#show"
   get "calendar2" => "calendars#show"
+  get "mentor" => "mentor#show"
   get "faculty" => "faculty#show"
   # Office hours with the Dean of Faculty (OpenLms::Dean). The learner's side…
   scope "faculty/office_hours", controller: :office_hours, defaults: { format: "json" } do
