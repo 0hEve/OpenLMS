@@ -46,10 +46,43 @@ class OfficeHoursController < ApplicationController
     relay { dean.cancel }
   end
 
+  # A side thread starts with its first message, then a fast model names it in
+  # the background: the web server runs one request at a time.
+  def create_thread
+    id = "th_#{SecureRandom.hex(6)}"
+    text = params[:text].to_s
+    @dean = OpenLms::Dean.new(store: main, thread: id)
+    relay do
+      main.update { |s| s["threads"].unshift("id" => id, "title" => text.squish.truncate_words(5, omission: "…"), "naming" => true) }
+      state = dean.submit(text:)
+      Thread.new { Rails.application.executor.wrap { name_thread(id, text) } }
+      state
+    rescue
+      main.update { |s| s["threads"].reject! { |t| t["id"] == id } }
+      raise
+    end
+  end
+
   private
 
+  def name_thread(id, text)
+    title = OpenLms::AgentRuntime.new.post("/titles", { text: }, timeout: 45)["title"].presence
+  rescue OpenLms::AgentRuntime::Unavailable, OpenLms::AgentRuntime::Error
+    nil
+  ensure
+    main.update do |s|
+      thread = s["threads"].find { |t| t["id"] == id }
+      thread&.delete("naming")
+      thread["title"] = title if thread && title
+    end
+  end
+
+  def main
+    @main ||= OpenLms::OfficeHours.new
+  end
+
   def dean
-    @dean ||= OpenLms::Dean.new
+    @dean ||= OpenLms::Dean.new(store: main, thread: params[:thread_id].presence || "main")
   end
 
   def relay
@@ -64,12 +97,7 @@ class OfficeHoursController < ApplicationController
     render_error(e.message, e.status.between?(400, 599) ? e.status : 502, state: fallback_state)
   end
 
-  def fallback_state
-    state = dean.store.read
-    state.except("pending_widgets", "session").merge(
-      "plan" => OpenLms::OfficeHours.present_plan(state["plan"])
-    )
-  end
+  def fallback_state = dean.decorate(dean.store.read)
 
   def render_error(message, status, code: nil, state: nil)
     render json: { error: message, code:, state: }.compact, status:

@@ -21,6 +21,8 @@ import {useScope as createI18nScope} from '@canvas/i18n'
 import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
+import {IconAddLine, IconArrowOpenDownLine, IconStarSolid} from '@instructure/ui-icons'
+import {Menu} from '@instructure/ui-menu'
 import {Spinner} from '@instructure/ui-spinner'
 import {TextArea} from '@instructure/ui-text-area'
 import {PlanPanel} from './PlanPanel'
@@ -124,6 +126,50 @@ function MessageView({
   )
 }
 
+/** Top right of office hours: the open thread, the others, and a new one. Main has the star. */
+function ThreadPicker({hook}: {hook: OfficeHoursHook}) {
+  const threads = hook.state?.threads ?? [{id: 'main', title: 'Main'}]
+  const label = (t: {id: string; title: string}) =>
+    t.id === 'main' ? (
+      <>
+        <IconStarSolid size="x-small" /> {I18n.t('Main')}
+      </>
+    ) : (
+      t.title
+    )
+  const open = threads.find(t => t.id === hook.thread)
+  return (
+    <Menu
+      placement="bottom end"
+      label={I18n.t('Threads')}
+      trigger={
+        <Button size="small" data-testid="office-hours-thread-picker">
+          <span className="oh-thread">
+            {open ? label(open) : (hook.title ?? I18n.t('New thread'))}
+          </span>{' '}
+          <IconArrowOpenDownLine size="x-small" />
+        </Button>
+      }
+    >
+      <Menu.Item onSelect={() => hook.selectThread(null)}>
+        <IconAddLine size="x-small" /> {I18n.t('New thread')}
+      </Menu.Item>
+      <Menu.Separator />
+      <Menu.Group
+        label={I18n.t('Threads')}
+        selected={hook.thread ? [hook.thread] : []}
+        onSelect={(_e, [id]) => hook.selectThread(String(id))}
+      >
+        {threads.map(t => (
+          <Menu.Item key={t.id} value={t.id}>
+            <span className="oh-thread">{label(t)}</span>
+          </Menu.Item>
+        ))}
+      </Menu.Group>
+    </Menu>
+  )
+}
+
 export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
   const {state, loading, sending, error, send, answer, retry, cancel} = hook
   const [draft, setDraft] = useState('')
@@ -165,9 +211,11 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
       <section className="oh-chat" aria-label={I18n.t('Office hours with the Dean')}>
         <div className="oh-chat-head">
           <h2>{I18n.t('Office hours')}</h2>
+          <ThreadPicker hook={hook} />
         </div>
         <div className="oh-log" ref={log} aria-live="polite">
-          {messages.length === 0 && (
+          {loading && <Spinner renderTitle={I18n.t('Loading thread')} size="x-small" />}
+          {messages.length === 0 && !loading && (
             <div className="oh-msg is-dean">
               <DeanAvatar />
               <div className="oh-msg-body">
@@ -220,7 +268,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             {error.message}
           </div>
         )}
-        {messages.length === 0 && (
+        {messages.length === 0 && !loading && (
           <Flex gap="x-small" wrap="wrap" className="oh-suggest">
             {EXAMPLES.map(e => (
               <Button

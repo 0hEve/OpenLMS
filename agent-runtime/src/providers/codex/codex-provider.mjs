@@ -10,6 +10,7 @@
 //   to the workspace. The OpenLMS MCP server is the agent's only LMS access.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -437,6 +438,32 @@ export class CodexProvider {
       client.off("notification", onNotification);
       client.off("exit", onExit);
       this.activeTurns.delete(run.id);
+    }
+  }
+
+  /** One short tool-less answer on an ephemeral, read-only thread (thread titles). */
+  async generateText({ system, prompt, model, effort }) {
+    const client = await this.connection();
+    let onNotification;
+    let timer;
+    try {
+      const { thread } = await client.request("thread/start", { cwd: os.tmpdir(), model, approvalPolicy: "never", sandbox: "read-only", ephemeral: true, baseInstructions: system, config: { web_search: "disabled" } });
+      const done = new Promise((resolve, reject) => {
+        let text = "";
+        timer = setTimeout(() => reject(new Error("Codex took too long")), 20_000);
+        onNotification = (method, params) => {
+          if (params.threadId !== thread.id) return;
+          if (method === "item/completed" && params.item?.type === "agentMessage") text = params.item.text;
+          if (method === "turn/completed") (params.turn?.status === "completed" ? resolve(text) : reject(new Error(params.turn?.error?.message || "Codex did not answer")));
+        };
+        client.on("notification", onNotification);
+      });
+      done.catch(() => {}); // still thrown by the await below
+      await client.request("turn/start", { threadId: thread.id, input: textInput(prompt), model, effort });
+      return await done;
+    } finally {
+      clearTimeout(timer);
+      if (onNotification) client.off("notification", onNotification);
     }
   }
 

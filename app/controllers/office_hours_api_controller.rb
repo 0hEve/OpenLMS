@@ -26,7 +26,8 @@ class OfficeHoursApiController < ApplicationController
 
   def create_widget
     widget = OpenLms::OfficeHours.build_widget(params.require(:widget))
-    store.update do |state|
+    thread = params[:lane].to_s[/\Aoffice-hours:(th_[a-f0-9]{12})\z/, 1]
+    (thread ? store.thread(thread) : store).update do |state|
       state["pending_widgets"] = (state["pending_widgets"] << widget).last(3)
       state
     end

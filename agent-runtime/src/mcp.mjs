@@ -16,7 +16,7 @@ const GUARD = fileURLToPath(new URL("../bin/openlms-mcp-guard", import.meta.url)
 export function openlmsMcpServer(
   config,
   policy,
-  { role = null, scopedCourseId = null, runToken = null, agentsUrl = null } = {},
+  { role = null, scopedCourseId = null, runToken = null, agentsUrl = null, lane = null } = {},
 ) {
   const env = {
     OPENLMS_URL: config.webUrl,
@@ -28,6 +28,8 @@ export function openlmsMcpServer(
   if (scopedCourseId != null) env.OPENLMS_SCOPED_COURSE_ID = String(scopedCourseId);
   if (runToken) env.OPENLMS_RUN_TOKEN = runToken;
   if (agentsUrl) env.OPENLMS_AGENTS_URL = agentsUrl;
+  // The Dean's office-hours tools name their thread by the run's lane.
+  if (lane) env.OPENLMS_LANE = lane;
   return {
     command: config.nodeBinary,
     args: [GUARD, config.mcpEntrypoint],

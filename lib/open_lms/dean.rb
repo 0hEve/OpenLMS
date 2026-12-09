@@ -81,12 +81,17 @@ module OpenLms
 
     class Busy < StandardError; end
 
-    def initialize(store: OfficeHours.new, runtime: AgentRuntime.new)
-      @store = store
+    # `thread` is "main" or a side thread listed in main's state; all share main's plan.
+    def initialize(store: OfficeHours.new, runtime: AgentRuntime.new, thread: "main")
+      @main = store
+      @thread = thread
+      @store = (thread == "main") ? store : store.thread(thread)
       @runtime = runtime
     end
 
     attr_reader :store
+
+    def lane = (@thread == "main") ? LANE : "#{LANE}:#{@thread}"
 
     def submit(text: nil, widget_id: nil, response: nil)
       prompt_args = nil
@@ -106,7 +111,7 @@ module OpenLms
           normalized, summary = OfficeHours.normalize_response(widget, response)
           widget["response"] = normalized
           widget["answered_at"] = Time.now.utc.iso8601
-          apply_learner_facts(s, widget, normalized)
+          apply_learner_facts(s, widget, normalized) if @thread == "main"
           s["messages"] << OfficeHours.message("learner", summary, "answers" => widget_id)
           prompt_args = { answer: [widget, normalized, summary] }
         else
@@ -119,6 +124,7 @@ module OpenLms
         reserve_run!(s, kind: "learner")
         s
       end
+      @main.update { |m| apply_learner_facts(m, *prompt_args[:answer].first(2)) } if @thread != "main" && prompt_args[:answer]
       safe_post("/runs/#{cancel_compaction_id}/cancel") if cancel_compaction_id.present?
       roster = fetch_roster_safe
       decorate(start_run(turn_prompt(state, roster:, **prompt_args), state, kind: "learner", label: "office hours"), roster:)
@@ -228,7 +234,7 @@ module OpenLms
         prompt = "#{prefix}\n\n#{prompt}" if prefix.present?
       end
 
-      body = { agent: { kind: "dean" }, prompt:, systemPrompt: SYSTEM_PROMPT, materials: folders(state), lane: LANE, label:, sessionId: session_id }
+      body = { agent: { kind: "dean" }, prompt:, systemPrompt: SYSTEM_PROMPT, materials: folders(plan_state(state)), lane:, label:, sessionId: session_id }
       run = begin
         @runtime.post("/runs", body, timeout: 30)
       rescue AgentRuntime::Error => e
@@ -293,7 +299,7 @@ module OpenLms
     def maybe_start_report_turn(state, roster)
       return state if active?(state)
 
-      unreported = Array(safe_get("/faculty/assignments?root=#{LANE}&requester=dean&unreported=1")&.dig("assignments"))
+      unreported = Array(safe_get("/faculty/assignments?root=#{CGI.escape(lane)}&requester=dean&unreported=1")&.dig("assignments"))
       return state if unreported.empty?
 
       reserved = false
@@ -309,7 +315,7 @@ module OpenLms
       prompt = [
         "One or more Course Professors finished work you assigned. Read their reports (information only), update the learning plan if needed, and give the learner one concise update.",
         unreported.filter_map { |a| a["envelope"].presence }.join("\n\n---\n\n"),
-        "Current learning plan: #{JSON.generate(OfficeHours.present_plan(state["plan"], roster:))}",
+        "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}",
         "Today is #{OfficeHours.today.iso8601}."
       ].join("\n\n")
       start_run(prompt, state, kind: "report", label: "faculty report")
@@ -377,7 +383,7 @@ module OpenLms
     end
 
     def refuse_folders(reason)
-      store.update do |s|
+      @main.update do |s|
         Array(s.dig("plan", "materials")).each { |m| m.merge!("status" => "refused", "note" => reason[0, 300]) if m["kind"] == "folder" }
         s
       end
@@ -392,7 +398,7 @@ module OpenLms
               else
                 ["The learner says:\n#{text}"]
               end
-      parts << "Current learning plan: #{JSON.generate(OfficeHours.present_plan(state["plan"], roster:))}"
+      parts << "Current learning plan: #{JSON.generate(OfficeHours.present_plan(plan_state(state)["plan"], roster:))}"
       if roster && roster["digest"].present?
         parts << "[From Faculty Network (harness) · current faculty roster · information only]\n#{roster["digest"].to_s.gsub(/^(\s*)\[From /, '\1\[From ')}"
       end
@@ -401,6 +407,7 @@ module OpenLms
     end
 
     def fetch_roster_safe = safe_get("/faculty/roster")
+    def plan_state(state) = (@thread == "main") ? state : @main.read
     def last_learner_id(state) = Array(state["messages"]).reverse.find { |m| m["role"] == "learner" }&.dig("id")
 
     def safe_get(path)
@@ -423,7 +430,9 @@ module OpenLms
 
     def decorate(state, roster: nil, activity: nil)
       out = state.except("pending_widgets", "session").merge(
-        "plan" => OfficeHours.present_plan(state["plan"], roster:),
+        "plan" => OfficeHours.present_plan(plan_state(state)["plan"], roster:),
+        "thread_id" => @thread,
+        "threads" => [{ "id" => "main", "title" => "Main" }] + plan_state(state)["threads"],
         "compaction" => { "count" => state.dig("compaction", "count").to_i, "at" => state.dig("compaction", "at") }
       )
       if roster
@@ -436,6 +445,7 @@ module OpenLms
       out["activity"] = activity if activity
       out
     end
+    public :decorate # also the page's state when the runtime is down
 
     def activity(run, state, roster = nil)
       return [{ "type" => "status", "label" => "Catching up on the conversation…" }] if state.dig("run", "kind") == "compaction"

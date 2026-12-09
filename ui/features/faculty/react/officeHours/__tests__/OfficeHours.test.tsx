@@ -28,6 +28,8 @@ function makeHook(state: OfficeHoursState): OfficeHoursHook {
     loading: false,
     sending: false,
     error: null,
+    thread: 'main',
+    selectThread: vi.fn(),
     send: vi.fn().mockResolvedValue(true),
     answer: vi.fn().mockResolvedValue(true),
     retry: vi.fn().mockResolvedValue(undefined),
@@ -163,6 +165,37 @@ describe('OfficeHours', () => {
     ).toBe('Asking the MATH 221 professor…')
     expect(activityLabel([{type: 'status', label: 'Catching up on the conversation…'}])).toBe(
       'Catching up on the conversation…',
+    )
+  })
+
+  it('switches threads from the picker, with a star on main', async () => {
+    const hook = makeHook({
+      messages: [],
+      plan: basePlan,
+      run: null,
+      updated_at: null,
+      threads: [
+        {id: 'main', title: 'Main'},
+        {id: 'th_0123456789ab', title: 'Python Alongside MATH 100'},
+      ],
+    })
+    render(<OfficeHours hook={hook} />)
+    fireEvent.click(screen.getByTestId('office-hours-thread-picker'))
+    fireEvent.click(await screen.findByText('Python Alongside MATH 100'))
+    expect(hook.selectThread).toHaveBeenCalledWith('th_0123456789ab')
+    fireEvent.click(screen.getByTestId('office-hours-thread-picker'))
+    fireEvent.click(await screen.findByText('New thread'))
+    expect(hook.selectThread).toHaveBeenCalledWith(null)
+  })
+
+  it("names a new thread with the message's first words until it is listed", () => {
+    const hook = {
+      ...makeHook({messages: [], plan: basePlan, run: null, updated_at: null}),
+      thread: null,
+    }
+    render(<OfficeHours hook={{...hook, title: 'Should I learn Python alongside…'}} />)
+    expect(screen.getByTestId('office-hours-thread-picker')).toHaveTextContent(
+      'Should I learn Python alongside…',
     )
   })
 

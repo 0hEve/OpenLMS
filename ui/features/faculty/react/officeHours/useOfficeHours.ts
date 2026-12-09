@@ -65,6 +65,11 @@ export const hasActiveAssignments = (state: OfficeHoursState | null) =>
   state?.faculty?.assignments?.some(a => a.status === 'queued' || a.status === 'running') ?? false
 
 export type OfficeHoursHook = {
+  /** null while a new thread waits for its first message */
+  thread: string | null
+  selectThread: (thread: string | null) => void
+  /** The new thread's first words, shown until the server lists it */
+  title?: string
   state: OfficeHoursState | null
   loading: boolean
   sending: boolean
@@ -75,10 +80,19 @@ export type OfficeHoursHook = {
   cancel: () => Promise<void>
 }
 
-export function useOfficeHours(): OfficeHoursHook {
-  const [state, setState] = useState<OfficeHoursState | null>(null)
-  const [loading, setLoading] = useState(true)
+/** One thread's chat; remount (key) it to switch threads. */
+export function useOfficeHours(
+  thread: string | null = 'main',
+  onThread: (view: {thread: string | null; seed?: OfficeHoursState}) => void = () => {},
+  seed?: OfficeHoursState,
+): OfficeHoursHook {
+  const q = thread && thread !== 'main' ? `?thread_id=${thread}` : ''
+  // A new thread, or one the server just answered for, needs no first load.
+  const fresh = !thread || seed?.thread_id === thread
+  const [state, setState] = useState<OfficeHoursState | null>(seed ?? null)
+  const [loading, setLoading] = useState(!fresh)
   const [sending, setSending] = useState(false)
+  const [title, setTitle] = useState<string>()
   const [error, setError] = useState<OfficeHoursError | Error | null>(null)
 
   const run = useCallback(async (action: () => Promise<OfficeHoursState>) => {
@@ -94,24 +108,25 @@ export function useOfficeHours(): OfficeHoursHook {
   }, [])
 
   useEffect(() => {
-    run(() => call('')).finally(() => setLoading(false))
-  }, [run])
+    if (!fresh) run(() => call(q)).finally(() => setLoading(false))
+  }, [run, q, fresh])
 
   const [misses, setMisses] = useState(0)
   const thinking = isThinking(state)
   const background = hasActiveAssignments(state)
+  const naming = state?.threads?.some(t => t.id === thread && t.naming)
 
   useEffect(() => {
-    if (!thinking && !background) return undefined
+    if (!thread || (!thinking && !background && !naming)) return undefined
     const timer = setTimeout(
       async () => {
-        const ok = await run(() => call(''))
+        const ok = await run(() => call(q))
         setMisses(m => (ok ? 0 : m + 1))
       },
       (thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS) * Math.min(2 ** misses, 8),
     )
     return () => clearTimeout(timer)
-  }, [state, thinking, background, misses, run])
+  }, [state, thinking, background, naming, misses, run, q, thread])
 
   const act = useCallback(
     async (action: () => Promise<OfficeHoursState>) => {
@@ -125,19 +140,42 @@ export function useOfficeHours(): OfficeHoursHook {
     [run],
   )
 
+  // The first message creates the thread, then a fast model names it.
+  const startThread = async (text: string) => {
+    const words = text.trim().split(/\s+/)
+    setTitle(words.slice(0, 5).join(' ') + (words.length > 5 ? '…' : ''))
+    let created: OfficeHoursState | undefined
+    const ok = await act(async () => (created = await call('/threads', 'POST', {text})))
+    if (created?.thread_id) onThread({thread: created.thread_id, seed: created})
+    else setTitle(undefined)
+    return ok
+  }
+
+  // Keep the plan on screen; the chat empties until the picked thread loads.
+  const selectThread = (next: string | null) =>
+    onThread({
+      thread: next,
+      seed: state
+        ? {...state, thread_id: undefined, messages: [], run: null, activity: undefined}
+        : undefined,
+    })
+
   return {
+    thread,
+    selectThread,
+    title,
     state,
     loading,
     sending,
     error,
-    send: text => act(() => call('/messages', 'POST', {text})),
+    send: text => (thread ? act(() => call(`/messages${q}`, 'POST', {text})) : startThread(text)),
     answer: (widgetId, response) =>
-      act(() => call('/messages', 'POST', {widget_id: widgetId, response})),
+      act(() => call(`/messages${q}`, 'POST', {widget_id: widgetId, response})),
     retry: async () => {
-      await act(() => call('/retry', 'POST'))
+      await act(() => call(`/retry${q}`, 'POST'))
     },
     cancel: async () => {
-      await act(() => call('/cancel', 'POST'))
+      await act(() => call(`/cancel${q}`, 'POST'))
     },
   }
 }

@@ -439,6 +439,23 @@ export class ClaudeProvider {
     return { sessionId: resultSessionId, ...outcome };
   }
 
+  /** One short tool-less answer with no saved session (thread titles). */
+  async generateText({ system, prompt, model, effort }) {
+    const { query } = await this.loadSdk();
+    const abortController = new AbortController();
+    const timer = setTimeout(() => abortController.abort(), 20_000);
+    try {
+      const options = { cwd: os.tmpdir(), env: this.env(), abortController, persistSession: false, settingSources: [], strictMcpConfig: true, tools: [], maxTurns: 1, systemPrompt: system, model, effort };
+      if (this.config.claudeBinary) options.pathToClaudeCodeExecutable = this.config.claudeBinary;
+      for await (const message of query({ prompt, options })) {
+        if (message.type === "result") return message.subtype === "success" ? message.result : "";
+      }
+      return "";
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async interrupt(run) {
     const active = this.activeQueries.get(run.id);
     if (!active) return false;
