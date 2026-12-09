@@ -204,9 +204,10 @@ module OpenLms
         course.is_a?(Course) && user.present? && course.user_is_student?(user, include_all: true)
       end
 
+      # The id rides in the job, so a retried send repeats it and the runtime keeps one copy.
       def enqueue(course_id, job, **event)
         user = job.delete(:user)
-        OpenLms::FacultyEvents.delay(max_attempts: MAX_ATTEMPTS, **job).deliver(course_id, event, user.id)
+        OpenLms::FacultyEvents.delay(max_attempts: MAX_ATTEMPTS, **job).deliver(course_id, { id: SecureRandom.uuid, **event }, user.id)
       end
     end
   end

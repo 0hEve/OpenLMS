@@ -50,7 +50,7 @@ reaches it through Rails (`/faculty/agents/...`, see `AgentProvidersController`)
 | GET | `/runs/:id?events=1&after=N` | run state and its events |
 | GET | `/runs/:id/stream?after=N` | Server-Sent Events |
 | POST | `/runs/:id/cancel` | interrupt |
-| POST | `/faculty/courses/:id/events` | `{type, summary?, studentId?, title?, payload?}` → wake the course's professor (below) |
+| POST | `/faculty/courses/:id/events` | `{type, id?, summary?, studentId?, title?, payload?}` → wake the course's professor (below) |
 
 ### Starting a run
 
@@ -79,6 +79,13 @@ wakes the professor of course 242 (a course the Dean opened with `faculty_open_c
 weekly availability and rolling-buffer status) and journals the event. The turn is an ordinary
 course-professor run in lane `course-242`: the same sandbox, scoped MCP tools and saved session as
 work the Dean assigns. Only the admin token may send events; answers `202` once queued.
+
+Rails stops retrying once the runtime answers, so a queued event is saved first in
+`agents/inbox/course-<id>/` and leaves only when its turn completes. A failed turn runs again after
+1, 2, 4… minutes (at most an hour apart), told to check what the earlier try already did; one that
+fails three times after doing work is parked in `failed/`. Events left there when the app quit run
+when the runtime starts. Rails sends each event with an `id`: a resent id answers
+`{"duplicate": true}` and runs nothing.
 
 ### Memory upkeep
 
