@@ -101,6 +101,7 @@ export function facultyInstructions(policy, extra = "", { role = null, skillsInd
     `The learner's material folders (read only):\n${materials}`,
     internalLine,
     "You cannot read or write anywhere else on this computer; tool calls outside these folders are refused.",
+    "Write all maths as LaTeX: \\( ... \\) inline and \\[ ... \\] for display. OpenLMS renders it in chat replies, widgets, Canvas pages, quiz questions, answers and feedback. Never write maths as plain text such as 1/(1+e^(-x)).",
     role === "dean"
       ? "Never claim a course professor finished work until their report actually arrives."
       : [

@@ -29,6 +29,7 @@ import {RadioInput, RadioInputGroup} from '@instructure/ui-radio-input'
 import {Text} from '@instructure/ui-text'
 import {TextInput} from '@instructure/ui-text-input'
 import {View} from '@instructure/ui-view'
+import {MathText} from '@canvas/latex'
 import {
   DAY_KEYS,
   type AvailabilityWidget,
@@ -96,7 +97,11 @@ function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
           onChange={vals => setSelected(vals.map(String))}
         >
           {widget.options.map(o => (
-            <Checkbox key={o.id} value={o.id} label={o.hint ? `${o.label} — ${o.hint}` : o.label} />
+            <Checkbox
+              key={o.id}
+              value={o.id}
+              label={<MathText text={o.hint ? `${o.label} — ${o.hint}` : o.label} />}
+            />
           ))}
         </CheckboxGroup>
       ) : (
@@ -111,7 +116,7 @@ function ChoiceView({widget, disabled, onAnswer}: Props<ChoiceWidget>) {
             <RadioInput
               key={o.id}
               value={o.id}
-              label={o.hint ? `${o.label} — ${o.hint}` : o.label}
+              label={<MathText text={o.hint ? `${o.label} — ${o.hint}` : o.label} />}
             />
           ))}
         </RadioInputGroup>
@@ -181,12 +186,18 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
         <i style={{width: `${(index / total) * 100}%`}} />
       </div>
       <View as="div" margin="x-small 0 small">
-        <Text weight="bold">{q.prompt}</Text>
+        <Text weight="bold">
+          <MathText text={q.prompt} />
+        </Text>
       </View>
       {q.options?.length ? (
         <RadioInputGroup
           name={`quiz-${widget.id}-${q.id}`}
-          description={<ScreenReaderContent>{q.prompt}</ScreenReaderContent>}
+          description={
+            <ScreenReaderContent>
+              <MathText text={q.prompt} />
+            </ScreenReaderContent>
+          }
           value={picked}
           disabled={disabled}
           onChange={(_e, val) => setPicked(String(val))}
@@ -195,7 +206,11 @@ function QuizView({widget, disabled, onAnswer}: Props<QuizWidget>) {
             <RadioInput
               key={`${q.id}-${orig}`}
               value={String(orig)}
-              label={`${String.fromCharCode(65 + i)}. ${q.options?.[orig]}`}
+              label={
+                <>
+                  {String.fromCharCode(65 + i)}. <MathText text={q.options?.[orig] ?? ''} />
+                </>
+              }
             />
           ))}
         </RadioInputGroup>

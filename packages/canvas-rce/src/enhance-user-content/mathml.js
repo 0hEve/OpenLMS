@@ -73,7 +73,7 @@ class Mathml {
         script.async = true
         script.src = `//cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.7/MathJax.js?config=${configFile}&locale=${locale}`
       })
-       
+
       scriptPromise.then(() => {
         window.MathJax.Hub.Register.StartupHook('MathMenu Ready', function () {
           // get the mathjax context menu above the rce's equation editor
@@ -184,7 +184,8 @@ class Mathml {
       if (
         el.offsetParent !== null &&
         !el.closest('.hidden-readable') &&
-        !el.closest('.MJX_Assistive_MathML') // already mathjax'd
+        !el.closest('.MJX_Assistive_MathML') && // already mathjax'd
+        !el.closest('.katex') // KaTeX's own accessible copy
       ) {
         return true
       }
