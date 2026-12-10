@@ -89,7 +89,7 @@
         is the learner's dashboard theme preference, used on every page. %>
     <% ext_v = OpenLms.extensions_version %>
     <link rel="stylesheet" href="/openlms/extensions/campus.css?v=<%= ext_v %>" media="all">
-    <script src="/openlms/extensions/campus.js?v=<%= ext_v %>" data-dark="<%= !!@current_user.preferences[:widget_dashboard_dark_mode] %>"></script>
+    <script src="/openlms/extensions/campus.js?v=<%= ext_v %>" data-dark="<%= !!@current_user.preferences[:widget_dashboard_dark_mode] %>" data-course-events="http://127.0.0.1:<%= ENV.fetch("OPENLMS_AGENTS_PORT", "3941") %>/events/courses"></script>
     <% if OpenLms.extensions_built? %>
       <%# built-in Better Canvas (script/openlms/setup extensions) %>
       <link rel="stylesheet" href="/openlms/extensions/bettercanvas/css/content.css?v=<%= ext_v %>" media="all">

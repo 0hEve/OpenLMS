@@ -361,6 +361,67 @@
     })
   }
 
+  // The faculty add, rename and remove courses while a page stays open. The
+  // agent runtime pushes an event when that happens, and only then does the
+  // sidebar reload the list. It redraws only when the list changed, so an
+  // expanded course stays open.
+  var courseList = null
+  var shownCourses = null
+  var courseRequest = 0
+
+  function showCourses(courses) {
+    var mine = myCourses(courses)
+    var key = JSON.stringify(
+      mine.map(function (c) {
+        return [c.id, c.code, c.name, c.color]
+      }),
+    )
+    if (key === shownCourses) return
+    shownCourses = key
+    renderCourses(courseList, mine)
+  }
+
+  function refreshCourses() {
+    if (!courseList) return
+    var request = ++courseRequest
+    coursesPromise = null
+    fetchCourses()
+      .then(function (courses) {
+        if (request === courseRequest) showCourses(courses)
+      })
+      .catch(function () {
+        if (request === courseRequest && shownCourses === null) showCourses([])
+      })
+  }
+
+  // A dropped stream (the runtime restarted or is off) reconnects with backoff
+  // and reloads once, since it may have missed a change.
+  function listenForCourseChanges(url) {
+    if (!url || !window.EventSource) return
+    var wait = 2000
+    var pending = null
+    function connect(reconnect) {
+      var source = new EventSource(url)
+      source.onopen = function () {
+        wait = 2000
+        if (reconnect) refreshCourses()
+      }
+      // One change can save several rows: reload once.
+      source.addEventListener('courses', function () {
+        clearTimeout(pending)
+        pending = setTimeout(refreshCourses, 250)
+      })
+      source.onerror = function () {
+        source.close()
+        setTimeout(function () {
+          connect(true)
+        }, wait)
+        wait = Math.min(wait * 2, 300000)
+      }
+    }
+    connect(false)
+  }
+
   // Courses the learner is a student in (all of them if none are).
   function myCourses(courses) {
     var students = courses.filter(function (c) {
@@ -420,17 +481,12 @@
       'Courses',
       h('a', {class: 'olc-section-link', href: '/courses', text: 'All'}),
     )
-    var courseList = h('ul', {class: 'olc-list olc-courses'})
+    courseList = h('ul', {class: 'olc-list olc-courses'})
     coursesSection.appendChild(courseList)
     var cached = load(COURSES_KEY, window.sessionStorage)
-    if (cached) renderCourses(courseList, myCourses(cached))
-    fetchCourses()
-      .then(function (courses) {
-        renderCourses(courseList, myCourses(courses))
-      })
-      .catch(function () {
-        if (!cached) renderCourses(courseList, [])
-      })
+    if (cached) showCourses(cached)
+    refreshCourses()
+    listenForCourseChanges(script && script.getAttribute('data-course-events'))
 
     sidebar = h('nav', {id: 'openlms-campus', 'aria-label': 'OpenLMS'}, [
       h('div', {class: 'olc-top'}, [
