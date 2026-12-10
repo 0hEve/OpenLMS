@@ -84,3 +84,18 @@ test('notifications: unread first, each group newest first by arrival', () => {
     [4, 2, 3, 1],
   )
 })
+
+test('a course keeps its first color when others are added, renamed or removed', () => {
+  const {campus} = loadCampus()
+  const course = id => ({id})
+  // First run: each course keeps the color it already showed (its place in the list).
+  const first = plain(campus.newCourseColors([course(7), course(3), course(9)], {}))
+  assert.deepEqual(first, {course_7: '#e8443b', course_3: '#2fa36b', course_9: '#2f6fde'})
+  // Saved colors stay, whatever the order: nothing new to save.
+  assert.deepEqual(plain(campus.newCourseColors([course(9), course(3)], first)), {})
+  // A new course whose place color is taken gets the first free color.
+  const saved = {course_7: '#E8443B', course_3: '#2fa36b'}
+  assert.deepEqual(plain(campus.newCourseColors([course(12), course(3), course(7)], saved)), {
+    course_12: '#2f6fde',
+  })
+})

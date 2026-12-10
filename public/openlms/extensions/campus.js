@@ -163,8 +163,31 @@
 
   var coursesPromise = null
 
-  function courseColor(course, colors, index) {
-    return colors['course_' + course.id] || FALLBACK_COLORS[index % FALLBACK_COLORS.length]
+  // A course keeps the color it is first shown in. It is saved with the
+  // learner's Canvas course colors, so adding, renaming or removing a course
+  // never recolors another one; only the learner's own color pick changes it.
+  // A new course takes the color its place in the list gives it, or the first
+  // color no other course has.
+  function newCourseColors(courses, saved) {
+    var used = {}
+    courses.forEach(function (course) {
+      var color = saved['course_' + course.id]
+      if (color) used[color.toLowerCase()] = true
+    })
+    var fresh = {}
+    courses.forEach(function (course, index) {
+      if (saved['course_' + course.id]) return
+      var color = FALLBACK_COLORS[index % FALLBACK_COLORS.length]
+      if (used[color]) {
+        color =
+          FALLBACK_COLORS.filter(function (c) {
+            return !used[c]
+          })[0] || color
+      }
+      used[color] = true
+      fresh['course_' + course.id] = color
+    })
+    return fresh
   }
 
   function fetchCourses() {
@@ -174,38 +197,49 @@
         '/api/v1/courses?enrollment_state=active&include[]=total_scores&include[]=current_grading_period_scores&include[]=favorites&per_page=100',
       ),
       api('/api/v1/users/self/colors').catch(function () {
-        return {custom_colors: {}}
+        return null
       }),
     ]).then(function (results) {
-      var colors = (results[1] && results[1].custom_colors) || {}
-      var courses = results[0]
+      // Without the saved colors, color by place in the list but save nothing over them.
+      var saved = results[1] && results[1].custom_colors
+      var colors = saved || {}
+      var listed = results[0]
         .filter(function (course) {
           return course && course.id && !course.access_restricted_by_date
         })
         .sort(function (a, b) {
           return String(a.course_code || a.name).localeCompare(String(b.course_code || b.name))
         })
-        .map(function (course, index) {
-          var enrollment = (course.enrollments || []).filter(function (e) {
-            return e.type === 'student' || e.type === 'StudentEnrollment'
-          })[0]
-          var score = null
-          if (enrollment) {
-            score = enrollment.has_grading_periods
-              ? enrollment.current_period_computed_current_score
-              : enrollment.computed_current_score
-          }
-          return {
-            id: String(course.id),
-            name: course.name,
-            code: course.course_code || course.name,
-            color: courseColor(course, colors, index),
-            score: typeof score === 'number' ? score : null,
-            grade: enrollment ? enrollment.computed_current_grade : null,
-            credits: course.credit_hours,
-            student: !!enrollment,
-          }
-        })
+      var fresh = newCourseColors(listed, colors)
+      Object.keys(fresh).forEach(function (key) {
+        colors[key] = fresh[key]
+        if (saved) {
+          api('/api/v1/users/self/colors/' + key, {method: 'PUT', body: {hexcode: fresh[key]}}).catch(
+            function () {},
+          )
+        }
+      })
+      var courses = listed.map(function (course) {
+        var enrollment = (course.enrollments || []).filter(function (e) {
+          return e.type === 'student' || e.type === 'StudentEnrollment'
+        })[0]
+        var score = null
+        if (enrollment) {
+          score = enrollment.has_grading_periods
+            ? enrollment.current_period_computed_current_score
+            : enrollment.computed_current_score
+        }
+        return {
+          id: String(course.id),
+          name: course.name,
+          code: course.course_code || course.name,
+          color: colors['course_' + course.id],
+          score: typeof score === 'number' ? score : null,
+          grade: enrollment ? enrollment.computed_current_grade : null,
+          credits: course.credit_hours,
+          student: !!enrollment,
+        }
+      })
       save(COURSES_KEY, courses, window.sessionStorage)
       return courses
     })
@@ -1481,6 +1515,7 @@
     gradeSettings: gradeSettings,
     saveGradeSettings: saveGradeSettings,
     creditsFor: creditsFor,
+    newCourseColors: newCourseColors,
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
