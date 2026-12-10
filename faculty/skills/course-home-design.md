@@ -25,6 +25,7 @@ Use these sections, in this order. Leave out any you have nothing real for.
 - Small capitals labels above headings ("START HERE · FRIDAY…").
 - Colored boxes for due items, exams or lesson types, and legends that explain colors.
 - Gradients, dark banners, shadows, emoji and check marks.
+- Diagram images: flowcharts, concept maps, prerequisite trees, Mermaid or Graphviz output. Show order and structure with HTML and CSS instead.
 - Anything the syllabus already holds (grading weights, policies), and any repeat of the same item in two sections.
 - Text you would not miss: if a heading and a link say the same thing, drop the heading.
 
@@ -45,7 +46,7 @@ Style those classes in your sheet: a colored date for today, a light background 
 ## Build it
 1. Get the URLs with `course_links`.
 2. Write the markup and a normal style sheet. Classes, element selectors, `:hover` and `@media` work; every rule is scoped to the page, so it never restyles the rest of OpenLMS. Do not use `<script>`, inline `<svg>`, forms or `on...=` handlers. Maths is LaTeX, `\( ... \)`.
-3. For diagrams, use `render_diagram` (Mermaid or Graphviz), upload the PNG or SVG with `upload_file`, and show it with `<img src="/courses/<id>/files/<file id>/preview" alt="...">`.
+3. Show order, steps and prerequisites with the markup itself: an ordered list, a table, or a row of linked steps styled with CSS. Do not use diagram images.
 4. Publish with `set_course_home` (`html` and `css`). Fix anything it reports as dropped or broken, and publish again.
 5. Look at it with `preview_page` at 1280 and 1440 wide. Fix what looks cramped, crowded or wordy.
 

@@ -119,7 +119,7 @@ export function createPageTools(client) {
         "Publishes the page as the course front page (replacing the current one) and makes it the course home.",
         `Pass the markup as html and a normal style sheet as css: classes, element selectors, :hover and @media all work. Every rule is scoped to the page (#${HOME_ROOT}), so it cannot restyle the rest of OpenLMS.`,
         "Canvas keeps headings, paragraphs, lists, tables, links, div/section/header/nav/article, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
-        "It strips <script>, inline <svg>, forms and event handlers, so this tool refuses them; draw diagrams as PNG or SVG files, upload them with upload_file and show them with <img>.",
+        "It strips <script>, inline <svg>, forms and event handlers, so this tool refuses them. Show order and structure with HTML and CSS, not diagram images.",
         "The page gets the learner's live state when it is read: data-date and data-week elements get is-today, is-past or is-future, links to finished items get is-done, and data-openlms=\"up-next\" and data-openlms=\"progress\" are filled in.",
         "The result lists any CSS property or element Canvas dropped and any link to an item that does not exist (course_links lists the real ones), so you can fix the page and publish again. Check the result with preview_page.",
         "Publish again when the plan changes (new items, new dates); today's date and finished items update by themselves.",

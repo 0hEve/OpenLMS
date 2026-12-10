@@ -192,8 +192,8 @@ export function createDesignTools(client) {
       name: "render_diagram",
       roles: ["course"],
       description:
-        "Draw a diagram from Mermaid (flowcharts, sequence, state, class, timeline, mind maps) or Graphviz DOT source, and save it as SVG and PNG in your workspace " +
-        "(default artifacts/). Returns the paths and a picture of the result. Publish one with upload_file and show it on a page with <img>.",
+        "Last resort: prefer HTML and CSS (lists, tables, linked steps) on pages and text or TikZ in documents. Use this only when the learner asks for a diagram or nothing else can show it. " +
+        "Draws Mermaid or Graphviz DOT source and saves it as SVG and PNG in your workspace (default artifacts/). Returns the paths and a picture of the result.",
       inputSchema: {
         type: "object",
         required: ["kind", "source", "name"],
