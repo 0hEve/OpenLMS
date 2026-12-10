@@ -73,6 +73,7 @@ bundle exec rails runner script/openlms/ensure_tokens.rb
 
 ### Pages (Lecture Notes & Readings)
 - `list_pages` / `get_page` / `create_page` / `update_page` / `delete_page` (supports `module_id` auto-attach and `todo_date`)
+- `set_course_home`: publish a designed HTML page (inline styles, flex/grid, images) as the course's front page and make it the course home; refuses markup Canvas strips (`<style>`, `<script>`, inline `<svg>`, forms)
 
 ### Assignments, Groups & Scheduling
 - `list_assignment_groups` / `create_assignment_group` / `update_assignment_group` / `delete_assignment_group`

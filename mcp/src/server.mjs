@@ -266,14 +266,19 @@ export class MCPServer {
               scopedCourseId: this.scopedCourseId,
               role: this.role,
             });
-            const text =
-              typeof output === "string"
-                ? output
-                : JSON.stringify(output, null, 2);
-            result = {
-              content: [{ type: "text", text }],
-              isError: false,
-            };
+            // A tool that returns { mcpContent } sends those blocks as they are (text and images).
+            if (output && Array.isArray(output.mcpContent)) {
+              result = { content: output.mcpContent, isError: false };
+            } else {
+              const text =
+                typeof output === "string"
+                  ? output
+                  : JSON.stringify(output, null, 2);
+              result = {
+                content: [{ type: "text", text }],
+                isError: false,
+              };
+            }
           } catch (err) {
             result = {
               content: [

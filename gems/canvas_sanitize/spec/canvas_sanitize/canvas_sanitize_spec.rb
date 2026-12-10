@@ -253,5 +253,36 @@ describe CanvasSanitize do
       res = Sanitize.clean(str, CanvasSanitize::SANITIZE)
       expect(res.downcase).not_to match(Regexp.new(check.downcase))
     end
+
+    it "sanitizes xss attempts for #{name} in pages" do
+      f = File.open(filename)
+      check = f.readline.strip
+      str = f.read
+      res = Sanitize.clean(str, CanvasSanitize::PAGE)
+      expect(res.downcase).not_to match(Regexp.new(check.downcase))
+    end
+  end
+
+  describe "PAGE" do
+    let(:sheet) { %(<style>#home .card{font-weight:300;border:1px solid #ddd;behavior:url(x.htc);background:url(javascript:alert(1))} #home a:hover{color:#111} @media (max-width:700px){#home .card{padding:8px}} @import url(evil.css);</style>) }
+
+    it "keeps a page's style sheet, typographic properties and @media rules" do
+      res = Sanitize.clean(%(#{sheet}<p style="font-weight:600;letter-spacing:1px">x</p>), CanvasSanitize::PAGE)
+      expect(res).to include("#home .card{font-weight:300;border:1px solid #ddd;}")
+      expect(res).to include("#home a:hover{color:#111}")
+      expect(res).to include("@media (max-width:700px){#home .card{padding:8px}}")
+      expect(res).to include(%(style="font-weight:600;letter-spacing:1px"))
+    end
+
+    it "drops unsafe CSS from the sheet" do
+      res = Sanitize.clean(sheet, CanvasSanitize::PAGE)
+      expect(res).not_to include("behavior")
+      expect(res).not_to include("javascript")
+      expect(res).not_to include("@import")
+    end
+
+    it "leaves other content without style sheets" do
+      expect(Sanitize.clean(%(#{sheet}<p>x</p>), CanvasSanitize::SANITIZE)).to eq "<p>x</p>"
+    end
   end
 end

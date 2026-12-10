@@ -11,12 +11,14 @@ import { createAnnotationTools } from "./annotations.mjs";
 import { createOfficeHoursTools } from "./office_hours.mjs";
 import { createFacultyNetworkTools } from "./faculty.mjs";
 import { createWebTools } from "./web.mjs";
+import { createDesignTools } from "./design.mjs";
 
 export function createFacultyTools(client) {
   return [
     ...createCourseTools(client),
     ...createModuleTools(client),
     ...createPageTools(client),
+    ...createDesignTools(client),
     ...createAssignmentTools(client),
     ...createQuizTools(client),
     ...createGradingTools(client),

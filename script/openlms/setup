@@ -19,7 +19,7 @@ source script/openlms/env.sh
 step="${1:-all}"
 say() { printf '\n\033[1;34m[openlms]\033[0m %s\n' "$*"; }
 
-BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq node poppler tectonic pandoc ripgrep uv)
+BREW_DEPS=(ruby@3.4 postgresql@17 redis icu4c libidn libxmlsec1 shared-mime-info imagemagick libpq node poppler tectonic pandoc ripgrep uv graphviz)
 
 setup_deps() {
   say "Homebrew packages"
@@ -156,6 +156,13 @@ setup_toolchain() {
   say "TeX packages for offline builds ($tc/tectonic)"
   TECTONIC_CACHE_DIR="$tc/tectonic" faculty/toolchain/bin/openlms-doc warmup >"$OPENLMS_HOME/logs/toolchain-warmup.json" ||
     { echo "TeX warm-up failed; see $OPENLMS_HOME/logs/toolchain-warmup.json" >&2; return 1; }
+
+  # The faculty MCP server (outside the sandbox) previews course pages and draws
+  # Mermaid diagrams with WebKit through this helper.
+  say "Page previews and Mermaid diagrams ($tc/bin/openlms-snapshot)"
+  mkdir -p "$tc/bin"
+  swiftc -O -swift-version 5 faculty/toolchain/snapshot/main.swift -o "$tc/bin/openlms-snapshot"
+  npm install --silent --no-audit --no-fund --prefix "$tc/mermaid" mermaid@11.4.1
 }
 
 case "$step" in

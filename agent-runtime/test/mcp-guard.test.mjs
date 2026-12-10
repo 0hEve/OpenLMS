@@ -154,8 +154,10 @@ test("a symlink in artifacts/ is judged by where it points", () => {
   assert.match(refusal(callTool(policy, "upload_file", { course_id: 1, file_path: "artifacts/build/link.pdf" })), /is in solution_keys/);
 });
 
-test("download and fetch targets default into the workspace and stay inside writable folders", () => {
+test("download, fetch and diagram targets default into the workspace and stay inside writable folders", () => {
   const { workspace, materials, policy } = guardFixture();
+  assert.equal(callTool(policy, "render_diagram", { kind: "graphviz", source: "digraph{}", name: "map" }).forward.params.arguments.dest_dir, path.join(workspace, "artifacts"));
+  assert.match(refusal(callTool(policy, "render_diagram", { kind: "graphviz", source: "digraph{}", name: "map", dest_dir: materials })), /inside your workspace/);
   assert.equal(callTool(policy, "download_file", { course_id: 1, file_id: 2 }).forward.params.arguments.dest_dir, path.join(workspace, "inbox"));
   assert.equal(callTool(policy, "fetch_url", { url: "https://example.org" }).forward.params.arguments.dest_dir, path.join(workspace, "research"));
   assert.equal(callTool(policy, "fetch_url", { url: "https://x", dest_dir: "artifacts/refs" }).forward.params.arguments.dest_dir, path.join(workspace, "artifacts/refs"));

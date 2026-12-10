@@ -282,7 +282,7 @@ class WikiPage < ApplicationRecord
     end
   end
 
-  sanitize_field :body, CanvasSanitize::SANITIZE
+  sanitize_field :body, CanvasSanitize::PAGE
   copy_authorized_links(:body) { [context, user] }
 
   validates_each :title do |record, attr, value|

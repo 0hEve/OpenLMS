@@ -14,6 +14,7 @@ Your shell has no network. Everything below works offline from a TeX cache, Pand
 - Put worked answers in `solution` environments in the same file. The learner copy drops them, and the answer key shows them. Use the `openlms` class for anything that has answers: other classes (such as `exam` with `\printanswers`) are not checked for leaks.
 - Slides: `\documentclass[aspectratio=169]{beamer}` with `\usetheme{openlms}`. Add the `handout` class option for a printable copy.
 - Figures: TikZ, pgfplots, circuitikz or chemfig. For data plots, run `python3` with matplotlib, save a PDF or PNG next to the source and `\includegraphics` it.
+- Avoid generated diagrams (Mermaid, Graphviz, concept maps, prerequisite trees). Explain order and structure in text, tables or numbered steps, or draw the figure the subject needs in TikZ. On course pages, use HTML and CSS. Use `render_diagram` only when the learner asks for a diagram, or when a state machine or circuit-like graph cannot be shown any other way.
 - Packages that are cached include amsmath, mathtools, physics, siunitx, bm, cancel, tikz, pgfplots, circuitikz, chemfig, listings, algorithm2e, tcolorbox, booktabs and beamer. A package that is not cached fails with `missingFiles`. Use another package; do not try to download one.
 
 ## Build and check

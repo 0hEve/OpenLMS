@@ -89,7 +89,9 @@ module Api::V1::WikiPage
         }
         hash["body"] = wiki_page.block_editor.viewer_iframe_html
       else
-        hash["body"] = api_user_content(wiki_page.body, wiki_page.context, location: wiki_page.asset_string)
+        hash["body"] = OpenLms::LivePage.render(api_user_content(wiki_page.body, wiki_page.context, location: wiki_page.asset_string),
+                                                course: wiki_page.context,
+                                                user: current_user)
       end
       wiki_page.context_module_action(current_user, wiki_page.context, :read)
     end
