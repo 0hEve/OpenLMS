@@ -42,6 +42,8 @@ test("every faculty prompt opens with the charter, then the role", () => {
   });
   assert.ok(prompt.startsWith(FACULTY_CHARTER));
   assert.match(prompt, /You are LINALG 101 Professor/);
+  assert.match(prompt, /The course is yours/);
+  assert.match(prompt, /Sources inform the teaching; they are not the course/);
   assert.match(prompt, /Today is 2026-12-08\./);
   assert.match(prompt, /course-design-standard/);
   assert.ok(prompt.indexOf("Course: LINALG 101") > prompt.indexOf("course-design-standard"));

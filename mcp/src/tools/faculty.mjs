@@ -39,13 +39,13 @@ export function createFacultyNetworkTools(client) {
     {
       name: "faculty_open_course",
       roles: ["dean"],
-      description: "Create & publish a Canvas course (or retry with course_id), enroll the learner, provision its PR #12 Course Professor workspace & department, and optionally start a kickoff work assignment.",
+      description: "Create & publish a Canvas course (or retry with course_id), enroll the learner, appoint its Course Professor and department, and optionally start a kickoff work assignment.",
       inputSchema: {
         type: "object",
         required: ["code", "title", "department"],
         properties: {
           course_id: { type: "integer", description: "Existing Canvas course ID for idempotent retry." },
-          code: { type: "string" },
+          code: { type: "string", description: "This school's own course code, never a source's institution or course number unless the learner asked for it." },
           title: { type: "string" },
           department: { type: "string" },
           goal_id: { type: "string" },
@@ -55,7 +55,7 @@ export function createFacultyNetworkTools(client) {
           source_urls: { type: "array", items: { type: "string" } },
           weekly_availability: { type: "object" },
           weekly_hours: { type: "number" },
-          kickoff: { type: "string", description: "Initial work brief for the new Course Professor." },
+          kickoff: { type: "string", description: "Brief for the new Course Professor about the learner: goal, placement, weekly time and material. The professor designs the course." },
           done_when: { type: "string" },
         },
       },
