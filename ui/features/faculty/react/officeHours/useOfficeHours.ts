@@ -127,7 +127,7 @@ export function useOfficeHours(
   const [misses, setMisses] = useState(0)
   const thinking = isThinking(state)
   const background = hasActiveAssignments(state)
-  const naming = state?.threads?.some(t => t.id === thread && t.naming)
+  const naming = state?.threads?.some(t => t.naming)
 
   useEffect(() => {
     if (!thread || (!thinking && !background && !naming)) return undefined

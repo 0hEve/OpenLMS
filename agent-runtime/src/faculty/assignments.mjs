@@ -279,6 +279,7 @@ export class AssignmentLedger extends EventEmitter {
       mode: r.mode,
       status: r.status,
       requester: r.requesterBot,
+      root_lane: r.rootLane || null,
       summary: r.summary ? r.summary.slice(0, 600) : null,
       error: r.error || null,
       reported: !!r.reported,

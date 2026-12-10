@@ -7,6 +7,7 @@ RSpec.describe OpenLms::ProfessorChat do
   before do
     @home = Dir.mktmpdir("openlms-professor-")
     allow(OpenLms::OfficeHours).to receive(:home).and_return(@home)
+    allow(described_class).to receive(:in_background) { |&work| work.call }
   end
 
   after { FileUtils.rm_rf(@home) }
@@ -29,7 +30,7 @@ RSpec.describe OpenLms::ProfessorChat do
     }
   end
 
-  def build_runtime(assignments: [], runs: {})
+  def build_runtime(assignments: [], runs: {}, title: nil)
     calls = []
     rt = Object.new
     rt.define_singleton_method(:calls) { calls }
@@ -42,6 +43,7 @@ RSpec.describe OpenLms::ProfessorChat do
     end
     rt.define_singleton_method(:post) do |path, body = {}, timeout: 30| # rubocop:disable Lint/UnusedBlockArgument
       calls << [:post, path, body]
+      return { "title" => title } if path == "/titles"
       return { "ok" => true } unless path == "/runs"
 
       id = "run_#{calls.length}"
@@ -119,6 +121,52 @@ RSpec.describe OpenLms::ProfessorChat do
     expect { described_class.new(course_id: 7, runtime: rt, thread: "as_0123456789ab").submit(text: "Hi") }
       .to raise_error(OpenLms::OfficeHours::Invalid, /Only the Dean/)
     expect { described_class.new(course_id: 7, runtime: rt, thread: "../etc") }.to raise_error(OpenLms::OfficeHours::Invalid)
+  end
+
+  it "names each Dean thread after the learner's request that led to it, with Luna" do
+    provision(7)
+    hours = OpenLms::OfficeHours.new
+    hours.update do |s|
+      s["messages"] = [
+        { "role" => "dean", "text" => "Hi.", "at" => (now - 2000).iso8601 },
+        { "role" => "learner", "text" => "Slow 1.050 down on Mohr's circle and get 18.06 to add practice", "at" => (now - 1000).iso8601 },
+        { "role" => "system", "text" => "Stopped.", "at" => (now - 990).iso8601 }
+      ]
+      s
+    end
+    hours.thread("th_0123456789ab").update do |s|
+      s["messages"] = [{ "role" => "dean", "text" => "Your weekly report is ready.", "at" => (now - 1000).iso8601 }]
+      s
+    end
+    asked = instruction.merge("root_lane" => "office-hours", "created_at" => (now - 950).iso8601)
+    own = instruction.merge("id" => "as_ba9876543210", "root_lane" => "office-hours:th_0123456789ab", "created_at" => (now - 950).iso8601)
+    rt = build_runtime(assignments: [asked, own], title: "Slower Mohr's circle")
+
+    first = described_class.new(course_id: 7, runtime: rt).sync
+    expect(first["threads"].find { |t| t["id"] == asked["id"] }).to include("naming" => true)
+    titles = rt.calls.select { |c| c[1] == "/titles" }.map(&:last)
+    expect(titles).to eq([
+                           { text: "Slow 1.050 down on Mohr's circle and get 18.06 to add practice", professor: "CEE 1.050 Professor", relayed: "Rename the course to MIT 1.050, the learner asked" },
+                           { text: "Rename the course to MIT 1.050, the learner asked" }
+                         ])
+
+    named = described_class.new(course_id: 7, runtime: rt).sync["threads"]
+    expect(named.select { |t| t["kind"] == "dean" }.map { |t| t.slice("title", "naming") }).to all(eq("title" => "Slower Mohr's circle"))
+    expect(rt.calls.count { |c| c[1] == "/titles" }).to eq(2)
+  end
+
+  it "keeps a Dean thread's stand-in title when Luna cannot name it, and retries later" do
+    rt = build_runtime(assignments: [instruction])
+    down = build_runtime(assignments: [instruction])
+    down.define_singleton_method(:post) { |*| raise OpenLms::AgentRuntime::Unavailable, "down" }
+    described_class::NAMING[:failed].clear
+
+    thread = described_class.new(course_id: 7, runtime: down).sync["threads"].last
+    expect(thread["title"]).to eq("Rename the course to MIT 1.050,…")
+    expect(described_class.new(course_id: 7, runtime: rt).sync["threads"].last).not_to have_key("naming")
+    expect(rt.calls.count { |c| c[1] == "/titles" }).to eq(0)
+  ensure
+    described_class::NAMING[:failed].clear
   end
 
   it "opens the Dean thread in flight or from the last five minutes, else none" do

@@ -31,6 +31,9 @@ module OpenLms
     DEAN_THREAD = /\Aas_[a-f0-9]{12}\z/
     ACTIVE = %w[starting queued running].freeze
     ACTIVITY_EVENTS = %w[tool.started tool.completed message].freeze
+    # After a failed naming call, a Dean thread keeps its stand-in title this long before a retry.
+    NAMING_RETRY_SECONDS = 600
+    NAMING = { lock: Mutex.new, busy: Set.new, failed: {} } # rubocop:disable Style/MutableConstant
 
     SYSTEM_PROMPT = <<~TEXT
       The learner is talking to you directly in your course's chat on OpenLMS (its Professor tab).
@@ -72,6 +75,8 @@ module OpenLms
         %w[queued running waiting].include?(a["status"]) || ((t = parse_time(a["updated_at"])) && now - t <= RECENT_SECONDS)
       end&.dig("id")
     end
+
+    def self.in_background(&) = Thread.new { Rails.application.executor.wrap(&) }
 
     def self.parse_time(val)
       val.present? ? Time.iso8601(val.to_s) : nil
@@ -180,13 +185,114 @@ module OpenLms
     private
 
     def threads
+      titles = dean_titles
+      unnamed = dean_assignments.reject { |a| titles.key?(a["id"]) }
+      name_dean_threads_later(unnamed)
       dean = dean_assignments.reverse.map do |a|
-        { "id" => a["id"], "title" => dean_title(a), "kind" => "dean", "status" => a["status"] }
+        naming = !titles.key?(a["id"]) && !naming_failed_recently?(a["id"])
+        { "id" => a["id"], "title" => titles[a["id"]] || stand_in_title(a), "kind" => "dean", "status" => a["status"], "naming" => (naming || nil) }.compact
       end
       [{ "id" => "main", "title" => "Main" }] + Array(@main.read["threads"]) + dean
     end
 
-    def dean_title(assignment)
+    public
+
+    # Names a Dean thread with GPT Luna (via the runtime's /titles) after the learner's office-hours
+    # request that led the Dean to write to this professor, read in the light of what the Dean wrote.
+    # A thread the Dean started on its own is named after the Dean's message. Returns the title.
+    def name_dean_thread(assignment)
+      dean_message = Array(assignment["turns"]).first&.dig("text").to_s
+      request = learner_request(assignment)
+      body = if request
+               { text: request, professor: professor_label(assignment), relayed: dean_message }
+             else
+               { text: dean_message.presence || stand_in_title(assignment) }
+             end
+      title = @runtime.post("/titles", body, timeout: 45)["title"].presence || stand_in_title(assignment)
+      save_dean_title(assignment["id"], title)
+      title
+    end
+
+    # The learner's message in office hours that the Dean was answering when it wrote this
+    # assignment: the last message in that Dean thread before it, when that one is the learner's.
+    def learner_request(assignment)
+      root = assignment["root_lane"].to_s
+      prefix = "#{Dean::LANE}:"
+      return nil unless root == Dean::LANE || root.start_with?(prefix)
+
+      hours = OfficeHours.new
+      store = (root == Dean::LANE) ? hours : hours.thread(root.delete_prefix(prefix))
+      created = self.class.parse_time(assignment["created_at"])
+      return nil unless created
+
+      before = Array(store.read["messages"]).select do |m|
+        m["role"] != "system" && (t = self.class.parse_time(m["at"])) && t <= created
+      end
+      last = before.last
+      (last && last["role"] == "learner") ? last["text"].to_s.strip.presence : nil
+    rescue OfficeHours::Invalid
+      nil
+    end
+
+    private
+
+    def dean_titles_file = File.join(self.class.state_dir(course_id), "dean-titles.json")
+
+    def dean_titles
+      File.file?(dean_titles_file) ? JSON.parse(File.read(dean_titles_file)).to_h : {}
+    rescue JSON::ParserError, SystemCallError
+      {}
+    end
+
+    def save_dean_title(id, title)
+      dir = File.dirname(dean_titles_file)
+      FileUtils.mkdir_p(dir, mode: 0o700)
+      File.open(File.join(dir, ".titles.lock"), File::RDWR | File::CREAT, 0o600) do |lock|
+        lock.flock(File::LOCK_EX)
+        titles = dean_titles.merge(id => title)
+        tmp = "#{dean_titles_file}.#{Process.pid}.tmp"
+        File.write(tmp, JSON.generate(titles), perm: 0o600)
+        File.rename(tmp, dean_titles_file)
+      end
+    end
+
+    def naming_failed_recently?(id)
+      at = NAMING[:lock].synchronize { NAMING[:failed][id] }
+      at.present? && Time.now.utc - at < NAMING_RETRY_SECONDS
+    end
+
+    # Names untitled Dean threads off the request path; the page shows a stand-in until then.
+    def name_dean_threads_later(assignments)
+      todo = NAMING[:lock].synchronize do
+        picked = assignments.reject { |a| NAMING[:busy].include?(a["id"]) || naming_failed_at?(a["id"]) }
+        picked.each { |a| NAMING[:busy] << a["id"] }
+      end
+      return if todo.empty?
+
+      self.class.in_background do
+        todo.each do |a|
+          name_dean_thread(a)
+          NAMING[:lock].synchronize { NAMING[:failed].delete(a["id"]) }
+        rescue AgentRuntime::Unavailable, AgentRuntime::Error, SystemCallError => e
+          Rails.logger.warn("[professor-chat] naming #{a["id"]}: #{e.message}")
+          NAMING[:lock].synchronize { NAMING[:failed][a["id"]] = Time.now.utc }
+        ensure
+          NAMING[:lock].synchronize { NAMING[:busy].delete(a["id"]) }
+        end
+      end
+    end
+
+    # Inside NAMING[:lock] already.
+    def naming_failed_at?(id)
+      (at = NAMING[:failed][id]) && Time.now.utc - at < NAMING_RETRY_SECONDS
+    end
+
+    def professor_label(assignment)
+      code = self.class.workspace(course_id)&.dig("courseCode").presence
+      code ? "#{code} Professor" : assignment["bot_label"].presence || "the course professor"
+    end
+
+    def stand_in_title(assignment)
       first = Array(assignment["turns"]).first&.dig("text").to_s
       first.squish.truncate_words(6, omission: "…").presence || ((assignment["mode"] == "consult") ? "Question from the Dean" : "Instruction from the Dean")
     end
