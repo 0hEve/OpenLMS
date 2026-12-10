@@ -15,7 +15,7 @@ Use these sections, in this order. Leave out any you have nothing real for.
 3. **Calendar:** a week grid, Monday to Sunday, one row per week, from this week to the end of the plan. Each day shows its date and the day's items as plain links (lessons, problem sets, quizzes). Mark today by coloring its date. Planned items that do not exist yet are plain grey text. Days without study stay empty.
 4. **Units:** one row per unit: number, title, link to its module. Units not built yet are grey text.
 5. **Resources:** a short list of links: syllabus, notes, formula sheets, readings.
-6. **Footer:** one line on how to reach you: comment on a submission or leave a note on a document.
+6. **Footer:** one line on how to reach you: the course's Professor tab (`/courses/<id>/professor`) opens a chat with you.
 
 ## Leave out
 - Taglines, slogans, quotes and motivational lines.
@@ -69,7 +69,7 @@ footer { margin-top: 40px; color: #6b7280; font-size: .9rem; }
   <div><span class="date">11</span><a href="/courses/<id>/modules/items/<id>">S1 …</a><a href="/courses/<id>/assignments/<id>">PS 1</a></div>
   <div><span class="date">15</span><span class="planned">S5 …</span></div>
 </div>
-<footer>Questions? Comment on a submission or leave a note on a document.</footer>
+<footer>Questions? <a href="/courses/<id>/professor">Ask me</a>.</footer>
 ```
 
 ## Keep it current
