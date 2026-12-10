@@ -141,6 +141,8 @@ module CanvasRails
     config.active_record.observers << %i[cacher stream_item_cache]
     # OpenLMS: wake a course's AI professor when the learner acts in it
     config.active_record.observers << :faculty_events_observer
+    # OpenLMS: push course list changes to the sidebar
+    config.active_record.observers << :course_list_observer
 
     config.active_support.encode_big_decimal_as_string = false
     config.active_support.remove_deprecated_time_with_zone_name = true

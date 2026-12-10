@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
+import { createCourseFeed } from "./course-feed.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { findModel } from "./models.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
@@ -66,6 +67,7 @@ function tokenMatches(expected, header) {
 
 export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
+  const courseFeed = createCourseFeed({ webUrl: config.webUrl });
   let server;
   const getAgentsUrl = () => {
     const addr = server?.address?.();
@@ -321,6 +323,13 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     // guessed the port still fails: it sends an Origin and has no token.
     const host = (req.headers.host || "").replace(/:\d+$/, "");
     if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) throw new HttpError(403, "forbidden host");
+
+    // The one stream a browser page may open: the sidebar's course-change events.
+    // They carry no data, and only OpenLMS's own pages may read them.
+    if (method === "GET" && url.pathname === "/events/courses") {
+      if (!courseFeed.allows(req.headers.origin)) throw new HttpError(403, "origin not allowed");
+      return courseFeed.subscribe(req, res);
+    }
     if (req.headers.origin) throw new HttpError(403, "browser requests are not accepted");
 
     const isAdminToken = tokenMatches(token, req.headers.authorization);
@@ -427,6 +436,9 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     }
 
     if (!isAdminToken) throw new HttpError(401, "missing or invalid token");
+
+    // Rails: the learner's course list changed.
+    if (method === "POST" && url.pathname === "/events/courses") return send(res, 200, { pages: courseFeed.notify() });
 
     const fresh = url.searchParams.get("fresh") === "1";
 

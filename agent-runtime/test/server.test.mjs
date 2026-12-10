@@ -85,6 +85,24 @@ test("health needs no token, everything else does", async () => {
   assert.equal((await api("/providers", { token: "wrong" })).status, 401);
 });
 
+test("OpenLMS pages hear course changes that Rails posts, other origins get nothing", async () => {
+  assert.equal((await api("/events/courses", { token: null, headers: { origin: "http://evil.example" } })).status, 403);
+  assert.equal((await api("/events/courses", { method: "POST", token: null })).status, 401);
+
+  const controller = new AbortController();
+  const stream = await fetch(`${base}/events/courses`, { headers: { origin: "http://localhost:3939" }, signal: controller.signal });
+  assert.equal(stream.status, 200);
+  assert.equal(stream.headers.get("access-control-allow-origin"), "http://localhost:3939");
+  const reader = stream.body.getReader();
+  await reader.read(); // the opening comment
+
+  const notified = await api("/events/courses", { method: "POST" });
+  assert.deepEqual(await notified.json(), { pages: 1 });
+  const { value } = await reader.read();
+  assert.match(new TextDecoder().decode(value), /^event: courses\n/);
+  controller.abort();
+});
+
 test("browser requests are refused even with the token", async () => {
   const res = await api("/providers", { headers: { origin: "http://evil.example" } });
   assert.equal(res.status, 403);
