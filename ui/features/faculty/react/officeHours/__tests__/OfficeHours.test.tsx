@@ -163,6 +163,18 @@ describe('OfficeHours', () => {
     ).toHaveAttribute('href', '/courses/10/professor?thread=as_1')
   })
 
+  it('shows a notice just above the message box', () => {
+    const state: OfficeHoursState = {messages: [], run: null, updated_at: null}
+    render(<OfficeHours hook={makeHook(state)} notice={<div>Usage limit reached</div>} />)
+    const notice = screen.getByText('Usage limit reached')
+    const box = screen.getByRole('textbox')
+    expect(notice.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      screen.getByText('Teach me maths').compareDocumentPosition(notice) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('prefers server-provided faculty activity labels', () => {
     expect(
       activityLabel([

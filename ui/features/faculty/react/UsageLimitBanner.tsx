@@ -111,7 +111,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   }
 
   return (
-    <Alert variant="warning" hasShadow={false} margin="0 0 small" data-testid="usage-limit-banner">
+    <Alert variant="warning" hasShadow={false} margin="0" data-testid="usage-limit-banner">
       <Flex gap="small" alignItems="center" justifyItems="space-between" wrap="wrap">
         <Text>
           {I18n.t('%{provider} usage limit reached.', {provider: name})}

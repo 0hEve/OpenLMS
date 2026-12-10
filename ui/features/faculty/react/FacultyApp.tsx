@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {useState} from 'react'
+import {type ReactNode, useState} from 'react'
 import {useProvidersOverview} from '@canvas/ai-providers'
 import {View} from '@instructure/ui-view'
 import {ModelPicker} from './ModelPicker'
@@ -36,8 +36,12 @@ export function FacultyApp() {
       <View as="div" margin="0 0 small">
         <ModelPicker state={state} />
       </View>
-      <UsageLimitBanner onSwitched={state.applySettings} />
-      <OfficeHoursThread key={view.thread ?? 'new'} {...view} onThread={setView} />
+      <OfficeHoursThread
+        key={view.thread ?? 'new'}
+        {...view}
+        onThread={setView}
+        notice={<UsageLimitBanner onSwitched={state.applySettings} />}
+      />
     </View>
   )
 }
@@ -45,7 +49,9 @@ export function FacultyApp() {
 type ThreadView = {thread: string | null; seed?: OfficeHoursState}
 
 /** One thread's chat, remounted per thread; `seed` keeps the page filled until it loads. */
-function OfficeHoursThread(props: ThreadView & {onThread: (view: ThreadView) => void}) {
-  const {thread, seed, onThread} = props
-  return <OfficeHours hook={useOfficeHours(thread, onThread, seed)} />
+function OfficeHoursThread(
+  props: ThreadView & {onThread: (view: ThreadView) => void; notice: ReactNode},
+) {
+  const {thread, seed, onThread, notice} = props
+  return <OfficeHours hook={useOfficeHours(thread, onThread, seed)} notice={notice} />
 }

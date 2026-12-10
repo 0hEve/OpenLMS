@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {useEffect, useMemo, useState} from 'react'
+import {type ReactNode, useEffect, useMemo, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {View} from '@instructure/ui-view'
 import {type ChatAgent, OfficeHours} from './officeHours/OfficeHours'
@@ -61,13 +61,13 @@ export function ProfessorApp({env}: {env: ProfessorChatEnv}) {
 
   return (
     <View as="div" padding="small 0" data-testid="professor-chat">
-      <UsageLimitBanner />
       <ProfessorThread
         key={view.thread ?? 'new'}
         {...view}
         base={`/courses/${env.course_id}/professor/chat`}
         agent={agent}
         onThread={setView}
+        notice={<UsageLimitBanner />}
       />
     </View>
   )
@@ -75,8 +75,19 @@ export function ProfessorApp({env}: {env: ProfessorChatEnv}) {
 
 /** One thread's chat, remounted per thread; `seed` keeps the page filled until it loads. */
 function ProfessorThread(
-  props: ThreadView & {base: string; agent: ChatAgent; onThread: (view: ThreadView) => void},
+  props: ThreadView & {
+    base: string
+    agent: ChatAgent
+    onThread: (view: ThreadView) => void
+    notice: ReactNode
+  },
 ) {
-  const {thread, seed, base, agent, onThread} = props
-  return <OfficeHours hook={useOfficeHours(thread, onThread, seed, base)} agent={agent} />
+  const {thread, seed, base, agent, onThread, notice} = props
+  return (
+    <OfficeHours
+      hook={useOfficeHours(thread, onThread, seed, base)}
+      agent={agent}
+      notice={notice}
+    />
+  )
 }

@@ -216,6 +216,14 @@
   padding: 0 1.15rem 0.75rem;
 }
 
+.oh-notice {
+  padding: 0 1.15rem 0.75rem;
+}
+
+.oh-notice:empty {
+  display: none;
+}
+
 .oh-compose {
   display: flex;
   flex-direction: column;
