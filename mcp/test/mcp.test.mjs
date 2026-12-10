@@ -898,8 +898,21 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
   });
 }
 
-test("set_course_home publishes a designed front page as the course home, and refuses markup Canvas would strip", async () => {
+// A small course: one module with a page and an assignment, a quiz, and a file.
+const COURSE_10 = {
+  "GET /api/v1/courses/10/modules": [
+    { id: 5, name: "Unit 1", published: true, items: [{ id: 51, title: "Session 1", type: "Page", published: true }, { id: 52, title: "Problem Set 1", type: "Assignment", published: true }] },
+  ],
+  "GET /api/v1/courses/10/assignments": [{ id: 7, name: "Problem Set 1", due_at: "2026-12-12T22:00:00Z", published: true }],
+  "GET /api/v1/courses/10/quizzes": [{ id: 3, title: "Unit 1 check", published: true }],
+  "GET /api/v1/courses/10/pages": [{ url: "session-1", title: "Session 1", published: true }],
+  "GET /api/v1/courses/10/files": [{ id: 9, display_name: "map.png", "content-type": "image/png" }],
+  "GET /api/v1/courses/10/discussion_topics": [],
+};
+
+test("set_course_home publishes a designed front page as the course home, and reports what Canvas dropped and links that lead nowhere", async () => {
   const mock = await startMockCanvas({
+    ...COURSE_10,
     // Like Canvas's sanitizer: drops behavior and <svg>.
     "PUT /api/v1/courses/10/front_page": ({ body }) => ({
       url: "home",
@@ -915,42 +928,152 @@ test("set_course_home publishes a designed front page as the course home, and re
     const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
     registerFacultyCapabilities(server, client);
     const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "set_course_home", arguments: args } });
+    const puts = () => mock.requests.filter((r) => r.method === "PUT");
 
-    const html = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px"><div style="background-color:#eef;color:#123">Mon</div></div>';
+    const html = '<a href="/courses/10/modules/items/51">S1</a><a href="/courses/10/assignments/7">PS 1</a><img src="/courses/10/files/9/preview"><a href="/courses/10/syllabus">x</a>';
     const res = await call({ course_id: 10, html });
     assert.equal(res.result.isError, false);
     const out = JSON.parse(res.result.content[0].text);
     assert.deepEqual([out.page.url, out.page.title, out.page.body, out.default_view], ["home", "Home", undefined, "wiki"]);
-    assert.deepEqual(mock.requests[0].body, { wiki_page: { title: "Home", body: `<div id="course-home">${html}</div>`, published: true, editing_roles: "teachers" } });
-    assert.deepEqual(mock.requests[1].body, { course: { default_view: "wiki" } });
+    assert.deepEqual(puts()[0].body, { wiki_page: { title: "Home", body: `<div id="course-home" data-openlms-live>${html}</div>`, published: true, editing_roles: "teachers" } });
+    assert.deepEqual(puts()[1].body, { course: { default_view: "wiki" } });
     assert.equal(out.dropped_by_canvas, undefined, "nothing dropped, nothing reported");
+    assert.deepEqual(out.broken_links, [{ link: "/courses/10/syllabus", reason: "no such item in this course" }]);
 
-    const styled = await call({ course_id: 10, html: '<p class="week">Week 1</p>', css: "body{font-family:Inter} .week, a:hover{font-weight:600;behavior:url(x.htc)} @media (max-width:700px){.week{padding:0}}" });
+    const styled = await call({
+      course_id: 10,
+      html: '<p class="week">Week 1</p><a href="/courses/11/assignments/1">other</a>',
+      css: "body{font-family:Inter} .week, a:hover{font-weight:600;behavior:url(x.htc)} @media (max-width:700px){.week{padding:0}}",
+    });
     assert.equal(styled.result.isError, false);
     assert.equal(
-      mock.requests[2].body.wiki_page.body,
-      '<style>#course-home{font-family:Inter}#course-home .week,#course-home a:hover{font-weight:600;behavior:url(x.htc)}@media (max-width:700px){#course-home .week{padding:0}}</style><div id="course-home"><p class="week">Week 1</p></div>',
+      puts()[2].body.wiki_page.body,
+      '<style>#course-home{font-family:Inter}#course-home .week,#course-home a:hover{font-weight:600;behavior:url(x.htc)}@media (max-width:700px){#course-home .week{padding:0}}</style>' +
+        '<div id="course-home" data-openlms-live><p class="week">Week 1</p><a href="/courses/11/assignments/1">other</a></div>',
       "every rule is scoped to the page",
     );
-    assert.deepEqual(JSON.parse(styled.result.content[0].text).dropped_by_canvas, { css_properties: ["behavior"], elements: [] });
+    const report = JSON.parse(styled.result.content[0].text);
+    assert.deepEqual(report.dropped_by_canvas, { css_properties: ["behavior"], elements: [] });
+    assert.deepEqual(report.broken_links, [{ link: "/courses/11/assignments/1", reason: "points at another course" }]);
     for (const css of ["@import url(x.css);", "<style>p{}</style>", "p{color:red"]) {
       assert.equal((await call({ course_id: 10, html, css })).result.isError, true, css);
     }
 
+    const before = puts().length;
     for (const bad of ["<style>.a{}</style><p>x</p>", '<svg viewBox="0 0 1 1"></svg>', "<script>1</script>", '<a href="#" onclick="x()">go</a>']) {
       const refused = await call({ course_id: 10, html: bad });
       assert.equal(refused.result.isError, true, bad);
       assert.match(refused.result.content[0].text, /Canvas strips this markup/);
     }
-    assert.equal(mock.requests.length, 4, "refused pages never reach Canvas");
+    assert.equal(puts().length, before, "refused pages never reach Canvas");
     assert.equal((await call({ course_id: 99, html })).result.isError, true, "only its own course");
 
     const dean = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
     registerFacultyCapabilities(dean, client);
     const deanTools = (await dean.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })).result.tools.map((t) => t.name);
     assert.ok(!deanTools.includes("set_course_home"), "the Dean does not design course pages");
+    assert.ok(!deanTools.includes("render_diagram"), "nor draws course diagrams");
   } finally {
     await mock.close();
+  }
+});
+
+test("create_page with css scopes the sheet to the page and marks it live", async () => {
+  const mock = await startMockCanvas({
+    ...COURSE_10,
+    "POST /api/v1/courses/10/pages": ({ body }) => ({ url: "week-1", title: body.wiki_page.title, body: body.wiki_page.body }),
+  });
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const res = await server.handleMessage({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "create_page", arguments: { course_id: 10, title: "Week 1", body: "<h2>Week 1</h2>", css: "h2{font-weight:600}" } },
+    });
+    assert.equal(res.result.isError, false);
+    const sent = mock.requests.find((r) => r.method === "POST").body.wiki_page.body;
+    assert.equal(sent, '<style>.openlms-page h2{font-weight:600}</style><div class="openlms-page" data-openlms-live><h2>Week 1</h2></div>');
+  } finally {
+    await mock.close();
+  }
+});
+
+test("course_links lists every item the learner can open, with relative URLs", async () => {
+  const mock = await startMockCanvas(COURSE_10);
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const res = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "course_links", arguments: { course_id: 10 } } });
+    const links = JSON.parse(res.result.content[0].text);
+    assert.equal(links.course.syllabus, "/courses/10/assignments/syllabus");
+    assert.deepEqual(links.modules[0].items.map((i) => i.url), ["/courses/10/modules/items/51", "/courses/10/modules/items/52"]);
+    assert.equal(links.assignments[0].url, "/courses/10/assignments/7");
+    assert.equal(links.pages[0].url, "/courses/10/pages/session-1");
+    assert.deepEqual(links.files[0], { name: "map.png", url: "/courses/10/files/9", image_src: "/courses/10/files/9/preview" });
+  } finally {
+    await mock.close();
+  }
+});
+
+test("search_course_text finds a term in everything the learner reads", async () => {
+  const mock = await startMockCanvas({
+    ...COURSE_10,
+    "GET /api/v1/courses/10": { id: 10, name: "MIT 1.050: Mechanics", course_code: "MIT 1.050", syllabus_body: "<p>As taught at <b>MIT</b> in 2007.</p>" },
+    "GET /api/v1/courses/10/pages/session-1": { url: "session-1", title: "Session 1", body: "<p>Submit it by Friday; 11.050 is not a match.</p>" },
+    "GET /api/v1/calendar_events": [{ id: 4, title: "1.050 Day 1", description: "" }],
+  });
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const res = await server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search_course_text", arguments: { course_id: 10, terms: ["mit", "1.050"] } } });
+    const { hits } = JSON.parse(res.result.content[0].text);
+    assert.deepEqual(hits.map((h) => [h.term, h.where]), [
+      ["mit", "course name"],
+      ["1.050", "course name"],
+      ["mit", "syllabus"],
+      ["1.050", 'calendar event "1.050 Day 1"'],
+    ]);
+    assert.equal(hits[2].snippet, "As taught at MIT in 2007.");
+  } finally {
+    await mock.close();
+  }
+});
+
+test("preview_page returns the learner's view of a course page as an image, and stays inside the course", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openlms-snap-"));
+  // Stands in for openlms-snapshot: writes a 1x1 PNG and reports its size.
+  const fake = path.join(dir, "snap");
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  fs.writeFileSync(
+    fake,
+    `#!${process.execPath}\nconst a = process.argv.slice(2); const out = a[a.indexOf("--out") + 1];\n` +
+      `require("fs").writeFileSync(out, Buffer.from("${png}", "base64"));\n` +
+      `console.log(JSON.stringify({ ok: true, width: 600, height: 900 }));\n`,
+    { mode: 0o755 },
+  );
+  const prev = process.env.OPENLMS_SNAPSHOT;
+  process.env.OPENLMS_SNAPSHOT = fake;
+  try {
+    const client = new OpenLMSClient({ baseUrl: "http://127.0.0.1:1", token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "preview_page", arguments: args } });
+    const res = await call({ course_id: 10, path: "/courses/10/pages/week-1", width: 1280 });
+    assert.equal(res.result.isError, false);
+    const [text, image] = res.result.content;
+    assert.deepEqual(JSON.parse(text.text), { path: "/courses/10/pages/week-1", window_width: 1280, captured_width: 600, captured_height: 900 });
+    assert.deepEqual([image.type, image.mimeType, image.data], ["image", "image/png", png]);
+    assert.equal((await call({ course_id: 10, path: "/courses/11" })).result.isError, true, "another course");
+    assert.equal((await call({ course_id: 10, path: "/accounts/1" })).result.isError, true, "outside courses");
+  } finally {
+    if (prev === undefined) delete process.env.OPENLMS_SNAPSHOT;
+    else process.env.OPENLMS_SNAPSHOT = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 

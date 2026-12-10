@@ -1,4 +1,5 @@
 import { omitUndefined, requireParam } from "../helpers.mjs";
+import { brokenLinks, linkCatalog } from "./design.mjs";
 
 function summarizePage(p) {
   if (!p) return null;
@@ -78,6 +79,37 @@ const cssProperties = (html) => {
 const elementNames = (html) => new Set([...String(html).matchAll(/<([a-z][a-z0-9]*)[\s>/]/gi)].map((m) => m[1].toLowerCase()));
 const lost = (sent, kept) => [...sent].filter((name) => !kept.has(name)).sort();
 
+// A designed page: its style sheet scoped to its root element, which also asks
+// OpenLMS to fill in the learner's live state (OpenLms::LivePage).
+const LIVE = "data-openlms-live";
+function designedBody(html, css, { id = null, className = null } = {}) {
+  const refused = UNSUPPORTED_HOME_MARKUP.filter(([pattern]) => pattern.test(html)).map(([, what]) => what);
+  if (refused.length) throw new Error(`Canvas strips this markup from pages, so the page would lose it: ${refused.join("; ")}.`);
+  const sheet = css ? scopeCss(css, id ? `#${id}` : `.${className}`) : "";
+  const root = id ? `id="${id}"` : `class="${className}"`;
+  return `${sheet ? `<style>${sheet}</style>` : ""}<div ${root} ${LIVE}>${html}</div>`;
+}
+
+/** What Canvas dropped from a published body, and links that lead nowhere. */
+async function publishReport(client, courseId, sent, saved) {
+  const dropped = { css_properties: lost(cssProperties(sent), cssProperties(saved)), elements: lost(elementNames(sent), elementNames(saved)) };
+  let broken = [];
+  let skipped = null;
+  try {
+    broken = brokenLinks(sent, await linkCatalog(client, courseId), courseId);
+  } catch (error) {
+    skipped = error.message;
+  }
+  return omitUndefined({
+    dropped_by_canvas: dropped.css_properties.length || dropped.elements.length ? dropped : undefined,
+    broken_links: broken.length ? broken : undefined,
+    link_check: skipped ? `skipped: ${skipped}` : undefined,
+  });
+}
+
+const PAGE_CSS_DESCRIPTION =
+  "Optional style sheet for the page (no <style> tags), scoped to the page. A styled page also gets the learner's live state: see the course-home-design playbook.";
+
 export function createPageTools(client) {
   return [
     {
@@ -88,8 +120,9 @@ export function createPageTools(client) {
         `Pass the markup as html and a normal style sheet as css: classes, element selectors, :hover and @media all work. Every rule is scoped to the page (#${HOME_ROOT}), so it cannot restyle the rest of OpenLMS.`,
         "Canvas keeps headings, paragraphs, lists, tables, links, div/section/header/nav/article, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
         "It strips <script>, inline <svg>, forms and event handlers, so this tool refuses them; draw diagrams as PNG or SVG files, upload them with upload_file and show them with <img>.",
-        "The result lists any CSS property or element Canvas dropped, so you can fix the page and publish again.",
-        "The page does not update itself: when the schedule moves on, call this again.",
+        "The page gets the learner's live state when it is read: data-date and data-week elements get is-today, is-past or is-future, links to finished items get is-done, and data-openlms=\"up-next\" and data-openlms=\"progress\" are filled in.",
+        "The result lists any CSS property or element Canvas dropped and any link to an item that does not exist (course_links lists the real ones), so you can fix the page and publish again. Check the result with preview_page.",
+        "Publish again when the plan changes (new items, new dates); today's date and finished items update by themselves.",
       ].join(" "),
       inputSchema: {
         type: "object",
@@ -103,24 +136,15 @@ export function createPageTools(client) {
       },
       handler: async (args) => {
         const courseId = requireParam(args, "course_id");
-        const html = requireParam(args, "html");
-        const refused = UNSUPPORTED_HOME_MARKUP.filter(([pattern]) => pattern.test(html)).map(([, what]) => what);
-        if (refused.length) throw new Error(`Canvas strips this markup from pages, so the home page would lose it: ${refused.join("; ")}.`);
-
-        const sheet = args.css ? scopeCss(args.css) : "";
-        const body = `${sheet ? `<style>${sheet}</style>` : ""}<div id="${HOME_ROOT}">${html}</div>`;
+        const body = designedBody(requireParam(args, "html"), args.css, { id: HOME_ROOT });
         const page = await client.put(`/courses/${courseId}/front_page`, {
           wiki_page: { title: args.title || "Home", body, published: true, editing_roles: "teachers" },
         });
         const course = await client.put(`/courses/${courseId}`, { course: { default_view: "wiki" } });
-        const dropped = {
-          css_properties: lost(cssProperties(body), cssProperties(page.body)),
-          elements: lost(elementNames(body), elementNames(page.body)),
-        };
         return omitUndefined({
           page: summarizePage({ ...page, body: undefined }),
           default_view: course.default_view,
-          ...(dropped.css_properties.length || dropped.elements.length ? { dropped_by_canvas: dropped } : {}),
+          ...(await publishReport(client, courseId, body, page.body)),
         });
       },
     },
@@ -192,6 +216,7 @@ export function createPageTools(client) {
           course_id: { type: "integer" },
           title: { type: "string", description: "Page title." },
           body: { type: "string", description: "HTML content of the page." },
+          css: { type: "string", description: PAGE_CSS_DESCRIPTION },
           published: { type: "boolean", description: "Publish immediately (default: true)." },
           front_page: { type: "boolean", description: "Set as the course front page." },
           todo_date: {
@@ -208,7 +233,7 @@ export function createPageTools(client) {
       handler: async (args) => {
         const courseId = requireParam(args, "course_id");
         const title = requireParam(args, "title");
-        const body = requireParam(args, "body");
+        const body = args.css ? designedBody(requireParam(args, "body"), args.css, { className: "openlms-page" }) : requireParam(args, "body");
 
         const page = await client.post(`/courses/${courseId}/pages`, {
           wiki_page: omitUndefined({
@@ -239,6 +264,7 @@ export function createPageTools(client) {
         return omitUndefined({
           page: summarizePage(page),
           module_item_id: moduleItem?.id,
+          ...(args.css ? await publishReport(client, courseId, body, page.body) : {}),
         });
       },
     },
@@ -254,6 +280,7 @@ export function createPageTools(client) {
           page_url: { type: "string", description: "Page URL slug or numeric ID." },
           title: { type: "string" },
           body: { type: "string", description: "Updated HTML content." },
+          css: { type: "string", description: `${PAGE_CSS_DESCRIPTION} Needs body.` },
           published: { type: "boolean" },
           front_page: { type: "boolean" },
           todo_date: { type: ["string", "null"] },
@@ -262,19 +289,21 @@ export function createPageTools(client) {
       handler: async (args) => {
         const courseId = requireParam(args, "course_id");
         const pageUrl = requireParam(args, "page_url");
+        if (args.css && args.body === undefined) throw new Error("css needs the page's body too.");
+        const body = args.css ? designedBody(args.body, args.css, { className: "openlms-page" }) : args.body;
         const updated = await client.put(
           `/courses/${courseId}/pages/${encodeURIComponent(String(pageUrl))}`,
           {
             wiki_page: omitUndefined({
               title: args.title,
-              body: args.body,
+              body,
               published: args.published,
               front_page: args.front_page,
               todo_date: args.todo_date,
             }),
           },
         );
-        return summarizePage(updated);
+        return args.css ? { ...summarizePage(updated), ...(await publishReport(client, courseId, body, updated.body)) } : summarizePage(updated);
       },
     },
 

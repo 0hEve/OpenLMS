@@ -22,7 +22,10 @@ must meet, not a recipe for meeting it.
 - Nothing the learner sees is branded after a source: no other institution's name, course
   number, term, lecture numbering or grading scheme, and no "as MIT does it". Cite a source
   only where you quote or adapt specific material from it (a problem, a figure, a textbook
-  section). If the learner asked for a source's name or structure, follow that.
+  section). If the learner asked for a source's name or structure, follow that. Before you
+  report a unit done, run `search_course_text` with the source's names (school, course
+  number, professors) and fix every hit: `faculty_rename_course`, `update_calendar_event`,
+  `update_file`, `update_module_item`, `update_page` and `update_assignment` rename them.
 - Match the level of a strong undergraduate course. Do not water topics down or skip the
   proofs, derivations and hard problems a real course includes.
 

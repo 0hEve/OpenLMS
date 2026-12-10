@@ -26,8 +26,9 @@ const RULES = {
   faculty_open_course: { materials: "read" },
   download_file: { dest_dir: "write" },
   fetch_url: { dest_dir: "write" },
+  render_diagram: { dest_dir: "write" },
 };
-const DEFAULT_DIRS = { download_file: "inbox", fetch_url: "research" };
+const DEFAULT_DIRS = { download_file: "inbox", fetch_url: "research", render_diagram: "artifacts" };
 const MAX_PUBLISH_BYTES = 200 * 1024 * 1024;
 const MAX_KEY_FILES = 2_000;
 const MAX_KEY_BYTES = 50 * 1024 * 1024;
