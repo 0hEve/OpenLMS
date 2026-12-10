@@ -98,7 +98,7 @@ function actionDirective(eventType, bufferStatus) {
       return [
         "1. Inspect mounted local sources in `sources/` (and any reference URLs) and update `resource-map.md`.",
         "2. Run a short diagnostic placement check if prior mastery is unknown, and ask for any missing textbooks/papers.",
-        `3. Author canonical syllabus source in \`artifacts/\` -> compile to PDF -> upload to Canvas, then author the first rolling horizon through ${bufferStatus.targetThroughAt} and record an initial projected completion date.`,
+        `3. Design the course your way and publish its syllabus, then author the first rolling horizon through ${bufferStatus.targetThroughAt} and record an initial projected completion date.`,
       ].join("\n");
     case "submission.submitted":
       return `Grade against your rubric and private \`solution_keys/\` via \`openlms\` MCP, add inline PDF annotations where helpful, and update mastery/projected pace. Then: ${bufferDirective(bufferStatus)}`;
@@ -106,7 +106,7 @@ function actionDirective(eventType, bufferStatus) {
       return `Inspect question-level misses via \`openlms\` MCP; slow down and close gaps if mastery is incomplete, or speed up and raise difficulty if strong. Then: ${bufferDirective(bufferStatus)}`;
     case "course.build":
       return [
-        "Build the next open task(s) in your build plan, in order, to the Course Design Standard: author, self-review and publish each one (with a due date in the learner's study slots), and mark it done with `faculty_course_update({ done_tasks: [...] })` as soon as it is published.",
+        "Build the next open task(s) in your build plan, in order, to the Course Design Standard: author, check and publish each one (with a due date in the learner's study slots), and mark it done with `faculty_course_update({ done_tasks: [...] })` as soon as it is published.",
         "Finish as many as you can do well in this turn; OpenLMS wakes you again for the rest. Drop a task that is no longer needed (`drop_tasks`) and add any the plan is missing (`add_tasks`).",
         "When the last task is done, record `authored_through` and the projected completion date.",
       ].join(" ");

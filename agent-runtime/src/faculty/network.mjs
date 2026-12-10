@@ -27,9 +27,8 @@ const cleanLine = (s, max = 300) => String(s ?? "").replace(/[\r\n]+/g, " ").tri
 
 // A new course's first turn: the syllabus, then the plan. Building the plan comes after.
 const KICKOFF_PLAN = [
-  "How to start: this turn, (1) study the sources and write and publish the syllabus (`set_syllabus`, `faculty_course_update({ syllabus_hours })`),",
-  "then (2) lay out every authoring task for the first rolling horizon, in the order the learner will meet them, with `faculty_course_update({ add_tasks })`:",
-  "one task per page, problem set, quiz or week of calendar sessions, plus the course setup (front page, assignment groups, modules).",
+  "How to start: this turn, (1) study the sources, research the subject and design the course your way, then publish its syllabus (`set_syllabus`, `faculty_course_update({ syllabus_hours })`),",
+  "then (2) lay out the authoring tasks for the first rolling horizon, in the order the learner will meet them, with `faculty_course_update({ add_tasks })`.",
   "Author no module content in this turn. Once you report, OpenLMS wakes you to build the plan a few tasks at a time.",
 ].join(" ");
 

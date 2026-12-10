@@ -672,7 +672,7 @@ test("provisions departments, parses bundled faculty skills frontmatter, and ski
   assert.doesNotMatch(standard.body, /^---/);
   const coursePrompt = formatSkillsIndex(courseSkills);
   assert.match(coursePrompt, /# Course Design Standard/);
-  assert.match(coursePrompt, /Self-review before you publish/);
+  assert.match(coursePrompt, /Your own course, not a copy/);
   assert.doesNotMatch(coursePrompt, /\*\*course-design-standard\*\*/);
   assert.match(coursePrompt, /\*\*rolling-horizon\*\*: .*rolling-horizon\.md/);
   const consultPrompt = formatSkillsIndex(courseSkills, { inline: false });

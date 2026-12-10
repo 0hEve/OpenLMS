@@ -580,7 +580,7 @@ test("a new course's professor writes the syllabus and lays out tasks first, the
     const [kickoff, ...builds] = turns;
     assert.match(kickoff.prompt, /Teach 1\.050 to mastery\./);
     assert.match(kickoff.prompt, /The Dean's target for the whole build: Units 1-2 published/);
-    assert.match(kickoff.prompt, /write and publish the syllabus[\s\S]*lay out every authoring task[\s\S]*Author no module content in this turn/);
+    assert.match(kickoff.prompt, /design the course your way, then publish its syllabus[\s\S]*lay out the authoring tasks[\s\S]*Author no module content in this turn/);
     assert.match(kickoff.prompt, /Done when: Syllabus published and the first horizon's authoring tasks laid out/);
     assert.deepEqual(builds.map((t) => [t.label, t.lane]), [["awake course.build", "course-501:events"], ["awake course.build", "course-501:events"]], "one turn per open task, then it stops");
     assert.match(builds[0].prompt, /## Build Plan \(0 of 2 closed\)\n- \[ \] `t1` Front page, assignment groups and modules\n- \[ \] `t2` Unit 1 notes on stress/);

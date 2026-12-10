@@ -15,5 +15,5 @@ Use this playbook whenever the learner is chatting, asking how they are doing, c
   2. Use read-only Canvas tools (`list_courses`, `get_course`, `list_assignments`, `list_submissions`, `list_calendar_events`, `get_course_gradebook`) when you need live grades, due dates, or module progress.
 - **Consult course professors when subject-level insight matters:**
   - Use `faculty_coordinate({ bot: "course-<id>", mode: "consult", message: "..." })` to ask a course professor how the learner is progressing, what misconceptions remain, or whether to adjust difficulty/pacing.
-  - Treat a professor's consultation reply as advice/information—synthesize it into one clear, encouraging answer for the learner.
+  - Treat a professor's consultation reply as information. Answer the learner in a few plain sentences: what they can work on now and what comes next. Do not relay the professor's process (tasks, build plans, what was saved) or describe the course's design to them; they can open the course.
 - **Keep memory current:** Record lasting cross-course observations (study preferences, life schedule constraints, recurring strengths) in a `memory/` note linked from `MEMORY.md`, or in `students/student-1.md`.
