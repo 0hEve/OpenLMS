@@ -13,6 +13,17 @@ describe Course do
       expect(@course.tabs_available(@student).pluck(:id).first(2)).to eq([Course::TAB_HOME, Course::TAB_PROFESSOR])
     end
 
+    it "shows in the course navigation as soon as the professor opens, despite the cached tabs" do
+      available = false
+      allow(OpenLms::ProfessorChat).to receive(:available?).with(@course.id) { available }
+      tabs = -> { SectionTabHelper::AvailableSectionTabs.new(Course.find(@course.id), @student, Account.default, {}).to_a.pluck(:id) }
+      enable_cache do
+        expect(tabs.call).not_to include(Course::TAB_PROFESSOR)
+        available = true
+        expect(tabs.call).to include(Course::TAB_PROFESSOR)
+      end
+    end
+
     it "has no tab without a professor" do
       allow(OpenLms::ProfessorChat).to receive(:available?).with(@course.id).and_return(false)
       expect(@course.tabs_available(@student).pluck(:id)).not_to include(Course::TAB_PROFESSOR)

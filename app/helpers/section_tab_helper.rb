@@ -157,6 +157,8 @@ module SectionTabHelper
         if context.a11y_checker_enabled?
           k << "a11y_checker"
         end
+        # OpenLMS: the Professor tab comes and goes with the course's AI professor.
+        k << "professor" if OpenLms::ProfessorChat.available?(context.id)
       end
 
       k.cache_key
