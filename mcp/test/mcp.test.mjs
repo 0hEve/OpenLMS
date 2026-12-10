@@ -898,6 +898,42 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
   });
 }
 
+test("set_course_home publishes a designed front page as the course home, and refuses markup Canvas would strip", async () => {
+  const mock = await startMockCanvas({
+    "PUT /api/v1/courses/10/front_page": ({ body }) => ({ url: "home", title: body.wiki_page.title, body: body.wiki_page.body, front_page: true, published: true }),
+    "PUT /api/v1/courses/10": ({ body }) => ({ id: 10, default_view: body.course.default_view }),
+  });
+  try {
+    const client = new OpenLMSClient({ baseUrl: mock.baseUrl, token: "prof-token" });
+    const server = new MCPServer({ name: "openlms", version: "0.1.0", role: "course", scopedCourseId: "10" });
+    registerFacultyCapabilities(server, client);
+    const call = (args) => server.handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "set_course_home", arguments: args } });
+
+    const html = '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px"><div style="background-color:#eef;color:#123">Mon</div></div>';
+    const res = await call({ course_id: 10, html });
+    assert.equal(res.result.isError, false);
+    const out = JSON.parse(res.result.content[0].text);
+    assert.deepEqual([out.page.url, out.page.title, out.page.body, out.default_view], ["home", "Home", undefined, "wiki"]);
+    assert.deepEqual(mock.requests[0].body, { wiki_page: { title: "Home", body: html, published: true, editing_roles: "teachers" } });
+    assert.deepEqual(mock.requests[1].body, { course: { default_view: "wiki" } });
+
+    for (const bad of ["<style>.a{}</style><p>x</p>", '<svg viewBox="0 0 1 1"></svg>', "<script>1</script>", '<a href="#" onclick="x()">go</a>']) {
+      const refused = await call({ course_id: 10, html: bad });
+      assert.equal(refused.result.isError, true, bad);
+      assert.match(refused.result.content[0].text, /Canvas strips this markup/);
+    }
+    assert.equal(mock.requests.length, 2, "refused pages never reach Canvas");
+    assert.equal((await call({ course_id: 99, html })).result.isError, true, "only its own course");
+
+    const dean = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
+    registerFacultyCapabilities(dean, client);
+    const deanTools = (await dean.handleMessage({ jsonrpc: "2.0", id: 2, method: "tools/list" })).result.tools.map((t) => t.name);
+    assert.ok(!deanTools.includes("set_course_home"), "the Dean does not design course pages");
+  } finally {
+    await mock.close();
+  }
+});
+
 test("faculty_rename_course renames the professor's record, then its Canvas course, for the Dean or the course's own professor", async () => {
   const mockCanvas = await startMockCanvas({ "PUT /api/v1/courses/88": { id: 88, name: "MIT 1.050: Engineering Mechanics I", course_code: "MIT 1.050" } });
   const mockRuntime = await startMockCanvas({

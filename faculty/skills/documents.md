@@ -37,3 +37,8 @@ openlms-materials show sources/calc/stewart.pdf --pages 412-414
 - Hits read `file#page=N` for PDFs and `file:line` for text, so cite the page you used.
 - Use this, not plain `rg`/Grep, on `sources/`: those folders are links, and plain search tools skip them in the sandbox.
 - A file listed as having no text layer is a scan. Render its pages with `pdftoppm -png -r 110 -f N -l N file out` and read the images.
+
+## Design the course home page
+- The home page is the first thing the learner sees in your course. Design it with `set_course_home`: a laid-out HTML page (inline styles, flex and grid, tables, images), not a list of links. A week calendar, unit cards, what to do next: your call.
+- Draw diagrams and illustrations as PNG or SVG files (TikZ, matplotlib), upload them with `upload_file` and show them with `<img>`.
+- Call it again when the schedule moves on, so the page stays current.

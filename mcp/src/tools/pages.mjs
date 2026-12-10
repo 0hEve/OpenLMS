@@ -16,8 +16,55 @@ function summarizePage(p) {
   });
 }
 
+// Markup Canvas strips from page HTML. Refused up front so the professor
+// redesigns instead of publishing a page that silently lost its layout.
+const UNSUPPORTED_HOME_MARKUP = [
+  [/<style[\s>]/i, "<style> blocks (put styles inline in style=\"...\")"],
+  [/<link[\s>]/i, "<link> stylesheets (put styles inline in style=\"...\")"],
+  [/<script[\s>]/i, "<script>"],
+  [/<svg[\s>]/i, "inline <svg> (upload the drawing with upload_file and show it with <img>)"],
+  [/<canvas[\s>]/i, "<canvas> (upload a PNG or SVG and show it with <img>)"],
+  [/<(form|input|button|select|textarea)[\s>]/i, "form controls (link to the assignment or quiz instead)"],
+  [/\son[a-z]+\s*=/i, "event handlers such as onclick"],
+];
+
 export function createPageTools(client) {
   return [
+    {
+      name: "set_course_home",
+      description: [
+        "Design the course's home page: the first thing the learner sees when they open the course.",
+        "Publishes the HTML as the course front page (replacing the current one) and makes it the course home.",
+        "Lay it out like a real class page, your way: a welcome, this week's plan, a calendar grid, unit cards, progress, links to what to do next.",
+        "Canvas keeps HTML with inline style=\"...\" (including display:flex and display:grid, gap, padding, border, border-radius, background-color, color, width, font-size), tables, headings, lists, links, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
+        "It strips <style>, <link>, <script>, inline <svg>, forms and event handlers, so this tool refuses them.",
+        "For drawings and diagrams, build a PNG or SVG (TikZ, matplotlib), upload it with upload_file and show it with <img>.",
+        "Link to course items with their html_url. Set text color wherever you set a background color, so the page reads in light and dark mode.",
+        "The page does not update itself: when the schedule moves on, call this again.",
+      ].join(" "),
+      inputSchema: {
+        type: "object",
+        required: ["course_id", "html"],
+        properties: {
+          course_id: { type: "integer" },
+          title: { type: "string", description: "Page title (default: \"Home\")." },
+          html: { type: "string", description: "The page's HTML body." },
+        },
+      },
+      handler: async (args) => {
+        const courseId = requireParam(args, "course_id");
+        const html = requireParam(args, "html");
+        const refused = UNSUPPORTED_HOME_MARKUP.filter(([pattern]) => pattern.test(html)).map(([, what]) => what);
+        if (refused.length) throw new Error(`Canvas strips this markup from pages, so the home page would lose it: ${refused.join("; ")}.`);
+
+        const page = await client.put(`/courses/${courseId}/front_page`, {
+          wiki_page: { title: args.title || "Home", body: html, published: true, editing_roles: "teachers" },
+        });
+        const course = await client.put(`/courses/${courseId}`, { course: { default_view: "wiki" } });
+        return omitUndefined({ page: summarizePage({ ...page, body: undefined }), default_view: course.default_view });
+      },
+    },
+
     {
       name: "list_pages",
       description: "List wiki pages (lecture notes, readings, guides) in a course.",
