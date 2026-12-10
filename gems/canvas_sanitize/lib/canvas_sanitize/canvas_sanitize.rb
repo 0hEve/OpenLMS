@@ -768,6 +768,17 @@ module CanvasSanitize # :nodoc:
   SANITIZE[:protocols].freeze
   SANITIZE.freeze
 
+  # OpenLMS: wiki pages, such as a course home page the faculty designs, may
+  # carry a <style> sheet (cleaned against the same property allowlist, plus a
+  # few typographic ones) and @media rules.
+  PAGE = SANITIZE.merge(
+    elements: (SANITIZE[:elements] + ["style"]).freeze,
+    css: SANITIZE[:css].merge(
+      properties: (SANITIZE[:css][:properties] + %w[font-weight letter-spacing text-transform box-shadow opacity]).to_set.freeze,
+      at_rules_with_styles: %w[media].freeze
+    ).freeze
+  ).freeze
+
   Config = Struct.new(:sanitizer, :fields, :allow_comments)
   module ClassMethods
     def sanitize_field(*args)

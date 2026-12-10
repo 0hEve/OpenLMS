@@ -900,11 +900,11 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
 
 test("set_course_home publishes a designed front page as the course home, and refuses markup Canvas would strip", async () => {
   const mock = await startMockCanvas({
-    // Like Canvas's sanitizer: drops font-weight and <svg>.
+    // Like Canvas's sanitizer: drops behavior and <svg>.
     "PUT /api/v1/courses/10/front_page": ({ body }) => ({
       url: "home",
       title: body.wiki_page.title,
-      body: body.wiki_page.body.replace(/font-weight:[^;"]*;?/g, "").replace(/<svg[\s\S]*?<\/svg>/g, ""),
+      body: body.wiki_page.body.replace(/behavior:[^;"}]*;?/g, "").replace(/<svg[\s\S]*?<\/svg>/g, ""),
       front_page: true,
       published: true,
     }),
@@ -921,12 +921,21 @@ test("set_course_home publishes a designed front page as the course home, and re
     assert.equal(res.result.isError, false);
     const out = JSON.parse(res.result.content[0].text);
     assert.deepEqual([out.page.url, out.page.title, out.page.body, out.default_view], ["home", "Home", undefined, "wiki"]);
-    assert.deepEqual(mock.requests[0].body, { wiki_page: { title: "Home", body: html, published: true, editing_roles: "teachers" } });
+    assert.deepEqual(mock.requests[0].body, { wiki_page: { title: "Home", body: `<div id="course-home">${html}</div>`, published: true, editing_roles: "teachers" } });
     assert.deepEqual(mock.requests[1].body, { course: { default_view: "wiki" } });
     assert.equal(out.dropped_by_canvas, undefined, "nothing dropped, nothing reported");
 
-    const bold = await call({ course_id: 10, html: '<p style="color:#123;font-weight:700">Week 1</p>' });
-    assert.deepEqual(JSON.parse(bold.result.content[0].text).dropped_by_canvas, { css_properties: ["font-weight"], elements: [] });
+    const styled = await call({ course_id: 10, html: '<p class="week">Week 1</p>', css: "body{font-family:Inter} .week, a:hover{font-weight:600;behavior:url(x.htc)} @media (max-width:700px){.week{padding:0}}" });
+    assert.equal(styled.result.isError, false);
+    assert.equal(
+      mock.requests[2].body.wiki_page.body,
+      '<style>#course-home{font-family:Inter}#course-home .week,#course-home a:hover{font-weight:600;behavior:url(x.htc)}@media (max-width:700px){#course-home .week{padding:0}}</style><div id="course-home"><p class="week">Week 1</p></div>',
+      "every rule is scoped to the page",
+    );
+    assert.deepEqual(JSON.parse(styled.result.content[0].text).dropped_by_canvas, { css_properties: ["behavior"], elements: [] });
+    for (const css of ["@import url(x.css);", "<style>p{}</style>", "p{color:red"]) {
+      assert.equal((await call({ course_id: 10, html, css })).result.isError, true, css);
+    }
 
     for (const bad of ["<style>.a{}</style><p>x</p>", '<svg viewBox="0 0 1 1"></svg>', "<script>1</script>", '<a href="#" onclick="x()">go</a>']) {
       const refused = await call({ course_id: 10, html: bad });

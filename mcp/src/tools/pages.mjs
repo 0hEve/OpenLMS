@@ -19,8 +19,8 @@ function summarizePage(p) {
 // Markup Canvas strips from page HTML. Refused up front so the professor
 // redesigns instead of publishing a page that silently lost its layout.
 const UNSUPPORTED_HOME_MARKUP = [
-  [/<style[\s>]/i, "<style> blocks (put styles inline in style=\"...\")"],
-  [/<link[\s>]/i, "<link> stylesheets (put styles inline in style=\"...\")"],
+  [/<style[\s>]/i, "<style> blocks in the HTML (pass the style sheet as css)"],
+  [/<link[\s>]/i, "<link> stylesheets (pass the style sheet as css)"],
   [/<script[\s>]/i, "<script>"],
   [/<svg[\s>]/i, "inline <svg> (upload the drawing with upload_file and show it with <img>)"],
   [/<canvas[\s>]/i, "<canvas> (upload a PNG or SVG and show it with <img>)"],
@@ -28,10 +28,53 @@ const UNSUPPORTED_HOME_MARKUP = [
   [/\son[a-z]+\s*=/i, "event handlers such as onclick"],
 ];
 
-// CSS property names used in style="..." attributes, and element names, so a
-// published page can be compared with what Canvas kept.
-const styleProperties = (html) =>
-  new Set([...String(html).matchAll(/style\s*=\s*"([^"]*)"/gi)].flatMap((m) => m[1].split(";").map((d) => d.split(":")[0].trim().toLowerCase()).filter(Boolean)));
+// The home page's root element. Every rule of its style sheet is scoped to it,
+// so the sheet styles the page and never the rest of OpenLMS.
+export const HOME_ROOT = "course-home";
+
+function scopeSelector(selector, scope) {
+  if (!selector) return null;
+  if (/^(:root|html|body)$/i.test(selector) || selector === scope) return scope;
+  if (selector.startsWith(`${scope} `) || selector.startsWith(`${scope}.`) || selector.startsWith(`${scope}:`)) return selector;
+  return `${scope} ${selector}`;
+}
+
+/** Scope a flat style sheet (rules and @media blocks) to `scope`. Other at-rules are refused. */
+export function scopeCss(css, scope = `#${HOME_ROOT}`) {
+  const src = String(css).replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/<\/?style/i.test(src)) throw new Error("css is a plain style sheet: leave out the <style> tags.");
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf("{", i);
+    if (open < 0) {
+      if (src.slice(i).trim()) throw new Error(`css has text outside a rule: ${src.slice(i).trim().slice(0, 60)}`);
+      break;
+    }
+    let depth = 1;
+    let j = open + 1;
+    for (; j < src.length && depth; j += 1) depth += src[j] === "{" ? 1 : src[j] === "}" ? -1 : 0;
+    if (depth) throw new Error("css has an unclosed {.");
+    const prelude = src.slice(i, open).trim();
+    const body = src.slice(open + 1, j - 1);
+    if (/^@media\b/i.test(prelude)) out += `${prelude}{${scopeCss(body, scope)}}`;
+    else if (prelude.startsWith("@")) throw new Error(`css supports @media only, not ${prelude.split(/\s/)[0]}.`);
+    else out += `${prelude.split(",").map((sel) => scopeSelector(sel.trim(), scope)).filter(Boolean).join(",")}{${body.trim()}}`;
+    i = j;
+  }
+  return out;
+}
+
+// CSS property names (from style="..." attributes and <style> sheets) and
+// element names, so a published page can be compared with what Canvas kept.
+const cssProperties = (html) => {
+  const text = String(html);
+  const decls = [
+    ...[...text.matchAll(/style\s*=\s*"([^"]*)"/gi)].map((m) => `;${m[1]}`),
+    ...[...text.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]),
+  ].join("\n");
+  return new Set([...decls.matchAll(/[{;]\s*([-a-z]+)\s*:/gi)].map((m) => m[1].toLowerCase()));
+};
 const elementNames = (html) => new Set([...String(html).matchAll(/<([a-z][a-z0-9]*)[\s>/]/gi)].map((m) => m[1].toLowerCase()));
 const lost = (sent, kept) => [...sent].filter((name) => !kept.has(name)).sort();
 
@@ -41,13 +84,11 @@ export function createPageTools(client) {
       name: "set_course_home",
       description: [
         "Design the course's home page: the first thing the learner sees when they open the course. Read the course-home-design playbook first.",
-        "Publishes the HTML as the course front page (replacing the current one) and makes it the course home.",
-        "Lay it out like a real class page, your way: a welcome, this week's plan, a calendar grid, unit cards, progress, links to what to do next.",
-        "Canvas keeps HTML with inline style=\"...\" (including display:flex and display:grid, gap, padding, border, border-radius, background-color, color, width, font-size), tables, headings, lists, links, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
-        "It strips <style>, <link>, <script>, inline <svg>, forms and event handlers, so this tool refuses them.",
-        "It also drops some CSS properties, such as font-weight, box-shadow, opacity, letter-spacing and text-transform (use <strong> for bold). The result lists every property and element Canvas dropped, so you can fix the page and publish again.",
-        "For drawings and diagrams, build a PNG or SVG (TikZ, matplotlib), upload it with upload_file and show it with <img>.",
-        "Link to course items with their html_url. Set text color wherever you set a background color, so the page reads in light and dark mode.",
+        "Publishes the page as the course front page (replacing the current one) and makes it the course home.",
+        `Pass the markup as html and a normal style sheet as css: classes, element selectors, :hover and @media all work. Every rule is scoped to the page (#${HOME_ROOT}), so it cannot restyle the rest of OpenLMS.`,
+        "Canvas keeps headings, paragraphs, lists, tables, links, div/section/header/nav/article, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
+        "It strips <script>, inline <svg>, forms and event handlers, so this tool refuses them; draw diagrams as PNG or SVG files, upload them with upload_file and show them with <img>.",
+        "The result lists any CSS property or element Canvas dropped, so you can fix the page and publish again.",
         "The page does not update itself: when the schedule moves on, call this again.",
       ].join(" "),
       inputSchema: {
@@ -56,7 +97,8 @@ export function createPageTools(client) {
         properties: {
           course_id: { type: "integer" },
           title: { type: "string", description: "Page title (default: \"Home\")." },
-          html: { type: "string", description: "The page's HTML body." },
+          html: { type: "string", description: "The page's HTML body, without <style>." },
+          css: { type: "string", description: "Optional style sheet for the page (no <style> tags). Scoped to the page automatically." },
         },
       },
       handler: async (args) => {
@@ -65,13 +107,15 @@ export function createPageTools(client) {
         const refused = UNSUPPORTED_HOME_MARKUP.filter(([pattern]) => pattern.test(html)).map(([, what]) => what);
         if (refused.length) throw new Error(`Canvas strips this markup from pages, so the home page would lose it: ${refused.join("; ")}.`);
 
+        const sheet = args.css ? scopeCss(args.css) : "";
+        const body = `${sheet ? `<style>${sheet}</style>` : ""}<div id="${HOME_ROOT}">${html}</div>`;
         const page = await client.put(`/courses/${courseId}/front_page`, {
-          wiki_page: { title: args.title || "Home", body: html, published: true, editing_roles: "teachers" },
+          wiki_page: { title: args.title || "Home", body, published: true, editing_roles: "teachers" },
         });
         const course = await client.put(`/courses/${courseId}`, { course: { default_view: "wiki" } });
         const dropped = {
-          css_properties: lost(styleProperties(html), styleProperties(page.body)),
-          elements: lost(elementNames(html), elementNames(page.body)),
+          css_properties: lost(cssProperties(body), cssProperties(page.body)),
+          elements: lost(elementNames(body), elementNames(page.body)),
         };
         return omitUndefined({
           page: summarizePage({ ...page, body: undefined }),
