@@ -20,7 +20,7 @@ import {useCallback, useEffect, useState} from 'react'
 import doFetchApi, {FetchApiError} from '@canvas/do-fetch-api-effect'
 import type {Attachment, OfficeHoursState, WidgetResponse} from './types'
 
-const BASE = '/faculty/office_hours'
+const OFFICE_HOURS = '/faculty/office_hours'
 const ACTIVE_POLL_MS = 1200
 const BACKGROUND_POLL_MS = 5000
 
@@ -37,9 +37,14 @@ export class OfficeHoursError extends Error {
   }
 }
 
-async function call(path: string, method = 'GET', body?: object): Promise<OfficeHoursState> {
+async function request(
+  base: string,
+  path: string,
+  method = 'GET',
+  body?: object,
+): Promise<OfficeHoursState> {
   try {
-    const {json} = await doFetchApi<OfficeHoursState>({path: `${BASE}${path}`, method, body})
+    const {json} = await doFetchApi<OfficeHoursState>({path: `${base}${path}`, method, body})
     return json as OfficeHoursState
   } catch (error) {
     if (error instanceof FetchApiError) {
@@ -80,13 +85,21 @@ export type OfficeHoursHook = {
   cancel: () => Promise<void>
 }
 
-/** One thread's chat; remount (key) it to switch threads. */
+/**
+ * One thread's chat; remount (key) it to switch threads. `base` is the chat's
+ * endpoint: office hours with the Dean, or a course's professor.
+ */
 export function useOfficeHours(
   thread: string | null = 'main',
   onThread: (view: {thread: string | null; seed?: OfficeHoursState}) => void = () => {},
   seed?: OfficeHoursState,
+  base = OFFICE_HOURS,
 ): OfficeHoursHook {
   const q = thread && thread !== 'main' ? `?thread_id=${thread}` : ''
+  const call = useCallback(
+    (path: string, method?: string, body?: object) => request(base, path, method, body),
+    [base],
+  )
   // A new thread, or one the server just answered for, needs no first load.
   const fresh = !thread || seed?.thread_id === thread
   const [state, setState] = useState<OfficeHoursState | null>(seed ?? null)
@@ -109,7 +122,7 @@ export function useOfficeHours(
 
   useEffect(() => {
     if (!fresh) run(() => call(q)).finally(() => setLoading(false))
-  }, [run, q, fresh])
+  }, [run, call, q, fresh])
 
   const [misses, setMisses] = useState(0)
   const thinking = isThinking(state)
@@ -126,7 +139,7 @@ export function useOfficeHours(
       (thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS) * Math.min(2 ** misses, 8),
     )
     return () => clearTimeout(timer)
-  }, [state, thinking, background, naming, misses, run, q, thread])
+  }, [state, thinking, background, naming, misses, run, call, q, thread])
 
   const act = useCallback(
     async (action: () => Promise<OfficeHoursState>) => {

@@ -581,6 +581,14 @@ CanvasRails::Application.routes.draw do
     resources :ai_experiences, only: %i[index show new edit]
 
     get "notebook" => "notebook#index", :as => :notebook
+
+    # The Professor tab: the learner's chat with the course's AI professor (OpenLms::ProfessorChat).
+    get "professor" => "professor_chat#show", :as => :professor
+    get "professor/chat" => "professor_chat#state", :as => :professor_chat, :defaults => { format: "json" }
+    post "professor/chat/messages" => "professor_chat#create", :defaults => { format: "json" }
+    post "professor/chat/retry" => "professor_chat#retry", :defaults => { format: "json" }
+    post "professor/chat/cancel" => "professor_chat#cancel", :defaults => { format: "json" }
+    post "professor/chat/threads" => "professor_chat#create_thread", :defaults => { format: "json" }
   end
 
   get "quiz_statistics/:quiz_statistics_id/files/:file_id/download" => "files#show", :as => :quiz_statistics_download, :download => "1"

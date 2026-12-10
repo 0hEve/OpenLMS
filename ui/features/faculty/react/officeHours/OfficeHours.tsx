@@ -28,18 +28,47 @@ import {AttachmentTray, SentAttachments, useFileDrop} from './Attachments'
 import {PlanPanel} from './PlanPanel'
 import {RichText} from './RichText'
 import {isThinking, type OfficeHoursHook} from './useOfficeHours'
-import type {Activity, Message} from './types'
+import type {Activity, ChatThread, Message} from './types'
 import {WidgetView} from './Widgets'
 import './officeHours.css'
 
 const I18n = createI18nScope('faculty')
 
-const EXAMPLES = [
-  () => I18n.t('Teach me maths'),
-  () => I18n.t('How am I doing across my courses?'),
-  () => I18n.t('Get me through MIT 18.06 Linear Algebra'),
-  () => I18n.t('Adjust my weekly study schedule'),
-]
+/** Who the learner talks to: the Dean in office hours, or a course's professor. */
+export type ChatAgent = {
+  /** The agent that answers in this chat */
+  role: 'dean' | 'professor'
+  name: string
+  heading: string
+  /** Accessible names of the chat and its message box */
+  chatLabel: string
+  inputLabel: string
+  welcome: string
+  placeholder: string
+  firstPlaceholder: string
+  examples: string[]
+}
+
+const DEAN_NAME = () => I18n.t('Dean of Faculty')
+
+export const dean = (): ChatAgent => ({
+  role: 'dean',
+  name: DEAN_NAME(),
+  heading: I18n.t('Office hours'),
+  chatLabel: I18n.t('Office hours with the Dean'),
+  inputLabel: I18n.t('Message the Dean'),
+  welcome: I18n.t(
+    'Welcome to the Faculty. Tell me what you want to learn, check in on how your courses are going, or ask to adjust your schedule — I coordinate with your course professors so everything stays on track.',
+  ),
+  placeholder: I18n.t('Ask the Dean anything, check on a course, or start a new goal'),
+  firstPlaceholder: I18n.t('I want to learn…'),
+  examples: [
+    I18n.t('Teach me maths'),
+    I18n.t('How am I doing across my courses?'),
+    I18n.t('Get me through MIT 18.06 Linear Algebra'),
+    I18n.t('Adjust my weekly study schedule'),
+  ],
+})
 
 /** What the Dean is doing right now: uses the latest event's server label when present. */
 export function activityLabel(activity: Activity[] = []) {
@@ -68,20 +97,22 @@ export function activityLabel(activity: Activity[] = []) {
   return I18n.t('Thinking')
 }
 
-function DeanAvatar() {
+function Avatar({role}: {role: ChatAgent['role']}) {
   return (
-    <div className="oh-avatar" aria-hidden="true">
-      D
+    <div className={`oh-avatar is-${role}`} aria-hidden="true">
+      {role === 'dean' ? 'D' : 'P'}
     </div>
   )
 }
 
 function MessageView({
   message,
+  agent,
   disabled,
   onAnswer,
 }: {
   message: Message
+  agent: ChatAgent
   disabled: boolean
   onAnswer: (widgetId: string, response: Record<string, unknown>) => void
 }) {
@@ -112,11 +143,13 @@ function MessageView({
       </div>
     )
   }
+  // The Dean also speaks in a professor's chat: in the threads where it instructs the professor.
+  const role = message.role === 'professor' ? 'professor' : 'dean'
   return (
     <div className="oh-msg is-dean">
-      <DeanAvatar />
+      <Avatar role={role} />
       <div className="oh-msg-body">
-        <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
+        <div className="oh-who">{role === agent.role ? agent.name : DEAN_NAME()}</div>
         {message.text && (
           <div className="oh-bubble">
             <RichText text={message.text} />
@@ -130,10 +163,15 @@ function MessageView({
   )
 }
 
-/** Top right of office hours: the open thread, the others, and a new one. Main has the star. */
+/**
+ * Top right of the chat: the open thread, the others, and a new one. Main has the star.
+ * A professor's chat also lists the threads in which the Dean instructed it.
+ */
 function ThreadPicker({hook}: {hook: OfficeHoursHook}) {
-  const threads = hook.state?.threads ?? [{id: 'main', title: 'Main'}]
-  const label = (t: {id: string; title: string}) =>
+  const all: ChatThread[] = hook.state?.threads ?? [{id: 'main', title: 'Main'}]
+  const threads = all.filter(t => t.kind !== 'dean')
+  const deanThreads = all.filter(t => t.kind === 'dean')
+  const label = (t: ChatThread) =>
     t.id === 'main' ? (
       <>
         <IconStarSolid size="x-small" /> {I18n.t('Main')}
@@ -141,7 +179,7 @@ function ThreadPicker({hook}: {hook: OfficeHoursHook}) {
     ) : (
       t.title
     )
-  const open = threads.find(t => t.id === hook.thread)
+  const open = all.find(t => t.id === hook.thread)
   return (
     <Menu
       placement="bottom end"
@@ -170,12 +208,28 @@ function ThreadPicker({hook}: {hook: OfficeHoursHook}) {
           </Menu.Item>
         ))}
       </Menu.Group>
+      {deanThreads.length > 0 && <Menu.Separator />}
+      {deanThreads.length > 0 && (
+        <Menu.Group
+          label={I18n.t('With the Dean')}
+          selected={hook.thread ? [hook.thread] : []}
+          onSelect={(_e, [id]) => hook.selectThread(String(id))}
+        >
+          {deanThreads.map(t => (
+            <Menu.Item key={t.id} value={t.id}>
+              <span className="oh-thread">{t.title}</span>
+            </Menu.Item>
+          ))}
+        </Menu.Group>
+      )}
     </Menu>
   )
 }
 
-export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
+export function OfficeHours({hook, agent = dean()}: {hook: OfficeHoursHook; agent?: ChatAgent}) {
   const {state, loading, sending, error, send, answer, retry, cancel} = hook
+  // A thread between the Dean and a professor: the learner reads along.
+  const readOnly = !!state?.read_only
   const [draft, setDraft] = useState('')
   const log = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
@@ -186,7 +240,7 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
   const messages = state?.messages ?? []
   const live = state?.activity?.filter(a => a.type === 'message' && a.text).at(-1)?.text
   const lastLearner = [...messages].reverse().find(m => m.role !== 'system')?.role === 'learner'
-  const failed = !busy && lastLearner && messages.at(-1)?.role === 'system'
+  const failed = !busy && !readOnly && lastLearner && messages.at(-1)?.role === 'system'
 
   useLayoutEffect(() => {
     const el = log.current
@@ -217,40 +271,36 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
   }
 
   return (
-    <div className="oh-grid" data-testid="office-hours">
+    <div className={`oh-grid${state?.plan ? '' : ' is-single'}`} data-testid="office-hours">
       <section
         ref={chat}
         className={`oh-chat${drop.over ? ' is-dropping' : ''}`}
-        aria-label={I18n.t('Office hours with the Dean')}
-        {...drop.handlers}
+        aria-label={agent.chatLabel}
+        {...(readOnly ? {} : drop.handlers)}
       >
         <div className="oh-chat-head">
-          <h2>{I18n.t('Office hours')}</h2>
+          <h2>{agent.heading}</h2>
           <ThreadPicker hook={hook} />
         </div>
         <div className="oh-log" ref={log} aria-live="polite">
           {loading && <Spinner renderTitle={I18n.t('Loading thread')} size="x-small" />}
-          {messages.length === 0 && !loading && (
+          {messages.length === 0 && !loading && !readOnly && (
             <div className="oh-msg is-dean">
-              <DeanAvatar />
+              <Avatar role={agent.role} />
               <div className="oh-msg-body">
-                <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
-                <div className="oh-bubble">
-                  {I18n.t(
-                    'Welcome to the Faculty. Tell me what you want to learn, check in on how your courses are going, or ask to adjust your schedule — I coordinate with your course professors so everything stays on track.',
-                  )}
-                </div>
+                <div className="oh-who">{agent.name}</div>
+                <div className="oh-bubble">{agent.welcome}</div>
               </div>
             </div>
           )}
           {messages.map(m => (
-            <MessageView key={m.id} message={m} disabled={busy} onAnswer={answer} />
+            <MessageView key={m.id} message={m} agent={agent} disabled={busy} onAnswer={answer} />
           ))}
           {thinking && (
             <div className="oh-msg is-dean" data-testid="dean-thinking">
-              <DeanAvatar />
+              <Avatar role={agent.role} />
               <div className="oh-msg-body">
-                <div className="oh-who">{I18n.t('Dean of Faculty')}</div>
+                <div className="oh-who">{agent.name}</div>
                 {live && (
                   <div className="oh-bubble">
                     <RichText text={live} />
@@ -263,9 +313,11 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
                     <i />
                   </span>
                   <span>{activityLabel(state?.activity)}</span>
-                  <CondensedButton size="small" onClick={cancel}>
-                    {I18n.t('Stop')}
-                  </CondensedButton>
+                  {!readOnly && (
+                    <CondensedButton size="small" onClick={cancel}>
+                      {I18n.t('Stop')}
+                    </CondensedButton>
+                  )}
                 </div>
               </div>
             </div>
@@ -288,65 +340,63 @@ export function OfficeHours({hook}: {hook: OfficeHoursHook}) {
             {drop.error}
           </div>
         )}
-        {messages.length === 0 && !loading && (
+        {messages.length === 0 && !loading && !readOnly && agent.examples.length > 0 && (
           <div className="oh-suggest">
-            {EXAMPLES.map(e => (
+            {agent.examples.map(e => (
               <Button
-                key={e()}
+                key={e}
                 size="small"
                 interaction={busy ? 'disabled' : 'enabled'}
-                onClick={() => submit(e(), [])}
+                onClick={() => submit(e, [])}
               >
-                {e()}
+                {e}
               </Button>
             ))}
           </div>
         )}
-        <form
-          className="oh-compose"
-          onSubmit={e => {
-            e.preventDefault()
-            submit(draft)
-          }}
-        >
-          <AttachmentTray files={drop.files} onRemove={drop.remove} />
-          <div className="oh-compose-row">
-            <div className="oh-compose-input">
-              <TextArea
-                id="office-hours-input"
-                textareaRef={el => {
-                  composerRef.current = el
-                }}
-                label={<ScreenReaderContent>{I18n.t('Message the Dean')}</ScreenReaderContent>}
-                value={draft}
-                disabled={busy}
-                resize="none"
-                height="2.75rem"
-                placeholder={
-                  messages.length
-                    ? I18n.t('Ask the Dean anything, check on a course, or start a new goal')
-                    : I18n.t('I want to learn…')
-                }
-                onChange={e => setDraft(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault()
-                    submit(draft)
-                  }
-                }}
-              />
+        {!readOnly && (
+          <form
+            className="oh-compose"
+            onSubmit={e => {
+              e.preventDefault()
+              submit(draft)
+            }}
+          >
+            <AttachmentTray files={drop.files} onRemove={drop.remove} />
+            <div className="oh-compose-row">
+              <div className="oh-compose-input">
+                <TextArea
+                  id="office-hours-input"
+                  textareaRef={el => {
+                    composerRef.current = el
+                  }}
+                  label={<ScreenReaderContent>{agent.inputLabel}</ScreenReaderContent>}
+                  value={draft}
+                  disabled={busy}
+                  resize="none"
+                  height="2.75rem"
+                  placeholder={messages.length ? agent.placeholder : agent.firstPlaceholder}
+                  onChange={e => setDraft(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      submit(draft)
+                    }
+                  }}
+                />
+              </div>
+              <Button
+                type="submit"
+                color="primary"
+                interaction={busy || (!draft.trim() && !drop.files.length) ? 'disabled' : 'enabled'}
+              >
+                {I18n.t('Send')}
+              </Button>
             </div>
-            <Button
-              type="submit"
-              color="primary"
-              interaction={busy || (!draft.trim() && !drop.files.length) ? 'disabled' : 'enabled'}
-            >
-              {I18n.t('Send')}
-            </Button>
-          </div>
-        </form>
+          </form>
+        )}
       </section>
-      {state && <PlanPanel plan={state.plan} faculty={state.faculty} />}
+      {state?.plan && <PlanPanel plan={state.plan} faculty={state.faculty} />}
     </div>
   )
 }

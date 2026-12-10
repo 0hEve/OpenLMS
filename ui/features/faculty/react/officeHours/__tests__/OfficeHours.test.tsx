@@ -18,7 +18,7 @@
 
 import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
 import {FILES_DROPPED} from '../Attachments'
-import {activityLabel, OfficeHours} from '../OfficeHours'
+import {activityLabel, type ChatAgent, dean, OfficeHours} from '../OfficeHours'
 import {WidgetView} from '../Widgets'
 import type {OfficeHoursHook} from '../useOfficeHours'
 import type {OfficeHoursState} from '../types'
@@ -128,6 +128,7 @@ describe('OfficeHours', () => {
             id: 'as_1',
             bot: 'course-10',
             bot_label: 'MATH 101 Professor',
+            requester: 'dean',
             mode: 'work',
             status: 'running',
             summary: null,
@@ -152,6 +153,14 @@ describe('OfficeHours', () => {
     expect(composer).not.toBeDisabled()
     expect(screen.getByTestId('faculty-roster')).toHaveTextContent('Department of Mathematics')
     expect(screen.getByTestId('active-assignments')).toHaveTextContent('MATH 101 Professor')
+    // The professor link opens its thread with the Dean (or its main chat); work in flight opens its own.
+    expect(screen.getByRole('link', {name: 'MATH 101 Professor'})).toHaveAttribute(
+      'href',
+      '/courses/10/professor?thread=dean',
+    )
+    expect(
+      screen.getByRole('link', {name: 'MATH 101 Professor is working on an assignment…'}),
+    ).toHaveAttribute('href', '/courses/10/professor?thread=as_1')
   })
 
   it('prefers server-provided faculty activity labels', () => {
@@ -220,6 +229,56 @@ describe('OfficeHours', () => {
     fireEvent.click(screen.getByTestId('office-hours-thread-picker'))
     fireEvent.click(await screen.findByText('New thread'))
     expect(hook.selectThread).toHaveBeenCalledWith(null)
+  })
+
+  it("lets the learner read a professor's thread with the Dean, but not write in it", async () => {
+    const professor: ChatAgent = {
+      ...dean(),
+      role: 'professor',
+      name: 'CEE 1.050 Professor',
+      heading: 'CEE 1.050 Professor',
+      inputLabel: 'Message CEE 1.050 Professor',
+      examples: [],
+    }
+    const threads = [
+      {id: 'main', title: 'Main'},
+      {id: 'as_0123456789ab', title: 'Rename the course to MIT…', kind: 'dean' as const},
+    ]
+    const hook = {
+      ...makeHook({
+        thread_id: 'as_0123456789ab',
+        threads,
+        read_only: true,
+        messages: [
+          {
+            id: 'a',
+            role: 'dean',
+            text: 'Rename the course to MIT 1.050',
+            at: '2026-12-09T10:00:00Z',
+          },
+          {id: 'b', role: 'professor', text: 'MIT or CEE?', at: '2026-12-09T10:01:00Z'},
+        ],
+        run: {id: 'run_1', status: 'running'},
+        activity: [{type: 'tool.started', tool: 'mcp:openlms/rename_course'}],
+        updated_at: null,
+      }),
+      thread: 'as_0123456789ab',
+    }
+    render(<OfficeHours hook={hook} agent={professor} />)
+
+    const log = screen.getByTestId('office-hours')
+    expect(within(log).getByText('Rename the course to MIT 1.050')).toBeInTheDocument()
+    expect(within(log).getAllByText('Dean of Faculty')).toHaveLength(1)
+    expect(within(log).getAllByText('CEE 1.050 Professor')).toHaveLength(3) // heading, reply, working
+    expect(screen.getByTestId('dean-thinking')).toHaveTextContent('Checking OpenLMS')
+    expect(screen.queryByRole('button', {name: 'Stop'})).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Message CEE 1.050 Professor')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('plan-panel')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('office-hours-thread-picker'))
+    expect(await screen.findByText('With the Dean')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Main'))
+    expect(hook.selectThread).toHaveBeenCalledWith('main')
   })
 
   it("names a new thread with the message's first words until it is listed", () => {

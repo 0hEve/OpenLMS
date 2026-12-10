@@ -17,6 +17,19 @@ const TERMINAL = new Set(["completed", "failed", "cancelled"]);
 const WAITING = "waiting";
 const deliverable = (r) => TERMINAL.has(r.status) || r.status === WAITING;
 const normText = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const MAX_TURNS = 40;
+// The exchange on one assignment, as the learner reads it in the professor's chat:
+// the requester's message and each reply ("requester"), the bot's answers ("bot"), errors ("system").
+const turn = (from, text, extra = {}) => ({ from, text: String(text || "").trim().slice(0, 8000), at: new Date().toISOString(), ...extra });
+const withTurn = (rec, t) => (t.text ? [...turnsOf(rec), t].slice(-MAX_TURNS) : turnsOf(rec));
+// Records saved before turns were kept start from their first message and last answer.
+export function turnsOf(rec) {
+  if (Array.isArray(rec.turns)) return rec.turns;
+  const turns = [{ from: "requester", text: rec.message, at: rec.createdAt }];
+  if (rec.summary) turns.push({ from: "bot", text: rec.summary, at: rec.updatedAt });
+  else if (rec.error) turns.push({ from: "system", text: rec.error, at: rec.updatedAt, error: true });
+  return turns;
+}
 
 export class CoordinationError extends Error {
   constructor(status, message, code = "coordination_refused") {
@@ -54,7 +67,8 @@ export class AssignmentLedger extends EventEmitter {
     const now = new Date().toISOString();
     for (const rec of this.records.values()) {
       if (!TERMINAL.has(rec.status) && rec.status !== WAITING) {
-        this.save({ ...rec, status: "failed", error: "The agent runtime restarted before this assignment finished.", finishedAt: now, updatedAt: now });
+        const error = "The agent runtime restarted before this assignment finished.";
+        this.save({ ...rec, status: "failed", error, turns: withTurn(rec, turn("system", error, { error: true })), finishedAt: now, updatedAt: now });
       }
     }
   }
@@ -70,9 +84,9 @@ export class AssignmentLedger extends EventEmitter {
     return this.records.get(id) || null;
   }
 
-  list({ rootLane = null, requesterBot = null, unreported = false, activeOnly = false } = {}) {
+  list({ rootLane = null, requesterBot = null, bot = null, unreported = false, activeOnly = false } = {}) {
     return [...this.records.values()]
-      .filter((r) => (!rootLane || r.rootLane === rootLane) && (!requesterBot || r.requesterBot === requesterBot))
+      .filter((r) => (!rootLane || r.rootLane === rootLane) && (!requesterBot || r.requesterBot === requesterBot) && (!bot || r.bot === bot))
       .filter((r) => (!activeOnly || !TERMINAL.has(r.status)) && (!unreported || (deliverable(r) && !r.reported && !r.inlineDelivered)))
       .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
   }
@@ -127,6 +141,7 @@ export class AssignmentLedger extends EventEmitter {
       ancestors: [...ancestors, bot],
       runId: null,
       status: "queued",
+      turns: [turn("requester", cleanMessage)],
       summary: null,
       error: null,
       inlineDelivered: false,
@@ -148,9 +163,13 @@ export class AssignmentLedger extends EventEmitter {
     const rec = this.records.get(id);
     if (!rec || TERMINAL.has(rec.status)) return rec;
     const now = new Date().toISOString();
+    const finalStatus = TERMINAL.has(status) ? status : "failed";
+    let turns = withTurn(rec, turn("bot", summary));
+    if (finalStatus !== "completed") turns = withTurn({ turns }, turn("system", error || `Ended: ${finalStatus}.`, { error: true }));
     const updated = this.save({
       ...rec,
-      status: TERMINAL.has(status) ? status : "failed",
+      status: finalStatus,
+      turns,
       summary: summary ? String(summary).trim().slice(0, 12_000) : null,
       error: error ? String(error).trim().slice(0, 2000) : null,
       updatedAt: now,
@@ -180,6 +199,7 @@ export class AssignmentLedger extends EventEmitter {
     return this.save({
       ...rec,
       status: WAITING,
+      turns: withTurn(rec, turn("bot", rec.pendingQuestion)),
       summary: rec.pendingQuestion,
       pendingQuestion: null,
       runId: null,
@@ -208,6 +228,7 @@ export class AssignmentLedger extends EventEmitter {
       ...rec,
       status: "queued",
       deanReplies: replies,
+      turns: withTurn(rec, turn("requester", text)),
       summary: null,
       error: null,
       reported: false,
@@ -261,7 +282,9 @@ export class AssignmentLedger extends EventEmitter {
       summary: r.summary ? r.summary.slice(0, 600) : null,
       error: r.error || null,
       reported: !!r.reported,
+      run_id: r.runId || null,
       created_at: r.createdAt,
+      updated_at: r.updatedAt,
       finished_at: r.finishedAt,
     };
   }

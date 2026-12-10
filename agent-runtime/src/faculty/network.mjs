@@ -192,11 +192,15 @@ export class FacultyNetwork {
         .filter(Boolean)
         .join("\n\n");
 
+      // The learner's chat with the professor keeps its own session per thread (OpenLMS saves it),
+      // apart from the course's working session, which event and build turns resume.
+      const chat = !isConsult && agentSpec.chat === true;
       // Read the saved session when the run starts, not when it is queued: a run
       // ahead of it in the lane may save a new one or forget a broken one.
       let resumeSession = null;
       const resolveSession = () => {
         if (isConsult || memory) return null;
+        if (chat) return sessionId;
         if (sessionId) return (resumeSession = sessionId);
         const latest = providerId
           ? loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome })
@@ -209,9 +213,9 @@ export class FacultyNetwork {
         botLabel,
         courseId: ws.courseId,
         policy,
-        lane: lane || (isConsult ? `${botId}:consult` : botId),
+        lane: lane || (isConsult ? `${botId}:consult` : chat ? `${botId}:chat` : botId),
         pool: isConsult ? "consult" : "work",
-        label: label || (isConsult ? `${botLabel} (consult)` : botLabel),
+        label: label || (isConsult ? `${botLabel} (consult)` : chat ? `${botLabel} (chat)` : botLabel),
         systemPrompt: facultyInstructions(policy, extra, { role, skillsIndex, botLabel }),
         sessionId: isConsult ? null : sessionId,
         resolveSession,
@@ -221,8 +225,8 @@ export class FacultyNetwork {
           try {
             enforceMemoryCap(ws.memoryPath, ws.policy);
           } catch {}
-          // Dreams leave the course's saved session alone.
-          if (memory) return;
+          // Dreams and chats leave the course's saved session alone.
+          if (memory || chat) return;
           // A saved session that fails to resume would fail every later turn: forget it.
           const forget = run.status === "failed" && resumeSession && run.provider;
           if (forget || (run.sessionId && run.provider)) {

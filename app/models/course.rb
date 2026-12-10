@@ -3530,6 +3530,7 @@ class Course < ApplicationRecord
   TAB_YOUTUBE_MIGRATION = 24
   TAB_AI_EXPERIENCES = 25
   TAB_NOTEBOOK = 26
+  TAB_PROFESSOR = 27
 
   CANVAS_K6_TAB_IDS = [TAB_HOME, TAB_ANNOUNCEMENTS, TAB_GRADES, TAB_MODULES].freeze
   COURSE_SUBJECT_TAB_IDS = [TAB_HOME, TAB_SCHEDULE, TAB_MODULES, TAB_GRADES, TAB_GROUPS].freeze
@@ -3730,6 +3731,17 @@ class Course < ApplicationRecord
         href: :course_notebook_path,
         visibility: "members"
       }
+    end
+
+    # OpenLMS: the learner's chat with the course's AI professor, once it has one.
+    if OpenLms::ProfessorChat.available?(id)
+      default_tabs.insert(1, {
+                            id: TAB_PROFESSOR,
+                            label: t("#tabs.professor", "Professor"),
+                            css_class: "professor",
+                            href: :course_professor_path,
+                            visibility: "members"
+                          })
     end
 
     # Remove already cached tabs for Horizon courses

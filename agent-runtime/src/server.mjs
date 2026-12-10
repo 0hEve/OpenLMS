@@ -12,7 +12,7 @@ import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
 import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
-import { CoordinationError } from "./faculty/assignments.mjs";
+import { CoordinationError, turnsOf } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
 import { OpenLMSClient } from "../../mcp/src/client.mjs";
 
@@ -387,10 +387,13 @@ export function createAgentServer({ config, token, providers, settings, runs, me
             if (!isAdminToken) throw new HttpError(403, "admin token required");
             const rootLane = url.searchParams.get("root") || null;
             const requesterBot = url.searchParams.get("requester") || null;
+            const bot = url.searchParams.get("bot") || null;
             const unreported = url.searchParams.get("unreported") === "1";
             const activeOnly = url.searchParams.get("active") === "1";
-            const items = network.ledger.list({ rootLane, requesterBot, unreported, activeOnly }).map((r) => ({
+            const items = network.ledger.list({ rootLane, requesterBot, bot, unreported, activeOnly }).map((r) => ({
               ...network.ledger.publicView(r),
+              // The whole exchange, for the professor's chat (requested by bot only: it can be long).
+              ...(bot ? { turns: turnsOf(r) } : {}),
               envelope: reportEnvelope({
                 from: `${r.botLabel} (bot)`,
                 assignmentId: r.id,
