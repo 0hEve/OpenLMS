@@ -1086,6 +1086,7 @@ CanvasRails::Application.routes.draw do
   # Local AI faculty runtime (agent-runtime/): provider sign-in, models, selection.
   scope "faculty/agents", controller: :agent_providers, defaults: { format: "json" } do
     get "providers", action: :index, as: :agent_providers
+    get "usage", action: :usage, as: :agent_usage
     post "providers/:provider/login/cancel", action: :login_cancel
     post "providers/:provider/login", action: :login
     get "providers/:provider/login/:flow_id", action: :login_status

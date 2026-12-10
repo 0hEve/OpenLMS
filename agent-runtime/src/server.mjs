@@ -3,12 +3,14 @@
 // browsers never reach it directly.
 import crypto from "node:crypto";
 import http from "node:http";
+import path from "node:path";
 
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { createCourseFeed } from "./course-feed.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { findModel } from "./models.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
+import { UsageLimits } from "./usage-limits.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
@@ -68,8 +70,9 @@ function tokenMatches(expected, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
+export function createAgentServer({ config, token, providers, settings, runs, usageLimits = null, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
+  const limits = usageLimits || new UsageLimits(path.join(config.agentsHome, "usage-limits.json"));
   const courseFeed = createCourseFeed({ webUrl: config.webUrl });
   let server;
   const getAgentsUrl = () => {
@@ -141,6 +144,59 @@ export function createAgentServer({ config, token, providers, settings, runs, me
 
   function invalidate(id) {
     statusCache.delete(id);
+  }
+
+  /** Remember a provider running out of usage, or getting it back. */
+  async function noteUsage(p, run, outcome) {
+    if (outcome?.usageLimit) {
+      let { resetsAt, message } = outcome.usageLimit;
+      if (!resetsAt && typeof p.usage === "function") resetsAt = (await p.usage().catch(() => null))?.resetsAt ?? null;
+      const limit = limits.record(p.id, { resetsAt, message });
+      outcome.usageLimit = { provider: p.id, resetsAt: limit.resetsAt, message: limit.message };
+      run.emit({ type: "usage.limit", ...outcome.usageLimit });
+      log(`[usage] ${p.id} is out of usage until ${limit.resetsAt || "an unknown time"}`);
+    } else if (outcome?.status === "completed") {
+      limits.clear(p.id);
+    }
+    return outcome;
+  }
+
+  /**
+   * Whether the faculty's provider is out of usage, and if so the other
+   * provider's enabled models when that one is signed in and has usage left.
+   */
+  async function usageOverview() {
+    const current = settings.read();
+    const provider = current.selection.provider;
+    const limit = limits.get(provider);
+    if (!limit) return { provider, limit: null, alternative: null };
+    const otherId = PROVIDER_IDS.find((id) => id !== provider);
+    return { provider, limit: { resetsAt: limit.resetsAt, message: limit.message }, alternative: await alternative(otherId, current) };
+  }
+
+  async function alternative(id, current) {
+    const p = providers[id];
+    if (!p || limits.get(id)) return null;
+    const described = await describe(p);
+    if (described.auth?.status !== "authenticated") return null;
+    const enabled = effectiveEnabledModels(current, id, described.models);
+    const models = described.models.filter((m) => enabled.includes(m.id));
+    if (!models.length) return null;
+    // Codex can say whether the account has usage left; Claude only says so when a turn hits the limit.
+    if (typeof p.usage === "function") {
+      const usage = await p.usage().catch((error) => {
+        log(`[usage] reading ${id} usage failed: ${error.message}`);
+        return null;
+      });
+      if (usage?.limited) {
+        limits.record(id, { resetsAt: usage.resetsAt });
+        return null;
+      }
+    }
+    return {
+      provider: id,
+      models: models.map(({ id: modelId, displayName, efforts, defaultEffort }) => ({ id: modelId, displayName, efforts, defaultEffort })),
+    };
   }
 
   async function startRun(body) {
@@ -244,15 +300,17 @@ export function createAgentServer({ config, token, providers, settings, runs, me
         workspace: policy.workspace,
       },
       (r) =>
-        p.runTurn(r, {
-          prompt: body.prompt,
-          model: selection.model,
-          effort: selection.effort,
-          policy,
-          mcpServer,
-          systemPrompt,
-          sessionId: resolveSession ? resolveSession() : sessionId,
-        }),
+        p
+          .runTurn(r, {
+            prompt: body.prompt,
+            model: selection.model,
+            effort: selection.effort,
+            policy,
+            mcpServer,
+            systemPrompt,
+            sessionId: resolveSession ? resolveSession() : sessionId,
+          })
+          .then((outcome) => noteUsage(p, r, outcome)),
     );
 
     if (tokenCtx) {
@@ -514,6 +572,9 @@ export function createAgentServer({ config, token, providers, settings, runs, me
       return send(res, 200, { title: null });
     }
 
+    // The banner shown while the faculty's provider is out of usage.
+    if (method === "GET" && url.pathname === "/usage") return send(res, 200, await usageOverview());
+
     if (parts[0] === "settings" && parts.length === 1) {
       if (method === "GET") return send(res, 200, settings.read());
       if (method === "PATCH" || method === "PUT") {
@@ -557,5 +618,6 @@ export function createAgentServer({ config, token, providers, settings, runs, me
   server.memoryKeeper = memoryKeeper;
   server.missedWork = missedWork;
   server.professors = professors;
+  server.usageLimits = limits;
   return server;
 }

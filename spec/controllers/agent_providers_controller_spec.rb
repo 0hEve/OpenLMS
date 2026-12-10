@@ -68,6 +68,15 @@ describe AgentProvidersController do
     end
   end
 
+  describe "GET usage" do
+    it "passes the runtime's usage limit through" do
+      usage = { "provider" => "anthropic", "limit" => { "resetsAt" => "2026-12-10T17:00:00.000Z" }, "alternative" => nil }
+      allow(runtime).to receive(:get).with("/usage", timeout: 30).and_return(usage)
+      get :usage, format: :json
+      expect(json).to eql(usage)
+    end
+  end
+
   describe "POST login" do
     it "starts a sign-in with a known method" do
       allow(runtime).to receive(:post).with("/providers/openai/login", { method: "chatgpt" }, timeout: 45)

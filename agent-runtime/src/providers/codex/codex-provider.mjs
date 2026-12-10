@@ -122,6 +122,26 @@ export function codexRunConfig({ policy, mcpServer, toolchain, network = false }
   };
 }
 
+/**
+ * When a rate-limit snapshot's used-up window resets (epoch seconds), or null.
+ * Without a full window, the latest reset of any window.
+ */
+export function codexResetsAt(snapshot) {
+  const windows = [snapshot?.primary, snapshot?.secondary].filter((w) => w && w.resetsAt);
+  const full = windows.filter((w) => w.usedPercent >= 100);
+  const pick = full.length ? full : windows;
+  return pick.length ? Math.max(...pick.map((w) => w.resetsAt)) : null;
+}
+
+/** Whether a rate-limit snapshot says ordinary usage is used up. */
+export function codexLimited(snapshot, ordinaryUsageAllowed = null) {
+  if (ordinaryUsageAllowed === false) return true;
+  if (snapshot?.rateLimitReachedType) return true;
+  return [snapshot?.primary, snapshot?.secondary].some((w) => w && w.usedPercent >= 100);
+}
+
+const isUsageLimit = (error) => error?.codexErrorInfo === "usageLimitExceeded";
+
 function textInput(text) {
   return [{ type: "text", text, text_elements: [] }];
 }
@@ -138,6 +158,7 @@ export class CodexProvider {
     this.loginFlow = null;
     this.modelCache = null;
     this.activeTurns = new Map(); // runId -> {threadId, turnId}
+    this.rateLimits = null; // the latest account/rateLimits snapshot
   }
 
   env() {
@@ -347,7 +368,28 @@ export class CodexProvider {
       if (params.error) this.loginFlow.error = params.error;
       this.modelCache = null;
     }
-    if (method === "account/updated") this.modelCache = null;
+    if (method === "account/updated") {
+      this.modelCache = null;
+      this.rateLimits = null;
+    }
+    if (method === "account/rateLimits/updated" && params?.rateLimits) {
+      // Sparse update: keep what it leaves out.
+      const next = { ...(this.rateLimits || {}) };
+      for (const [key, value] of Object.entries(params.rateLimits)) if (value !== null && value !== undefined) next[key] = value;
+      this.rateLimits = next;
+    }
+  }
+
+  /**
+   * Whether this account can run a turn now: `{limited, resetsAt}`. Signed in with an API
+   * key, Codex reports no plan limits, so it counts as available.
+   */
+  async usage() {
+    const client = await this.connection();
+    const result = await client.request("account/rateLimits/read", { excludeResetCreditDetails: true }, { timeoutMs: 15_000 });
+    if (result?.rateLimits) this.rateLimits = result.rateLimits;
+    const limited = codexLimited(result?.rateLimits, result?.ordinaryUsageAllowed ?? null);
+    return { limited, resetsAt: limited ? codexResetsAt(result?.rateLimits) : null };
   }
 
   /**
@@ -380,6 +422,7 @@ export class CodexProvider {
 
     let onNotification;
     let onExit;
+    let usageError = null;
     const done = new Promise((resolve) => {
       onNotification = (method, params) => {
         if (params.threadId !== threadId) return;
@@ -403,12 +446,16 @@ export class CodexProvider {
             break;
           case "error":
             run.emit({ type: "error", message: params.error?.message || "Codex error", willRetry: Boolean(params.willRetry) });
+            if (isUsageLimit(params.error) && !params.willRetry) usageError = params.error;
             break;
           case "turn/completed": {
             const turn = params.turn || {};
+            const status = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "cancelled" : "failed";
+            const limit = status === "failed" && (isUsageLimit(turn.error) ? turn.error : usageError);
             resolve({
-              status: turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "cancelled" : "failed",
+              status,
               error: turn.error?.message || null,
+              ...(limit ? { usageLimit: { resetsAt: codexResetsAt(this.rateLimits), message: limit.message || null } } : {}),
             });
             break;
           }

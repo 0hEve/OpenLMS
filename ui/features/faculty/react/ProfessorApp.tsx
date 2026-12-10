@@ -22,6 +22,7 @@ import {View} from '@instructure/ui-view'
 import {type ChatAgent, OfficeHours} from './officeHours/OfficeHours'
 import type {OfficeHoursState} from './officeHours/types'
 import {useOfficeHours} from './officeHours/useOfficeHours'
+import {UsageLimitBanner} from './UsageLimitBanner'
 
 const I18n = createI18nScope('faculty')
 
@@ -60,6 +61,7 @@ export function ProfessorApp({env}: {env: ProfessorChatEnv}) {
 
   return (
     <View as="div" padding="small 0" data-testid="professor-chat">
+      <UsageLimitBanner />
       <ProfessorThread
         key={view.thread ?? 'new'}
         {...view}

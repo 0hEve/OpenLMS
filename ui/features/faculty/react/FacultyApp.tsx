@@ -21,6 +21,7 @@ import {useProvidersOverview} from '@canvas/ai-providers'
 import {View} from '@instructure/ui-view'
 import {ModelPicker} from './ModelPicker'
 import {OfficeHours} from './officeHours/OfficeHours'
+import {UsageLimitBanner} from './UsageLimitBanner'
 import type {OfficeHoursState} from './officeHours/types'
 import {useOfficeHours} from './officeHours/useOfficeHours'
 
@@ -35,6 +36,7 @@ export function FacultyApp() {
       <View as="div" margin="0 0 small">
         <ModelPicker state={state} />
       </View>
+      <UsageLimitBanner onSwitched={state.applySettings} />
       <OfficeHoursThread key={view.thread ?? 'new'} {...view} onThread={setView} />
     </View>
   )

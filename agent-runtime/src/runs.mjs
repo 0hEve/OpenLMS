@@ -28,6 +28,8 @@ export class Run extends EventEmitter {
     this.sessionId = null;
     this.error = null;
     this.result = null;
+    // {provider, resetsAt, message} when the turn stopped because the provider ran out of usage.
+    this.usageLimit = null;
     this.createdAt = new Date().toISOString();
     this.startedAt = null;
     this.finishedAt = null;
@@ -74,6 +76,7 @@ export class Run extends EventEmitter {
       sessionId: this.sessionId,
       error: this.error,
       result: this.result,
+      usageLimit: this.usageLimit,
       createdAt: this.createdAt,
       startedAt: this.startedAt,
       finishedAt: this.finishedAt,
@@ -238,6 +241,7 @@ export class RunRegistry {
     run.status = outcome.status || "failed";
     run.error = outcome.error || null;
     run.result = outcome.result ?? (run.text || null);
+    run.usageLimit = outcome.usageLimit || null;
     if (outcome.sessionId) run.sessionId = outcome.sessionId;
     run.finishedAt = new Date().toISOString();
     run.emit({ type: "completed", status: run.status, error: run.error, sessionId: run.sessionId });

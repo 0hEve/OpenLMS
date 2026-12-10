@@ -43,6 +43,21 @@ export const FALLBACK_CLAUDE_MODELS = [
   { id: "claude-haiku-5-5", displayName: "Haiku 5.5", description: "Quick grading and small edits", efforts: ["low", "medium", "high"], defaultEffort: "low", isDefault: false },
 ];
 
+// What Claude Code says when a plan's usage is used up (the SDK's
+// USAGE_LIMIT_ERROR_PREFIXES, used when an SDK build does not export them).
+const USAGE_LIMIT_PREFIXES = ["You've hit your", "You've reached your", "You're out of usage credits", "You're out of extra usage"];
+
+/**
+ * The usage limit a failed turn ran into, or null when it failed for another
+ * reason. `rateLimit` is the turn's last rate_limit_event; `text` its error.
+ */
+export function claudeUsageLimit({ rateLimit, text, prefixes = USAGE_LIMIT_PREFIXES }) {
+  const message = typeof text === "string" ? text.trim() : "";
+  const rejected = rateLimit?.status === "rejected";
+  if (!rejected && !prefixes.some((prefix) => message.startsWith(prefix))) return null;
+  return { resetsAt: rateLimit?.resetsAt ?? null, message: message || null };
+}
+
 const FILE_TOOLS = {
   Read: { key: "file_path", access: "read" },
   Write: { key: "file_path", access: "write" },
@@ -380,6 +395,7 @@ export class ClaudeProvider {
     let resultSessionId = sessionId || null;
     let outcome = { status: "failed", error: "Claude ended without a result" };
     const toolNames = new Map();
+    let rateLimit = null;
     try {
       for await (const message of q) {
         switch (message.type) {
@@ -419,6 +435,9 @@ export class ClaudeProvider {
               }
             }
             break;
+          case "rate_limit_event":
+            rateLimit = message.rate_limit_info || null;
+            break;
           case "result":
             run.emit({ type: "usage", usage: message.usage, costUsd: message.total_cost_usd ?? null, durationMs: message.duration_ms });
             outcome =
@@ -436,6 +455,11 @@ export class ClaudeProvider {
       this.activeQueries.delete(run.id);
     }
     if (run.cancelRequested && outcome.status !== "completed") outcome = { status: "cancelled", error: null };
+    if (outcome.status === "failed") {
+      const { USAGE_LIMIT_ERROR_PREFIXES: prefixes } = await this.loadSdk();
+      const usageLimit = claudeUsageLimit({ rateLimit, text: outcome.error, ...(Array.isArray(prefixes) ? { prefixes } : {}) });
+      if (usageLimit) outcome.usageLimit = usageLimit;
+    }
     return { sessionId: resultSessionId, ...outcome };
   }
 

@@ -74,6 +74,24 @@ export type ProvidersOverview = {
   settings: AgentSettings
 }
 
+/** The faculty's provider ran out of usage (a plan's 5-hour or weekly limit). */
+export type UsageLimit = {
+  resetsAt: string | null
+  message: string | null
+}
+
+/** The other provider, signed in and with usage left, and the models enabled for it. */
+export type UsageAlternative = {
+  provider: ProviderId
+  models: Pick<ProviderModel, 'id' | 'displayName' | 'efforts' | 'defaultEffort'>[]
+}
+
+export type UsageOverview = {
+  provider: ProviderId
+  limit: UsageLimit | null
+  alternative: UsageAlternative | null
+}
+
 export type LoginMethod = 'chatgpt' | 'deviceCode' | 'apiKey' | 'claudeai' | 'console'
 
 export type LoginFlow = {
