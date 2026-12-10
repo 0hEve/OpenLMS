@@ -28,16 +28,24 @@ const UNSUPPORTED_HOME_MARKUP = [
   [/\son[a-z]+\s*=/i, "event handlers such as onclick"],
 ];
 
+// CSS property names used in style="..." attributes, and element names, so a
+// published page can be compared with what Canvas kept.
+const styleProperties = (html) =>
+  new Set([...String(html).matchAll(/style\s*=\s*"([^"]*)"/gi)].flatMap((m) => m[1].split(";").map((d) => d.split(":")[0].trim().toLowerCase()).filter(Boolean)));
+const elementNames = (html) => new Set([...String(html).matchAll(/<([a-z][a-z0-9]*)[\s>/]/gi)].map((m) => m[1].toLowerCase()));
+const lost = (sent, kept) => [...sent].filter((name) => !kept.has(name)).sort();
+
 export function createPageTools(client) {
   return [
     {
       name: "set_course_home",
       description: [
-        "Design the course's home page: the first thing the learner sees when they open the course.",
+        "Design the course's home page: the first thing the learner sees when they open the course. Read the course-home-design playbook first.",
         "Publishes the HTML as the course front page (replacing the current one) and makes it the course home.",
         "Lay it out like a real class page, your way: a welcome, this week's plan, a calendar grid, unit cards, progress, links to what to do next.",
         "Canvas keeps HTML with inline style=\"...\" (including display:flex and display:grid, gap, padding, border, border-radius, background-color, color, width, font-size), tables, headings, lists, links, <img>, <figure>, <details>, <iframe> and LaTeX \\( ... \\).",
         "It strips <style>, <link>, <script>, inline <svg>, forms and event handlers, so this tool refuses them.",
+        "It also drops some CSS properties, such as font-weight, box-shadow, opacity, letter-spacing and text-transform (use <strong> for bold). The result lists every property and element Canvas dropped, so you can fix the page and publish again.",
         "For drawings and diagrams, build a PNG or SVG (TikZ, matplotlib), upload it with upload_file and show it with <img>.",
         "Link to course items with their html_url. Set text color wherever you set a background color, so the page reads in light and dark mode.",
         "The page does not update itself: when the schedule moves on, call this again.",
@@ -61,7 +69,15 @@ export function createPageTools(client) {
           wiki_page: { title: args.title || "Home", body: html, published: true, editing_roles: "teachers" },
         });
         const course = await client.put(`/courses/${courseId}`, { course: { default_view: "wiki" } });
-        return omitUndefined({ page: summarizePage({ ...page, body: undefined }), default_view: course.default_view });
+        const dropped = {
+          css_properties: lost(styleProperties(html), styleProperties(page.body)),
+          elements: lost(elementNames(html), elementNames(page.body)),
+        };
+        return omitUndefined({
+          page: summarizePage({ ...page, body: undefined }),
+          default_view: course.default_view,
+          ...(dropped.css_properties.length || dropped.elements.length ? { dropped_by_canvas: dropped } : {}),
+        });
       },
     },
 

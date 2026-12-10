@@ -900,7 +900,14 @@ for (const [outcome, event] of [["dropped", "delete"], ["completed", "conclude"]
 
 test("set_course_home publishes a designed front page as the course home, and refuses markup Canvas would strip", async () => {
   const mock = await startMockCanvas({
-    "PUT /api/v1/courses/10/front_page": ({ body }) => ({ url: "home", title: body.wiki_page.title, body: body.wiki_page.body, front_page: true, published: true }),
+    // Like Canvas's sanitizer: drops font-weight and <svg>.
+    "PUT /api/v1/courses/10/front_page": ({ body }) => ({
+      url: "home",
+      title: body.wiki_page.title,
+      body: body.wiki_page.body.replace(/font-weight:[^;"]*;?/g, "").replace(/<svg[\s\S]*?<\/svg>/g, ""),
+      front_page: true,
+      published: true,
+    }),
     "PUT /api/v1/courses/10": ({ body }) => ({ id: 10, default_view: body.course.default_view }),
   });
   try {
@@ -916,13 +923,17 @@ test("set_course_home publishes a designed front page as the course home, and re
     assert.deepEqual([out.page.url, out.page.title, out.page.body, out.default_view], ["home", "Home", undefined, "wiki"]);
     assert.deepEqual(mock.requests[0].body, { wiki_page: { title: "Home", body: html, published: true, editing_roles: "teachers" } });
     assert.deepEqual(mock.requests[1].body, { course: { default_view: "wiki" } });
+    assert.equal(out.dropped_by_canvas, undefined, "nothing dropped, nothing reported");
+
+    const bold = await call({ course_id: 10, html: '<p style="color:#123;font-weight:700">Week 1</p>' });
+    assert.deepEqual(JSON.parse(bold.result.content[0].text).dropped_by_canvas, { css_properties: ["font-weight"], elements: [] });
 
     for (const bad of ["<style>.a{}</style><p>x</p>", '<svg viewBox="0 0 1 1"></svg>', "<script>1</script>", '<a href="#" onclick="x()">go</a>']) {
       const refused = await call({ course_id: 10, html: bad });
       assert.equal(refused.result.isError, true, bad);
       assert.match(refused.result.content[0].text, /Canvas strips this markup/);
     }
-    assert.equal(mock.requests.length, 2, "refused pages never reach Canvas");
+    assert.equal(mock.requests.length, 4, "refused pages never reach Canvas");
     assert.equal((await call({ course_id: 99, html })).result.isError, true, "only its own course");
 
     const dean = new MCPServer({ name: "openlms", version: "0.1.0", role: "dean" });
