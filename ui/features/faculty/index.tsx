@@ -19,8 +19,14 @@
 import ready from '@instructure/ready'
 import {render} from '@canvas/react'
 import {FacultyApp} from './react/FacultyApp'
+import {ProfessorApp, type ProfessorChatEnv} from './react/ProfessorApp'
+
+declare const ENV: {PROFESSOR_CHAT?: ProfessorChatEnv}
 
 ready(() => {
   const container = document.getElementById('faculty')
   if (container) render(<FacultyApp />, container)
+  // A course's Professor tab (ProfessorChatController) uses the same chat.
+  const professor = document.getElementById('professor-chat')
+  if (professor && ENV.PROFESSOR_CHAT) render(<ProfessorApp env={ENV.PROFESSOR_CHAT} />, professor)
 })

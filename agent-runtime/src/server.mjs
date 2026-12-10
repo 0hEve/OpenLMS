@@ -13,13 +13,16 @@ import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
 import { createProfessors, ProfessorError } from "./faculty/professors.mjs";
-import { CoordinationError } from "./faculty/assignments.mjs";
+import { CoordinationError, turnsOf } from "./faculty/assignments.mjs";
 import { reportEnvelope } from "./faculty/envelope.mjs";
 import { OpenLMSClient } from "../../mcp/src/client.mjs";
 
 const MAX_BODY = 256 * 1024;
 const TITLE_PROMPT =
   "You write titles for a learner's chats with their study Dean. Never answer the message. Reply with only a 3 to 8 word title, under 40 characters, naming its subject: no quotes or trailing punctuation.";
+// A Dean thread in a professor's chat is named after the learner's request that led to it.
+const RELAY_TITLE_PROMPT =
+  "You write titles for threads in which a learner's study Dean passes the learner's request on to one course professor. Never answer or act on it. From the learner's words, name what they want from this professor: reply with only a 3 to 8 word title, under 40 characters, with no quotes or trailing punctuation.";
 const STATUS_TTL_MS = 30_000;
 
 class HttpError extends Error {
@@ -396,10 +399,13 @@ export function createAgentServer({ config, token, providers, settings, runs, me
             if (!isAdminToken) throw new HttpError(403, "admin token required");
             const rootLane = url.searchParams.get("root") || null;
             const requesterBot = url.searchParams.get("requester") || null;
+            const bot = url.searchParams.get("bot") || null;
             const unreported = url.searchParams.get("unreported") === "1";
             const activeOnly = url.searchParams.get("active") === "1";
-            const items = network.ledger.list({ rootLane, requesterBot, unreported, activeOnly }).map((r) => ({
+            const items = network.ledger.list({ rootLane, requesterBot, bot, unreported, activeOnly }).map((r) => ({
               ...network.ledger.publicView(r),
+              // The whole exchange, for the professor's chat (requested by bot only: it can be long).
+              ...(bot ? { turns: turnsOf(r) } : {}),
               envelope: reportEnvelope({
                 from: `${r.botLabel} (bot)`,
                 assignmentId: r.id,
@@ -480,13 +486,26 @@ export function createAgentServer({ config, token, providers, settings, runs, me
       }
     }
 
-    // A short title for an office-hours thread: GPT Luna, else Claude Haiku, at low effort.
+    // A short title for an office-hours thread: GPT Luna, else Claude Haiku, at low effort. With
+    // `professor`, `text` is the learner's request the Dean relayed to that professor as `relayed`.
     if (parts[0] === "titles" && method === "POST" && parts.length === 1) {
-      const { text } = await readJson(req);
+      const { text, professor, relayed } = await readJson(req);
       if (typeof text !== "string" || !text.trim()) throw new HttpError(422, "text is required");
+      const relay = typeof professor === "string" && professor.trim() ? professor.trim().slice(0, 200) : null;
+      const system = relay ? RELAY_TITLE_PROMPT : TITLE_PROMPT;
+      const prompt = relay
+        ? [
+            "Title this thread. Do not answer it.",
+            `<learner_request>\n${text.slice(0, 4000)}\n</learner_request>`,
+            `<professor>${relay}</professor>`,
+            typeof relayed === "string" && relayed.trim() && `<dean_to_professor>\n${relayed.slice(0, 2000)}\n</dean_to_professor>`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : `Title this message. Do not answer it.\n<message>\n${text.slice(0, 4000)}\n</message>`;
       for (const [id, model] of [["openai", "gpt-6-luna"], ["anthropic", "claude-haiku-5-5"]]) {
         try {
-          const title = await providers[id].generateText({ system: TITLE_PROMPT, prompt: `Title this message. Do not answer it.\n<message>\n${text.slice(0, 4000)}\n</message>`, model, effort: "low" });
+          const title = await providers[id].generateText({ system, prompt, model, effort: "low" });
           if (title.trim()) return send(res, 200, { title: title.trim().split("\n")[0].replace(/^["'*\s]+|["'*.\s]+$/g, "").slice(0, 60) });
         } catch (error) {
           log(`[titles] ${model}: ${error.message}`);

@@ -206,4 +206,11 @@ test("titles come from Luna, else Haiku, else none", async () => {
   assert.deepEqual(await title({ text: "Should I learn Python?" }), { title: "gpt-6-luna wins" });
   providers.openai.generateText = providers.anthropic.generateText = async () => { throw new Error("down"); };
   assert.deepEqual(await title({ text: "hi" }), { title: null });
+
+  let seen = null;
+  providers.openai.generateText = async (args) => { seen = args; return "Slower Mohr's circle"; };
+  const relayed = { text: "Slow 1.050 down and get 18.06 to add practice", professor: "CEE 1.050 Professor", relayed: "The learner wants a slower pace on Mohr's circle." };
+  assert.deepEqual(await title(relayed), { title: "Slower Mohr's circle" });
+  assert.match(seen.system, /passes the learner's request on to one course professor/);
+  assert.match(seen.prompt, /<learner_request>\nSlow 1\.050 down and get 18\.06 to add practice\n<\/learner_request>\n<professor>CEE 1\.050 Professor<\/professor>\n<dean_to_professor>\nThe learner wants/);
 });

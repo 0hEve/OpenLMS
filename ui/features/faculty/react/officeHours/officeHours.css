@@ -11,6 +11,10 @@
   align-items: start;
 }
 
+.oh-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 @media (max-width: 960px) {
   .oh-grid {
     grid-template-columns: 1fr;
@@ -93,6 +97,9 @@
   align-items: center;
   justify-content: center;
   margin-top: 0.15rem;
+}
+.oh-avatar.is-professor {
+  background: #0b6e4f;
 }
 
 .oh-msg-body,

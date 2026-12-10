@@ -20,7 +20,13 @@ import {useScope as createI18nScope} from '@canvas/i18n'
 import {Link} from '@instructure/ui-link'
 import {Pill} from '@instructure/ui-pill'
 import {Text} from '@instructure/ui-text'
-import {DAY_KEYS, type FacultyRoster, type PathCourse, type Plan} from './types'
+import {
+  DAY_KEYS,
+  type FacultyAssignment,
+  type FacultyRoster,
+  type PathCourse,
+  type Plan,
+} from './types'
 import {dayLabel, formatHours, StatusPill} from './Widgets'
 
 const I18n = createI18nScope('faculty')
@@ -42,6 +48,24 @@ function CourseBadge({course}: {course: PathCourse}) {
     return <Pill color="success">{I18n.t('Ready')}</Pill>
   }
   return <StatusPill status={course.status} />
+}
+
+/** Work in flight; the Dean's own instructions open as threads in the professor's chat. */
+function AssignmentLine({assignment: a}: {assignment: FacultyAssignment}) {
+  const text = (
+    <Text size="x-small" color="secondary">
+      {a.mode === 'work'
+        ? I18n.t('%{who} is working on an assignment…', {who: a.bot_label})
+        : I18n.t('Consulting %{who}…', {who: a.bot_label})}
+    </Text>
+  )
+  const course = a.requester === 'dean' ? /^course-(\d+)$/.exec(a.bot)?.[1] : undefined
+  if (!course) return text
+  return (
+    <Link href={`/courses/${course}/professor?thread=${a.id}`} isWithinText={false}>
+      {text}
+    </Link>
+  )
 }
 
 /**
@@ -193,7 +217,8 @@ export function PlanPanel({plan, faculty}: {plan: Plan; faculty?: FacultyRoster}
                 <ul className="oh-dept-list">
                   {dept.courses.map(c => (
                     <li key={c.bot}>
-                      <Link href={`/courses/${c.course_id}`}>
+                      {/* Opens the professor's thread with the Dean in flight, else its main chat. */}
+                      <Link href={`/courses/${c.course_id}/professor?thread=dean`}>
                         {c.code} {I18n.t('Professor')}
                       </Link>
                       {c.state !== 'idle' && (
@@ -216,11 +241,7 @@ export function PlanPanel({plan, faculty}: {plan: Plan; faculty?: FacultyRoster}
           <ul className="oh-assignments" data-testid="active-assignments">
             {activeAssignments.map(a => (
               <li key={a.id}>
-                <Text size="x-small" color="secondary">
-                  {a.mode === 'work'
-                    ? I18n.t('%{who} is working on an assignment…', {who: a.bot_label})
-                    : I18n.t('Consulting %{who}…', {who: a.bot_label})}
-                </Text>
+                <AssignmentLine assignment={a} />
               </li>
             ))}
           </ul>

@@ -91,7 +91,7 @@ export type Attachment = {
 
 export type Message = {
   id: string
-  role: 'learner' | 'dean' | 'system'
+  role: 'learner' | 'dean' | 'professor' | 'system'
   text: string
   at: string
   kind?: 'compaction'
@@ -149,12 +149,15 @@ export type FacultyAssignment = {
   id: string
   bot: string
   bot_label: string
+  requester?: string
   mode: 'consult' | 'work'
-  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  status: 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled'
   summary: string | null
   error: string | null
   reported: boolean
   created_at: string
+  run_id?: string | null
+  updated_at?: string
   finished_at: string | null
 }
 
@@ -181,11 +184,23 @@ export type RunInfo = {
   finished_at?: string
 }
 
+export type ChatThread = {
+  id: string
+  title: string
+  naming?: boolean
+  /** A thread in which the Dean instructs or consults a course professor */
+  kind?: 'dean'
+  status?: FacultyAssignment['status']
+}
+
 export type OfficeHoursState = {
   thread_id?: string
-  threads?: {id: string; title: string; naming?: boolean}[]
+  threads?: ChatThread[]
+  /** Only the Dean writes in this thread; the learner reads it. */
+  read_only?: boolean
   messages: Message[]
-  plan: Plan
+  /** Office hours only: the learning plan beside the chat */
+  plan?: Plan
   faculty?: FacultyRoster
   compaction?: {count: number; at: string | null}
   run: RunInfo | null

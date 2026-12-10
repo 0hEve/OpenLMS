@@ -719,7 +719,8 @@ test("a professor and the Dean talk back and forth on one instruction; only the 
         seen.answers = await call("/faculty/coordinate", { bot: "course-701", mode: "work", message: "ok", answers: "as_x" });
         seen.ask = await call("/faculty/ask-dean", { message: "MIT or CEE? The learner's notes say CEE." });
       }
-      return { status: "completed", events: [{ type: "message", text: `turn ${prompts.length}` }] };
+      run.emit({ type: "message", text: `turn ${prompts.length}` });
+      return { status: "completed" };
     }),
     openai: fakeProvider("openai", async () => ({ status: "completed" })),
   };
@@ -769,6 +770,24 @@ test("a professor and the Dean talk back and forth on one instruction; only the 
     const over = await post("/faculty/coordinate", { bot: "course-701", mode: "work", message: "Round 6", answers: id });
     assert.equal(over.status, 429);
     assert.match((await over.json()).error, /Settle it with the learner/);
+
+    // The whole exchange reads as one thread in the professor's chat.
+    const [thread] = (await (await fetch(`${base}/faculty/assignments?bot=course-701&requester=dean`, { headers })).json()).assignments;
+    assert.equal(thread.id, id);
+    assert.ok(thread.updated_at);
+    assert.deepEqual(
+      thread.turns.slice(0, 5).map((t) => [t.from, t.text]),
+      [
+        ["requester", "Rename the course to MIT 1.050"],
+        ["bot", "MIT or CEE? The learner's notes say CEE."],
+        ["requester", "MIT: the learner asked for it."],
+        ["bot", "turn 2"],
+        ["requester", "Round 2"],
+      ],
+    );
+    assert.equal(thread.turns.length, 12);
+    // Other listings stay small.
+    assert.equal((await unreported())[0]?.turns, undefined);
   } finally {
     await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
@@ -795,6 +814,56 @@ test("an instruction waiting on the Dean survives a runtime restart", () => {
     assert.equal(reloaded.get(other.id).status, "failed");
     assert.throws(() => reloaded.reply(assignment.id, { role: "course", botId: "course-9" }, "no"), CoordinationError);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the learner's chat with a professor keeps its own session, apart from the course's", async () => {
+  const { dir, config } = makeTempConfig();
+  const seen = [];
+  const providers = {
+    anthropic: fakeProvider("anthropic", async (run, opts) => {
+      seen.push({ lane: run.lane, label: run.label, sessionId: opts.sessionId });
+      return { status: "completed", sessionId: `sess_${seen.length}` };
+    }),
+    openai: fakeProvider("openai", async () => ({ status: "completed" })),
+  };
+  const runs = new RunRegistry({ runsDir: config.runsDir });
+  const adminToken = "c".repeat(64);
+  const server = createAgentServer({ config, token: adminToken, providers, settings: new SettingsStore(config.settingsFile), runs });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const headers = { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" };
+  const post = (p, body) => fetch(`${base}${p}`, { method: "POST", headers, body: JSON.stringify(body) });
+  const finished = async (id) => {
+    for (let i = 0; i < 80; i += 1) {
+      const run = await (await fetch(`${base}/runs/${id}`, { headers })).json();
+      if (run.finishedAt) return run;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    throw new Error("run never finished");
+  };
+  const sessions = () => JSON.parse(fs.readFileSync(path.join(config.facultyRoot, "state", "702.json"), "utf8")).sessions || {};
+
+  try {
+    await post("/faculty/courses", { course_id: 702, code: "CEE 1.050", title: "Engineering Mechanics I" });
+    // A course turn saves the course's working session.
+    const work = await (await post("/runs", { agent: { kind: "course", courseId: "702", mode: "work" }, prompt: "Build week 1" })).json();
+    await finished(work.id);
+    assert.equal(sessions().anthropic, "sess_1");
+
+    // A chat turn neither resumes nor replaces it; OpenLMS passes the thread's own session.
+    const chat = await (await post("/runs", { agent: { kind: "course", courseId: "702", mode: "work", chat: true }, prompt: "Why is stress a tensor?" })).json();
+    assert.equal(chat.lane, "course-702:chat");
+    assert.equal(chat.label, "CEE 1.050 Professor (chat)");
+    await finished(chat.id);
+    const again = await (await post("/runs", { agent: { kind: "course", courseId: "702", mode: "work", chat: true }, prompt: "And strain?", sessionId: "sess_2", lane: "course-702:chat:th_0123456789ab" })).json();
+    await finished(again.id);
+    assert.deepEqual(seen.map((s) => s.sessionId), [null, null, "sess_2"]);
+    assert.equal(seen[2].lane, "course-702:chat:th_0123456789ab");
+    assert.equal(sessions().anthropic, "sess_1");
+  } finally {
+    await new Promise((r) => server.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
