@@ -175,6 +175,31 @@ describe('OfficeHours', () => {
     ).toBeTruthy()
   })
 
+  it('offers Try again after a failed turn, but not after one a usage limit paused', () => {
+    const messages = [
+      {id: 'm1', role: 'learner' as const, text: 'Plan my week', at: '2026-12-10T20:00:00Z'},
+      {
+        id: 'm2',
+        role: 'system' as const,
+        text: 'Paused: Anthropic usage limit reached.',
+        at: '2026-12-10T20:00:01Z',
+      },
+    ]
+    const failed: OfficeHoursState = {messages, run: null, updated_at: null}
+    const {unmount} = render(<OfficeHours hook={makeHook(failed)} />)
+    expect(screen.getByText('Try again')).toBeInTheDocument()
+    unmount()
+    render(
+      <OfficeHours
+        hook={makeHook({
+          ...failed,
+          interrupted: {provider: 'anthropic', at: '2026-12-10T20:00:01Z'},
+        })}
+      />,
+    )
+    expect(screen.queryByText('Try again')).toBeNull()
+  })
+
   it('prefers server-provided faculty activity labels', () => {
     expect(
       activityLabel([

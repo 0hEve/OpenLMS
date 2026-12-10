@@ -249,7 +249,9 @@ export function OfficeHours({
   const messages = state?.messages ?? []
   const live = state?.activity?.filter(a => a.type === 'message' && a.text).at(-1)?.text
   const lastLearner = [...messages].reverse().find(m => m.role !== 'system')?.role === 'learner'
-  const failed = !busy && !readOnly && lastLearner && messages.at(-1)?.role === 'system'
+  // A turn a usage limit paused carries on by itself: no Try again.
+  const failed =
+    !busy && !readOnly && lastLearner && messages.at(-1)?.role === 'system' && !state?.interrupted
 
   useLayoutEffect(() => {
     const el = log.current

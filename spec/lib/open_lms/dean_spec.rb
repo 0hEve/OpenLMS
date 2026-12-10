@@ -205,4 +205,47 @@ RSpec.describe OpenLms::Dean do
     refused = store.read["messages"].last["attachments"].find { |a| a["path"] == secret }
     expect(refused["refused"]).to include("too broad")
   end
+  describe "when a usage limit cuts the Dean off" do
+    let(:limit) { { "provider" => "anthropic", "resetsAt" => "2026-12-11T01:00:00.000Z" } }
+
+    def cut_off(rt, dean, text)
+      state = dean.submit(text:)
+      id = state["run"]["id"]
+      rt.get("/runs/#{id}").merge!("status" => "failed", "error" => "You've hit your limit", "usageLimit" => limit, "sessionId" => "sess_1")
+      dean.sync
+    end
+
+    it "says it paused, not that it failed, and carries on the learner's turn when usage is back" do
+      rt = build_runtime
+      dean = described_class.new(store:, runtime: rt)
+      cut_off(rt, dean, "Plan my week")
+
+      paused = store.read["messages"].last
+      expect(paused["text"]).to eq("Paused: Anthropic usage limit reached. The Dean carries on when usage is back.")
+      expect(paused["error"]).to be_nil
+      expect(store.read["interrupted"]).to include("provider" => "anthropic")
+
+      expect(dean.resume).to be true
+      resumed = rt.calls.select { |c| c[1] == "/runs" }.last[2]
+      expect(resumed[:prompt]).to start_with(OpenLms::Resumption::INTERRUPTED_NOTE)
+      expect(resumed[:prompt]).to include("The learner says:\nPlan my week")
+      expect(resumed[:sessionId]).to eq("sess_1")
+      expect(store.read["interrupted"]).to be_nil
+      expect(dean.resume).to be false
+    end
+
+    it "does not carry on a turn the learner already retried" do
+      rt = build_runtime
+      dean = described_class.new(store:, runtime: rt)
+      cut_off(rt, dean, "Plan my week")
+      dean.retry
+      expect(store.read["interrupted"]).to be_nil
+    end
+
+    it "leaves threads nothing cut off alone" do
+      rt = build_runtime
+      expect(described_class.new(store:, runtime: rt).resume).to be false
+      expect(rt.calls.none? { |c| c[1] == "/runs" }).to be true
+    end
+  end
 end

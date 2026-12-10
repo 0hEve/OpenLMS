@@ -204,6 +204,8 @@ export type OfficeHoursState = {
   faculty?: FacultyRoster
   compaction?: {count: number; at: string | null}
   run: RunInfo | null
+  /** A usage limit cut the learner's last turn off; it carries on by itself once usage is back. */
+  interrupted?: {provider: string; at: string} | null
   activity?: Activity[]
   updated_at: string | null
 }

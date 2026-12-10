@@ -11,6 +11,7 @@ import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { findModel } from "./models.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
 import { UsageLimits } from "./usage-limits.mjs";
+import { Resumer } from "./resumer.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
@@ -72,7 +73,11 @@ function tokenMatches(expected, header) {
 
 export function createAgentServer({ config, token, providers, settings, runs, usageLimits = null, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
+  // Canvas as the AI professor (tokens/professor.token), like the faculty's MCP server.
+  const canvasClient = canvas || new OpenLMSClient({ baseUrl: config.webUrl, openlmsHome: config.openlmsHome });
   const limits = usageLimits || new UsageLimits(path.join(config.agentsHome, "usage-limits.json"));
+  const resumer = new Resumer({ limits, settings, log });
+  const whenUsageBack = (key, resume) => resumer.whenUsageBack(key, resume);
   const courseFeed = createCourseFeed({ webUrl: config.webUrl });
   let server;
   const getAgentsUrl = () => {
@@ -86,14 +91,14 @@ export function createAgentServer({ config, token, providers, settings, runs, us
     startRunCallback: (body) => startRun(body),
     getAgentsUrl,
     continueBuild: (courseId) => professors.continueBuild(courseId),
+    whenUsageBack,
     log,
   });
-  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log, ...professorOptions });
+  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), whenUsageBack, log, ...professorOptions });
   const dreamHour = () => settings.read().dreaming.hour;
   const missedWork = createMissedWorkCheck({
     professors,
-    // Canvas as the AI professor (tokens/professor.token), like the faculty's MCP server.
-    canvas: canvas || new OpenLMSClient({ baseUrl: config.webUrl, openlmsHome: config.openlmsHome }),
+    canvas: canvasClient,
     dreamHour,
     log,
   });
@@ -155,10 +160,26 @@ export function createAgentServer({ config, token, providers, settings, runs, us
       outcome.usageLimit = { provider: p.id, resetsAt: limit.resetsAt, message: limit.message };
       run.emit({ type: "usage.limit", ...outcome.usageLimit });
       log(`[usage] ${p.id} is out of usage until ${limit.resetsAt || "an unknown time"}`);
+      // The learner's chats (office hours, a Professor tab) keep their turns in OpenLMS, which resumes them.
+      if (isChatLane(run.lane)) whenUsageBack("chats", resumeChats);
     } else if (outcome?.status === "completed") {
       limits.clear(p.id);
+      resumer.check();
     }
     return outcome;
+  }
+
+  const isChatLane = (lane) => typeof lane === "string" && (lane === "office-hours" || lane.startsWith("office-hours:") || /^course-\d+:chat(:|$)/.test(lane));
+
+  /** Ask OpenLMS to resume the chat turns a usage limit cut off. Retries a few times while it is down. */
+  async function resumeChats(attempt = 1) {
+    try {
+      const { resumed = [] } = (await canvasClient.post("/api/v1/openlms/faculty/resume", {})) || {};
+      if (resumed.length) log(`[resume] OpenLMS resumed ${resumed.length} chat turn(s): ${resumed.join(", ")}`);
+    } catch (error) {
+      log(`[resume] OpenLMS could not resume chats (${error.message})`);
+      if (attempt < 5) setTimeout(() => resumeChats(attempt + 1), attempt * 60_000).unref?.();
+    }
   }
 
   /**
@@ -579,7 +600,10 @@ export function createAgentServer({ config, token, providers, settings, runs, us
       if (method === "GET") return send(res, 200, settings.read());
       if (method === "PATCH" || method === "PUT") {
         const body = await readJson(req);
-        return send(res, 200, settings.update(body));
+        const saved = settings.update(body);
+        // A switch to a provider with usage resumes interrupted work now.
+        if (body.selection) resumer.check();
+        return send(res, 200, saved);
       }
     }
 
@@ -619,5 +643,11 @@ export function createAgentServer({ config, token, providers, settings, runs, us
   server.missedWork = missedWork;
   server.professors = professors;
   server.usageLimits = limits;
+  server.resumer = resumer;
+  /** At startup: work a usage limit paused before the last quit. */
+  server.resumeInterrupted = () => {
+    network.resumePaused();
+    whenUsageBack("chats", resumeChats);
+  };
   return server;
 }

@@ -23,6 +23,8 @@ import type {Attachment, OfficeHoursState, WidgetResponse} from './types'
 const OFFICE_HOURS = '/faculty/office_hours'
 const ACTIVE_POLL_MS = 1200
 const BACKGROUND_POLL_MS = 5000
+// A turn a usage limit paused starts again on its own, maybe hours later.
+const PAUSED_POLL_MS = 30_000
 
 export class OfficeHoursError extends Error {
   status: number
@@ -128,18 +130,24 @@ export function useOfficeHours(
   const thinking = isThinking(state)
   const background = hasActiveAssignments(state)
   const naming = state?.threads?.some(t => t.naming)
+  const paused = Boolean(state?.interrupted)
 
   useEffect(() => {
-    if (!thread || (!thinking && !background && !naming)) return undefined
+    if (!thread || (!thinking && !background && !naming && !paused)) return undefined
+    const every = thinking
+      ? ACTIVE_POLL_MS
+      : background || naming
+        ? BACKGROUND_POLL_MS
+        : PAUSED_POLL_MS
     const timer = setTimeout(
       async () => {
         const ok = await run(() => call(q))
         setMisses(m => (ok ? 0 : m + 1))
       },
-      (thinking ? ACTIVE_POLL_MS : BACKGROUND_POLL_MS) * Math.min(2 ** misses, 8),
+      every * Math.min(2 ** misses, 8),
     )
     return () => clearTimeout(timer)
-  }, [state, thinking, background, naming, misses, run, call, q, thread])
+  }, [state, thinking, background, naming, paused, misses, run, call, q, thread])
 
   const act = useCallback(
     async (action: () => Promise<OfficeHoursState>) => {
