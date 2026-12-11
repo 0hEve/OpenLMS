@@ -68,7 +68,11 @@ describe('UsageLimitBanner', () => {
     expect(banner).toHaveTextContent('Anthropic usage limit reached.')
     expect(banner).toHaveTextContent(resetLabel(RESETS))
 
+    // The models open inside the banner, not in a popup.
+    expect(screen.queryByTestId('usage-limit-model-gpt-sol')).toBeNull()
     await user.click(screen.getByTestId('usage-limit-switch'))
+    expect(screen.getByTestId('usage-limit-switch')).toHaveAttribute('aria-expanded', 'true')
+    expect(banner).toContainElement(screen.getByTestId('usage-limit-model-gpt-sol'))
     await user.click(screen.getByTestId('usage-limit-model-gpt-sol'))
     await waitFor(() => expect(onSwitched).toHaveBeenCalled())
     expect(saved).toEqual([{provider: 'openai', model: 'gpt-sol', effort: 'high'}])
