@@ -19,7 +19,7 @@
 import {useCallback, useEffect, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {Alert} from '@instructure/ui-alerts'
-import {Button} from '@instructure/ui-buttons'
+import {BaseButton} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
 import {Text} from '@instructure/ui-text'
 import {View} from '@instructure/ui-view'
@@ -122,10 +122,14 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
           </Text>
         </Flex.Item>
         {alternative && (
-          <Flex.Item>
-            <Button
+          // One frame: the toggle, and the models it opens under it at the same width.
+          <View as="div" borderWidth="small" borderRadius="medium" background="secondary">
+            <BaseButton
               size="small"
               display="block"
+              color="secondary"
+              withBorder={false}
+              withBackground={false}
               aria-expanded={open}
               onClick={() => setOpen(!open)}
               renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
@@ -139,38 +143,29 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
                   <IconArrowOpenDownLine size="x-small" />
                 )}
               </Flex>
-            </Button>
-            {/* Opens under the button, as wide as it, and grows the banner. */}
+            </BaseButton>
             {open && (
-              <View
-                as="div"
-                role="group"
-                aria-label={providerName(alternative.provider)}
-                margin="xx-small 0 0"
-                padding="xx-small"
-                borderWidth="small"
-                borderRadius="medium"
-                background="primary"
-              >
+              <div role="group" aria-label={providerName(alternative.provider)}>
                 {alternative.models.map(m => (
-                  <Button
+                  <BaseButton
                     key={m.id}
                     size="small"
                     display="block"
                     textAlign="start"
-                    withBackground={false}
                     color="secondary"
+                    withBorder={false}
+                    withBackground={false}
                     interaction={saving ? 'disabled' : 'enabled'}
                     renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
                     onClick={() => switchTo(m.id)}
                     data-testid={`usage-limit-model-${m.id}`}
                   >
                     {m.displayName}
-                  </Button>
+                  </BaseButton>
                 ))}
-              </View>
+              </div>
             )}
-          </Flex.Item>
+          </View>
         )}
       </Flex>
     </Alert>
