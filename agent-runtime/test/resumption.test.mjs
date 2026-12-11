@@ -14,7 +14,7 @@ import { SettingsStore } from "../src/settings-store.mjs";
 import { UsageLimits } from "../src/usage-limits.mjs";
 
 const TOKEN = "r".repeat(64);
-const LIMIT = { resetsAt: Math.floor(Date.now() / 1000) + 3600, message: "You've hit your limit" };
+const LIMIT = { resetsAt: Math.floor(Date.now() / 1000) + 3600 };
 
 function fakeProvider(id, onTurn) {
   return {
@@ -61,7 +61,7 @@ async function setup(t) {
     if (id === "anthropic" && limitOnce && opts.prompt.includes("LIMIT")) {
       limitOnce = false;
       run.emit({ type: "tool.started", tool: "mcp:openlms/grade" });
-      return { status: "failed", error: LIMIT.message, sessionId: `${id}-sess-${turns.length}`, usageLimit: LIMIT };
+      return { status: "failed", error: "You've hit your limit", sessionId: `${id}-sess-${turns.length}`, usageLimit: LIMIT };
     }
     run.emit({ type: "message", text: "done" });
     return { status: "completed", sessionId: `${id}-sess-${turns.length}` };

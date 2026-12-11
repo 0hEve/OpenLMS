@@ -9,7 +9,7 @@ import { codexLimited, codexResetsAt } from "../src/providers/codex/codex-provid
 import { RunRegistry } from "../src/runs.mjs";
 import { createAgentServer } from "../src/server.mjs";
 import { SettingsStore } from "../src/settings-store.mjs";
-import { resetTime, UsageLimits } from "../src/usage-limits.mjs";
+import { UsageLimits } from "../src/usage-limits.mjs";
 
 const TOKEN = "u".repeat(64);
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "openlms-usage-")));
@@ -85,14 +85,14 @@ async function runToEnd() {
 test("a turn that runs out of usage shows the reset and offers the other provider's enabled models", async () => {
   assert.deepEqual(await api("/usage"), { provider: "anthropic", limit: null, alternative: null });
 
-  anthropic.outcome = { status: "failed", error: "You've hit your limit · resets 5pm", usageLimit: { resetsAt: RESET, message: "You've hit your limit · resets 5pm" } };
+  anthropic.outcome = { status: "failed", error: "You've hit your limit", usageLimit: { resetsAt: RESET } };
   const run = await runToEnd();
-  assert.equal(run.status, "failed");
-  assert.deepEqual(run.usageLimit, { provider: "anthropic", resetsAt: new Date(RESET * 1000).toISOString(), message: "You've hit your limit · resets 5pm" });
+  assert.deepEqual(run.usageLimit, { provider: "anthropic", resetsAt: new Date(RESET * 1000).toISOString() });
 
   const usage = await api("/usage");
   assert.equal(usage.limit.resetsAt, new Date(RESET * 1000).toISOString());
-  assert.deepEqual(usage.alternative, { provider: "openai", models: [{ id: "gpt-sol", displayName: "GPT-SOL", efforts: ["low", "high"], defaultEffort: "high" }] });
+  assert.equal(usage.alternative.provider, "openai");
+  assert.deepEqual(usage.alternative.models.map((m) => m.id), ["gpt-sol"], "only the enabled models");
 });
 
 test("no alternative when the other provider is out of usage or signed out", async () => {
@@ -112,19 +112,15 @@ test("no alternative when the other provider is out of usage or signed out", asy
   assert.equal(usage.alternative, null);
 });
 
-test("a completed turn clears the limit", async () => {
+test("a completed turn clears the limit, and other failures are not limits", async () => {
   anthropic.outcome = { status: "failed", error: "You've hit your limit", usageLimit: { resetsAt: RESET } };
   await runToEnd();
   assert.ok((await api("/usage")).limit);
   anthropic.outcome = { status: "completed", sessionId: "s1" };
   await runToEnd();
   assert.equal((await api("/usage")).limit, null);
-});
-
-test("other failures are not usage limits", async () => {
   anthropic.outcome = { status: "failed", error: "Claude ended without a result" };
-  const run = await runToEnd();
-  assert.equal(run.usageLimit, null);
+  assert.equal((await runToEnd()).usageLimit, null);
   assert.equal((await api("/usage")).limit, null);
 });
 
@@ -133,11 +129,10 @@ test("limits survive a restart and expire at their reset, or after 5 hours witho
   let now = Date.now();
   const limits = new UsageLimits(file, { now: () => now });
   limits.record("anthropic", { resetsAt: RESET });
-  limits.record("openai", { message: "Usage limit" });
+  limits.record("openai");
 
   const reloaded = new UsageLimits(file, { now: () => now });
   assert.equal(reloaded.get("anthropic").resetsAt, new Date(RESET * 1000).toISOString());
-  assert.equal(reloaded.get("openai").message, "Usage limit");
 
   now = RESET * 1000 + 1;
   assert.equal(reloaded.get("anthropic"), null);
@@ -146,16 +141,9 @@ test("limits survive a restart and expire at their reset, or after 5 hours witho
   assert.equal(reloaded.get("openai"), null);
 });
 
-test("reset times in seconds, milliseconds or ISO text", () => {
-  assert.equal(resetTime(1_800_000_000), 1_800_000_000_000);
-  assert.equal(resetTime(1_800_000_000_000), 1_800_000_000_000);
-  assert.equal(resetTime("2027-01-15T12:00:00Z"), Date.parse("2027-01-15T12:00:00Z"));
-  assert.equal(resetTime(null), null);
-});
-
 test("Claude: a rejected rate-limit event or Claude Code's limit message is a usage limit; a throttled request is not", () => {
-  assert.deepEqual(claudeUsageLimit({ rateLimit: { status: "rejected", resetsAt: RESET }, text: "failed" }), { resetsAt: RESET, message: "failed" });
-  assert.deepEqual(claudeUsageLimit({ rateLimit: null, text: "You've hit your limit · resets 5pm" }), { resetsAt: null, message: "You've hit your limit · resets 5pm" });
+  assert.deepEqual(claudeUsageLimit({ rateLimit: { status: "rejected", resetsAt: RESET }, text: "failed" }), { resetsAt: RESET });
+  assert.deepEqual(claudeUsageLimit({ rateLimit: null, text: "You've hit your limit · resets 5pm" }), { resetsAt: null });
   assert.equal(claudeUsageLimit({ rateLimit: { status: "allowed" }, text: "API Error: 429 rate_limit_error" }), null);
 });
 

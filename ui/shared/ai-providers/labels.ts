@@ -82,10 +82,7 @@ export function resolveSelection(
   return {provider, model, effort: pickEffort(model, selection.effort)}
 }
 
-export function pickEffort(
-  model: Pick<ProviderModel, 'efforts' | 'defaultEffort'> | undefined,
-  wanted: string | null,
-): string | null {
+export function pickEffort(model: ProviderModel | undefined, wanted: string | null): string | null {
   if (!model || model.efforts.length === 0) return null
   if (wanted && model.efforts.includes(wanted)) return wanted
   if (model.efforts.includes('high')) return 'high'

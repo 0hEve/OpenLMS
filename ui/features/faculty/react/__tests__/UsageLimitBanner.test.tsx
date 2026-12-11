@@ -37,7 +37,14 @@ const server = setupServer(
   }),
 )
 
-const sol = {id: 'gpt-sol', displayName: 'GPT Sol', efforts: ['low', 'high'], defaultEffort: 'low'}
+const sol = {
+  id: 'gpt-sol',
+  displayName: 'GPT Sol',
+  description: '',
+  efforts: ['low', 'high'],
+  defaultEffort: 'low',
+  isDefault: false,
+}
 
 describe('UsageLimitBanner', () => {
   beforeAll(() => server.listen())
@@ -57,7 +64,7 @@ describe('UsageLimitBanner', () => {
   it('shows when usage resets, and switches to a model of the other provider', async () => {
     usage = {
       provider: 'anthropic',
-      limit: {resetsAt: RESETS, message: null},
+      limit: {resetsAt: RESETS},
       alternative: {provider: 'openai', models: [sol]},
     }
     const onSwitched = vi.fn()
@@ -80,7 +87,7 @@ describe('UsageLimitBanner', () => {
   })
 
   it('offers no other model when the other provider has no usage either', async () => {
-    usage = {provider: 'openai', limit: {resetsAt: RESETS, message: null}, alternative: null}
+    usage = {provider: 'openai', limit: {resetsAt: RESETS}, alternative: null}
     render(<UsageLimitBanner />)
     expect(await screen.findByTestId('usage-limit-banner')).toHaveTextContent(
       'OpenAI usage limit reached.',

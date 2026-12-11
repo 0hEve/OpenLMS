@@ -154,12 +154,11 @@ export function createAgentServer({ config, token, providers, settings, runs, us
   /** Remember a provider running out of usage, or getting it back. */
   async function noteUsage(p, run, outcome) {
     if (outcome?.usageLimit) {
-      let { resetsAt, message } = outcome.usageLimit;
+      let { resetsAt } = outcome.usageLimit;
       if (!resetsAt && typeof p.usage === "function") resetsAt = (await p.usage().catch(() => null))?.resetsAt ?? null;
-      const limit = limits.record(p.id, { resetsAt, message });
-      outcome.usageLimit = { provider: p.id, resetsAt: limit.resetsAt, message: limit.message };
+      outcome.usageLimit = { provider: p.id, resetsAt: limits.record(p.id, { resetsAt }).resetsAt };
       run.emit({ type: "usage.limit", ...outcome.usageLimit });
-      log(`[usage] ${p.id} is out of usage until ${limit.resetsAt || "an unknown time"}`);
+      log(`[usage] ${p.id} is out of usage until ${outcome.usageLimit.resetsAt || "an unknown time"}`);
       // The learner's chats (office hours, a Professor tab) keep their turns in OpenLMS, which resumes them.
       if (isChatLane(run.lane)) whenUsageBack("chats", resumeChats);
     } else if (outcome?.status === "completed") {
@@ -192,7 +191,7 @@ export function createAgentServer({ config, token, providers, settings, runs, us
     const limit = limits.get(provider);
     if (!limit) return { provider, limit: null, alternative: null };
     const otherId = PROVIDER_IDS.find((id) => id !== provider);
-    return { provider, limit: { resetsAt: limit.resetsAt, message: limit.message }, alternative: await alternative(otherId, current) };
+    return { provider, limit: { resetsAt: limit.resetsAt }, alternative: await alternative(otherId, current) };
   }
 
   async function alternative(id, current) {
@@ -214,10 +213,7 @@ export function createAgentServer({ config, token, providers, settings, runs, us
         return null;
       }
     }
-    return {
-      provider: id,
-      models: models.map(({ id: modelId, displayName, efforts, defaultEffort }) => ({ id: modelId, displayName, efforts, defaultEffort })),
-    };
+    return { provider: id, models };
   }
 
   async function startRun(body) {

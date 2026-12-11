@@ -158,7 +158,6 @@ export class CodexProvider {
     this.loginFlow = null;
     this.modelCache = null;
     this.activeTurns = new Map(); // runId -> {threadId, turnId}
-    this.rateLimits = null; // the latest account/rateLimits snapshot
   }
 
   env() {
@@ -368,16 +367,7 @@ export class CodexProvider {
       if (params.error) this.loginFlow.error = params.error;
       this.modelCache = null;
     }
-    if (method === "account/updated") {
-      this.modelCache = null;
-      this.rateLimits = null;
-    }
-    if (method === "account/rateLimits/updated" && params?.rateLimits) {
-      // Sparse update: keep what it leaves out.
-      const next = { ...(this.rateLimits || {}) };
-      for (const [key, value] of Object.entries(params.rateLimits)) if (value !== null && value !== undefined) next[key] = value;
-      this.rateLimits = next;
-    }
+    if (method === "account/updated") this.modelCache = null;
   }
 
   /**
@@ -387,7 +377,6 @@ export class CodexProvider {
   async usage() {
     const client = await this.connection();
     const result = await client.request("account/rateLimits/read", { excludeResetCreditDetails: true }, { timeoutMs: 15_000 });
-    if (result?.rateLimits) this.rateLimits = result.rateLimits;
     const limited = codexLimited(result?.rateLimits, result?.ordinaryUsageAllowed ?? null);
     return { limited, resetsAt: limited ? codexResetsAt(result?.rateLimits) : null };
   }
@@ -422,7 +411,7 @@ export class CodexProvider {
 
     let onNotification;
     let onExit;
-    let usageError = null;
+    let usageLimited = false;
     const done = new Promise((resolve) => {
       onNotification = (method, params) => {
         if (params.threadId !== threadId) return;
@@ -446,17 +435,14 @@ export class CodexProvider {
             break;
           case "error":
             run.emit({ type: "error", message: params.error?.message || "Codex error", willRetry: Boolean(params.willRetry) });
-            if (isUsageLimit(params.error) && !params.willRetry) usageError = params.error;
+            if (isUsageLimit(params.error) && !params.willRetry) usageLimited = true;
             break;
           case "turn/completed": {
             const turn = params.turn || {};
             const status = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "cancelled" : "failed";
-            const limit = status === "failed" && (isUsageLimit(turn.error) ? turn.error : usageError);
-            resolve({
-              status,
-              error: turn.error?.message || null,
-              ...(limit ? { usageLimit: { resetsAt: codexResetsAt(this.rateLimits), message: limit.message || null } } : {}),
-            });
+            // The runtime reads the reset time with usage().
+            const limited = status === "failed" && (usageLimited || isUsageLimit(turn.error));
+            resolve({ status, error: turn.error?.message || null, ...(limited ? { usageLimit: { resetsAt: null } } : {}) });
             break;
           }
           default:

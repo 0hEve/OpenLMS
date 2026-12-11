@@ -9,14 +9,6 @@ import { writePrivateFile } from "./config.mjs";
 // A limit without a reset time is trusted this long: plan windows are 5 hours.
 const UNKNOWN_RESET_MS = 5 * 60 * 60 * 1000;
 
-/** A reset time as epoch ms: harnesses send seconds, milliseconds or ISO text. */
-export function resetTime(value) {
-  if (value === null || value === undefined || value === "") return null;
-  if (typeof value === "number" && Number.isFinite(value)) return value < 1e12 ? value * 1000 : value;
-  const parsed = Date.parse(String(value));
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
 export class UsageLimits {
   constructor(file, { now = () => Date.now() } = {}) {
     this.file = file;
@@ -30,7 +22,7 @@ export class UsageLimits {
     }
   }
 
-  /** The provider's limit while it still holds: `{resetsAt, message, at}`, else null. */
+  /** The provider's limit while it still holds: `{resetsAt, at}`, else null. */
   get(provider) {
     const limit = this.limits[provider];
     if (!limit) return null;
@@ -38,13 +30,11 @@ export class UsageLimits {
     return until > this.now() ? limit : null;
   }
 
-  record(provider, { resetsAt = null, message = null } = {}) {
-    const ms = resetTime(resetsAt);
-    const previous = this.get(provider);
+  /** `resetsAt` is in Unix seconds, as both harnesses report it. */
+  record(provider, { resetsAt = null } = {}) {
     this.limits[provider] = {
       // A later report without a time keeps the one we already know.
-      resetsAt: ms ? new Date(ms).toISOString() : previous?.resetsAt || null,
-      message: typeof message === "string" && message.trim() ? message.trim().slice(0, 300) : previous?.message || null,
+      resetsAt: resetsAt ? new Date(resetsAt * 1000).toISOString() : this.get(provider)?.resetsAt || null,
       at: new Date(this.now()).toISOString(),
     };
     this.save();

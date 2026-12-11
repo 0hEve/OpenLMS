@@ -22,6 +22,7 @@ import {Alert} from '@instructure/ui-alerts'
 import {Button} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
 import {Text} from '@instructure/ui-text'
+import {View} from '@instructure/ui-view'
 import {IconArrowOpenDownLine, IconArrowOpenUpLine} from '@instructure/ui-icons'
 import {showFlashError} from '@instructure/platform-alerts'
 import {
@@ -86,8 +87,7 @@ export type UsageLimitBannerProps = {
 
 /**
  * Shown while the faculty's provider is out of usage: when it resets, and,
- * when the other provider is signed in and has usage left, a list of its models
- * that opens inside the banner.
+ * when the other provider is signed in and has usage left, its models.
  */
 export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   const {usage, reload} = useUsage()
@@ -113,8 +113,8 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
 
   return (
     <Alert variant="warning" hasShadow={false} margin="0" data-testid="usage-limit-banner">
-      <Flex gap="small" alignItems="center" wrap="wrap">
-        {/* The toggle sits to the right until the text would get narrower than this. */}
+      <Flex gap="small" alignItems="start" wrap="wrap">
+        {/* The model list sits to the right until the text would get narrower than this. */}
         <Flex.Item shouldGrow shouldShrink size="16rem">
           <Text>
             {I18n.t('%{provider} usage limit reached.', {provider: name})}
@@ -122,48 +122,57 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
           </Text>
         </Flex.Item>
         {alternative && (
-          <Button
-            size="small"
-            aria-expanded={open}
-            aria-controls="usage-limit-models"
-            onClick={() => setOpen(!open)}
-            renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
-            data-testid="usage-limit-switch"
-          >
-            <Flex as="span" gap="x-small" alignItems="center">
-              <span>{I18n.t('Use a different model')}</span>
-              {open ? (
-                <IconArrowOpenUpLine size="x-small" />
-              ) : (
-                <IconArrowOpenDownLine size="x-small" />
-              )}
-            </Flex>
-          </Button>
+          <Flex.Item>
+            <Button
+              size="small"
+              display="block"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+              renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
+              data-testid="usage-limit-switch"
+            >
+              <Flex as="span" gap="x-small" alignItems="center">
+                <span>{I18n.t('Use a different model')}</span>
+                {open ? (
+                  <IconArrowOpenUpLine size="x-small" />
+                ) : (
+                  <IconArrowOpenDownLine size="x-small" />
+                )}
+              </Flex>
+            </Button>
+            {/* Opens under the button, as wide as it, and grows the banner. */}
+            {open && (
+              <View
+                as="div"
+                role="group"
+                aria-label={providerName(alternative.provider)}
+                margin="xx-small 0 0"
+                padding="xx-small"
+                borderWidth="small"
+                borderRadius="medium"
+                background="primary"
+              >
+                {alternative.models.map(m => (
+                  <Button
+                    key={m.id}
+                    size="small"
+                    display="block"
+                    textAlign="start"
+                    withBackground={false}
+                    color="secondary"
+                    interaction={saving ? 'disabled' : 'enabled'}
+                    renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
+                    onClick={() => switchTo(m.id)}
+                    data-testid={`usage-limit-model-${m.id}`}
+                  >
+                    {m.displayName}
+                  </Button>
+                ))}
+              </View>
+            )}
+          </Flex.Item>
         )}
       </Flex>
-      {alternative && open && (
-        <div id="usage-limit-models" role="group" aria-label={providerName(alternative.provider)}>
-          <Flex direction="column" gap="x-small" margin="small 0 0">
-            <Text size="small" weight="bold">
-              {providerName(alternative.provider)}
-            </Text>
-            {alternative.models.map(m => (
-              <Button
-                key={m.id}
-                size="small"
-                display="block"
-                textAlign="start"
-                interaction={saving ? 'disabled' : 'enabled'}
-                renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
-                onClick={() => switchTo(m.id)}
-                data-testid={`usage-limit-model-${m.id}`}
-              >
-                {m.displayName}
-              </Button>
-            ))}
-          </Flex>
-        </div>
-      )}
     </Alert>
   )
 }
