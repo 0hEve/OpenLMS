@@ -23,7 +23,6 @@ import {BaseButton} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
 import {Text} from '@instructure/ui-text'
 import {View} from '@instructure/ui-view'
-import {IconArrowOpenDownLine, IconArrowOpenUpLine} from '@instructure/ui-icons'
 import {showFlashError} from '@instructure/platform-alerts'
 import {
   fetchUsage,
@@ -97,7 +96,6 @@ export type UsageLimitBannerProps = {
 export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   const {usage, reload} = useUsage()
   const [saving, setSaving] = useState(false)
-  const [open, setOpen] = useState(false)
   if (!usage?.limit) return null
 
   const {provider, limit, alternative} = usage
@@ -119,7 +117,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   return (
     <Alert variant="warning" hasShadow={false} margin="0" data-testid="usage-limit-banner">
       <Flex gap="small" alignItems="start" wrap="wrap">
-        {/* The model list sits to the right until the text would get narrower than this. */}
+        {/* The models sit to the right until the text would get narrower than this. */}
         <Flex.Item shouldGrow shouldShrink size="16rem">
           <Text>
             {I18n.t('%{provider} usage limit reached.', {provider: name})}
@@ -127,56 +125,38 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
           </Text>
         </Flex.Item>
         {alternative && (
-          // One frame: the toggle, and the models it opens under it at the same width.
-          <View as="div" borderWidth="small" borderRadius="medium" background="secondary">
-            <BaseButton
-              size="small"
-              display="block"
-              color="secondary"
-              withBorder={false}
-              withBackground={false}
-              themeOverride={hover}
-              aria-expanded={open}
-              onClick={() => setOpen(!open)}
-              renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
-              data-testid="usage-limit-switch"
-            >
-              <Flex as="span" gap="x-small" alignItems="center">
-                <span>{I18n.t('Use a different model')}</span>
-                {open ? (
-                  <IconArrowOpenUpLine size="x-small" />
-                ) : (
-                  <IconArrowOpenDownLine size="x-small" />
-                )}
-              </Flex>
-            </BaseButton>
-            {open && (
-              <View
-                as="div"
-                role="group"
-                aria-label={providerName(alternative.provider)}
-                borderWidth="small 0 0"
-              >
-                {alternative.models.map(m => (
-                  <BaseButton
-                    key={m.id}
-                    size="small"
-                    display="block"
-                    textAlign="start"
-                    color="secondary"
-                    withBorder={false}
-                    withBackground={false}
-                    themeOverride={hover}
-                    interaction={saving ? 'disabled' : 'enabled'}
-                    renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
-                    onClick={() => switchTo(m.id)}
-                    data-testid={`usage-limit-model-${m.id}`}
-                  >
-                    {m.displayName}
-                  </BaseButton>
-                ))}
+          // Open from the start, so choosing a model never moves the chat.
+          <View
+            as="div"
+            borderWidth="small"
+            borderRadius="medium"
+            background="secondary"
+            role="group"
+            aria-label={I18n.t('Use a different model')}
+            data-testid="usage-limit-switch"
+          >
+            <View as="div" padding="xx-small small">
+              <Text size="small">{I18n.t('Use a different model')}</Text>
+            </View>
+            {alternative.models.map(m => (
+              <View key={m.id} as="div" borderWidth="small 0 0">
+                <BaseButton
+                  size="small"
+                  display="block"
+                  textAlign="start"
+                  color="secondary"
+                  withBorder={false}
+                  withBackground={false}
+                  themeOverride={hover}
+                  interaction={saving ? 'disabled' : 'enabled'}
+                  renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
+                  onClick={() => switchTo(m.id)}
+                  data-testid={`usage-limit-model-${m.id}`}
+                >
+                  {m.displayName}
+                </BaseButton>
               </View>
-            )}
+            ))}
           </View>
         )}
       </Flex>
