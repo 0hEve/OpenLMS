@@ -224,6 +224,11 @@
   display: none;
 }
 
+/* The notice, such as the usage-limit banner, takes the suggestions' place. */
+.oh-chat:has(.oh-notice:not(:empty)) .oh-suggest {
+  display: none;
+}
+
 .oh-compose {
   display: flex;
   flex-direction: column;

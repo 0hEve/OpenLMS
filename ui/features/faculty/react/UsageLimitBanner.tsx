@@ -112,11 +112,14 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
 
   return (
     <Alert variant="warning" hasShadow={false} margin="0" data-testid="usage-limit-banner">
-      <Flex gap="small" alignItems="center" justifyItems="space-between" wrap="wrap">
-        <Text>
-          {I18n.t('%{provider} usage limit reached.', {provider: name})}
-          {limit.resetsAt ? ` ${resetLabel(limit.resetsAt)}` : ''}
-        </Text>
+      <Flex gap="small" alignItems="center" wrap="wrap">
+        {/* The menu sits to the right until the text would get narrower than this. */}
+        <Flex.Item shouldGrow shouldShrink size="16rem">
+          <Text>
+            {I18n.t('%{provider} usage limit reached.', {provider: name})}
+            {limit.resetsAt ? ` ${resetLabel(limit.resetsAt)}` : ''}
+          </Text>
+        </Flex.Item>
         {alternative && (
           <Menu
             placement="bottom end"
