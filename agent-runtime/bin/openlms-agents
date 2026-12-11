@@ -29,6 +29,8 @@ server.listen(config.port, config.host, () => {
   server.professors.replayInbox();
   // Build plans the last quit cut short.
   server.professors.resumeBuilds();
+  // Assignments and chats a usage limit paused, once usage is back (OpenLMS may still be starting).
+  setTimeout(() => server.resumeInterrupted(), 30_000).unref();
 });
 
 let stopping = false;
@@ -38,6 +40,7 @@ async function shutdown(signal) {
   log(`[openlms-agents] ${signal}: stopping`);
   server.memoryKeeper.stop();
   server.professors.stop();
+  server.resumer.stop();
   server.close();
   await Promise.allSettled(Object.values(providers).map((p) => p.dispose()));
   process.exit(0);

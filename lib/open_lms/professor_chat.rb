@@ -114,6 +114,7 @@ module OpenLms
         raise Busy if active?(s)
 
         s["messages"] << OfficeHours.message("learner", clean, { "attachments" => files }.compact_blank)
+        s.delete("interrupted") # the learner moved on; nothing to carry on
         reserve_run!(s)
         s
       end
@@ -128,6 +129,7 @@ module OpenLms
         last = s["messages"].reverse.find { |m| m["role"] == "learner" }
         raise OfficeHours::Invalid, "There is nothing to retry." unless last
 
+        s.delete("interrupted")
         reserve_run!(s)
         s
       end
@@ -158,8 +160,22 @@ module OpenLms
 
           finish(s, run)
         end
+        # A turn just completed, so there is usage again: carry on one a limit cut off.
+        state = resume_interrupted(state) if run["status"] == "completed"
       end
       decorate(state)
+    end
+
+    # Carries on the learner's turn a usage limit cut off; the agent runtime asks once usage
+    # is back. Returns whether a turn started.
+    def resume
+      return false if dean_thread?
+
+      sync
+      state = store.read
+      return false if active?(state) || state["interrupted"].blank?
+
+      active?(resume_interrupted(state))
     end
 
     # The Dean's instructions and consultations for this professor, oldest first, with their exchanges.
@@ -170,7 +186,7 @@ module OpenLms
     end
 
     def decorate(state, activity: nil)
-      out = state.slice("messages", "run", "updated_at").merge(
+      out = state.slice("messages", "run", "interrupted", "updated_at").merge(
         "thread_id" => thread,
         "threads" => threads,
         "read_only" => dean_thread?
@@ -379,11 +395,34 @@ module OpenLms
       text = Array(run["events"]).select { |e| e["type"] == "message" }.filter_map { |e| e["text"].to_s.strip.presence }.join("\n\n")
       text = run["result"].to_s.strip if text.empty?
       state["messages"] << OfficeHours.message("professor", text, "run_id" => run["id"]) if text.present?
-      state["messages"] << OfficeHours.message("system", run["error"].presence || "The professor could not answer.", "error" => true) if run["status"] == "failed"
+      paused = run["status"] == "failed" && run["usageLimit"].present?
+      if paused
+        state["messages"] << OfficeHours.message("system", Resumption.paused_message(run["usageLimit"], "The professor"), "paused" => true)
+        state["interrupted"] = { "provider" => run.dig("usageLimit", "provider"), "at" => Time.now.utc.iso8601 }
+      end
+      state["messages"] << OfficeHours.message("system", run["error"].presence || "The professor could not answer.", "error" => true) if run["status"] == "failed" && !paused
       state["messages"] << OfficeHours.message("system", "Stopped.") if run["status"] == "cancelled"
       state["session"] = { "id" => run["sessionId"], "provider" => run["provider"] || state.dig("run", "provider") } if run["sessionId"].present?
       state["run"] = state["run"].merge("status" => run["status"], "finished_at" => Time.now.utc.iso8601)
       state
+    end
+
+    # Starts the learner's turn again, told it was cut off, if a usage limit cut one off.
+    def resume_interrupted(state)
+      last = nil
+      updated = store.update do |s|
+        next s if active?(s) || s["interrupted"].blank?
+
+        s.delete("interrupted")
+        last = s["messages"].reverse.find { |m| m["role"] == "learner" }
+        reserve_run!(s) if last
+        s
+      end
+      return updated unless last
+
+      start_run("#{Resumption::INTERRUPTED_NOTE}\n\n#{turn_prompt(last["text"], last["attachments"])}", updated)
+    rescue AgentRuntime::Unavailable, AgentRuntime::Error
+      store.read
     end
 
     def turn_prompt(text, attachments)

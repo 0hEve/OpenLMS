@@ -181,4 +181,32 @@ RSpec.describe OpenLms::ProfessorChat do
     down.define_singleton_method(:get) { |*| raise OpenLms::AgentRuntime::Unavailable, "down" }
     expect(described_class.dean_thread_for(7, runtime: down, now:)).to be_nil
   end
+  it "pauses on a usage limit and carries on the learner's turn when usage is back" do
+    rt = build_runtime
+    chat = described_class.new(course_id: 7, runtime: rt)
+    id = chat.submit(text: "Why is stress a tensor?")["run"]["id"]
+    rt.get("/runs/#{id}").merge!("status" => "failed", "error" => "You've hit your limit", "usageLimit" => { "provider" => "openai" })
+    chat.sync
+    expect(chat.main.read["messages"].last["text"]).to eq("Paused: OpenAI usage limit reached. The professor carries on when usage is back.")
+
+    expect(chat.resume).to be true
+    resumed = rt.calls.select { |c| c[1] == "/runs" }.last[2]
+    expect(resumed[:prompt]).to include("#{OpenLms::Resumption::INTERRUPTED_NOTE}\n\nThe learner says:\nWhy is stress a tensor?")
+    expect(chat.resume).to be false
+  end
+
+  it "resumes every interrupted chat, and only those" do
+    provision(7)
+    provision(8)
+    rt = build_runtime
+    cut = described_class.new(course_id: 7, runtime: rt)
+    id = cut.submit(text: "Explain Mohr's circle")["run"]["id"]
+    rt.get("/runs/#{id}").merge!("status" => "failed", "usageLimit" => { "provider" => "anthropic" })
+    calm = described_class.new(course_id: 8, runtime: rt)
+    calm_id = calm.submit(text: "Thanks!")["run"]["id"]
+    rt.get("/runs/#{calm_id}").merge!("status" => "completed", "events" => [{ "type" => "message", "text" => "Any time." }])
+
+    allow(OpenLms::AgentRuntime).to receive(:new).and_return(rt)
+    expect(OpenLms::Resumption.resume_all(runtime: rt)).to eq(["course-7:chat"])
+  end
 end

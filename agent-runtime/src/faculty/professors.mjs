@@ -15,6 +15,7 @@ import {
   openBuildTasks,
 } from "../../../faculty/src/index.mjs";
 import { createInbox } from "./inbox.mjs";
+import { INTERRUPTED_NOTE } from "../resumer.mjs";
 
 // A runaway guard: build turns in a row before the build waits for the next trigger.
 const MAX_BUILD_TURNS = 40;
@@ -56,11 +57,22 @@ const settled = (run) => (run.finished ? Promise.resolve() : new Promise((resolv
  * @param {object} deps.config   resolveConfig() output
  * @param {(body: object) => Promise<import("../runs.mjs").Run>} deps.startRun  the runtime's POST /runs
  */
-export function createProfessors({ config, runs, startRun, cancelRun = async () => {}, log = () => {}, retryBaseMs = RETRY_BASE_MS }) {
+export function createProfessors({
+  config,
+  runs,
+  startRun,
+  cancelRun = async () => {},
+  log = () => {},
+  retryBaseMs = RETRY_BASE_MS,
+  // Runs `resume` once the faculty's provider has usage again (see resumer.mjs).
+  whenUsageBack = (key, resume) => setTimeout(resume, retryBaseMs).unref?.(),
+}) {
   let orchestrator = null;
   const inbox = createInbox(path.join(config.agentsHome, "inbox"));
   // Whether the course's last turn got going (see WORK_EVENTS). Turns in a course run one at a time.
   const turnDidWork = new Map();
+  // The usage limit the course's last turn ran into, if it did.
+  const turnUsageLimit = new Map();
   let stopped = false;
   const retryTimers = new Set();
 
@@ -86,7 +98,10 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     const before = dean ? {} : savedSessions(policy.courseId);
     let run = await start();
     await settled(run);
-    if (!dean) turnDidWork.set(policy.courseId, run.events.some((e) => WORK_EVENTS.has(e.type)));
+    if (!dean) {
+      turnDidWork.set(policy.courseId, run.events.some((e) => WORK_EVENTS.has(e.type)));
+      turnUsageLimit.set(policy.courseId, run.usageLimit || null);
+    }
     // Memory runs start fresh and save no session, so there is nothing to retry.
     if (dean || memory) return { status: run.status, error: run.error, output: run.result || "", sessionId: null };
     // A saved session that no longer resumes fails the turn before it does anything, and is
@@ -95,6 +110,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
     const resumeFailed =
       run.status === "failed" &&
       !run.cancelRequested &&
+      !run.usageLimit &&
       before[run.provider] &&
       !savedSessions(policy.courseId)[run.provider] &&
       !didWork;
@@ -103,6 +119,7 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
       run = await start();
       await settled(run);
       turnDidWork.set(policy.courseId, run.events.some((e) => WORK_EVENTS.has(e.type)));
+      turnUsageLimit.set(policy.courseId, run.usageLimit || null);
     }
     return { status: run.status, error: run.error, output: run.result || "", sessionId: run.sessionId };
   }
@@ -202,10 +219,13 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
         b.workspace = fresh;
         // A retry journals nothing new: the first try wrote the entry before its turn.
         const retry = entry.started;
+        const note = entry.interrupted ? INTERRUPTED_NOTE : RETRY_NOTE;
         entry.started = true;
+        entry.interrupted = false;
         inbox.save(entry);
         turnDidWork.delete(courseId);
-        const event = retry ? { ...entry.event, recordJournal: false, summary: [entry.event.summary, RETRY_NOTE].filter(Boolean).join("\n\n") } : entry.event;
+        turnUsageLimit.delete(courseId);
+        const event = retry ? { ...entry.event, recordJournal: false, summary: [entry.event.summary, note].filter(Boolean).join("\n\n") } : entry.event;
         return b.handleEvent(event);
       })
       .then(
@@ -218,6 +238,14 @@ export function createProfessors({ config, runs, startRun, cancelRun = async () 
           if (stopped) return;
           // Cancelled on purpose: the course closed, or the learner stopped the turn.
           if (error.status === "cancelled") return inbox.done(entry);
+          // Out of usage: not the turn's fault. It waits, uncounted, and carries on when usage is back.
+          if (turnUsageLimit.get(courseId)) {
+            entry.interrupted = true;
+            entry.lastError = error.message;
+            inbox.save(entry);
+            log(`[professors] course ${courseId} ${entry.event.type} paused: out of usage`);
+            return whenUsageBack(`course-${courseId}:${entry.id}`, () => deliver(entry));
+          }
           entry.attempts += 1;
           if (turnDidWork.get(courseId)) entry.workAttempts += 1;
           entry.lastError = error.message;

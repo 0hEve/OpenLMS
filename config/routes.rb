@@ -1083,6 +1083,8 @@ CanvasRails::Application.routes.draw do
     post "widgets/close", action: :close_widgets
     put "plan", action: :update_plan
   end
+  # The agent runtime, once usage is back after a limit: carry on the chats it cut off.
+  post "api/v1/openlms/faculty/resume" => "faculty_resume_api#create", :defaults => { format: "json" }
   # Local AI faculty runtime (agent-runtime/): provider sign-in, models, selection.
   scope "faculty/agents", controller: :agent_providers, defaults: { format: "json" } do
     get "providers", action: :index, as: :agent_providers
