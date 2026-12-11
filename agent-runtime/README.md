@@ -87,6 +87,16 @@ fails three times after doing work is parked in `failed/`. Events left there whe
 when the runtime starts. Rails sends each event with an `id`: a resent id answers
 `{"duplicate": true}` and runs nothing.
 
+### Usage limits
+
+A turn that stops because the provider's plan ran out of usage (`usageLimit` on the run) is not a
+failure. The runtime remembers the limit until it resets (`GET /usage`; the Faculty tab shows it) and
+holds the interrupted work: a course event stays in the inbox without using up its retries, a Dean
+instruction stays open (and survives a restart), and the course keeps its session. Once the faculty's
+provider has usage again (at the reset, or at once when the learner switches provider), each runs
+again, told to check what it already did and carry on. Chats with the Dean or a professor live in
+OpenLMS, so the runtime asks Rails to resume them (`POST /api/v1/openlms/faculty/resume`).
+
 ### Build plans
 
 A professor plans before it builds. Its first turn (the Dean's kickoff) writes and publishes the

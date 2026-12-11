@@ -16,7 +16,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {type ReactNode, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {ScreenReaderContent} from '@instructure/ui-a11y-content'
 import {Button, CondensedButton} from '@instructure/ui-buttons'
@@ -226,7 +226,16 @@ function ThreadPicker({hook}: {hook: OfficeHoursHook}) {
   )
 }
 
-export function OfficeHours({hook, agent = dean()}: {hook: OfficeHoursHook; agent?: ChatAgent}) {
+export function OfficeHours({
+  hook,
+  agent = dean(),
+  notice,
+}: {
+  hook: OfficeHoursHook
+  agent?: ChatAgent
+  /** Shown just above the message box, such as the usage-limit banner. */
+  notice?: ReactNode
+}) {
   const {state, loading, sending, error, send, answer, retry, cancel} = hook
   // A thread between the Dean and a professor: the learner reads along.
   const readOnly = !!state?.read_only
@@ -240,7 +249,9 @@ export function OfficeHours({hook, agent = dean()}: {hook: OfficeHoursHook; agen
   const messages = state?.messages ?? []
   const live = state?.activity?.filter(a => a.type === 'message' && a.text).at(-1)?.text
   const lastLearner = [...messages].reverse().find(m => m.role !== 'system')?.role === 'learner'
-  const failed = !busy && !readOnly && lastLearner && messages.at(-1)?.role === 'system'
+  // A turn a usage limit paused carries on by itself: no Try again.
+  const failed =
+    !busy && !readOnly && lastLearner && messages.at(-1)?.role === 'system' && !state?.interrupted
 
   useLayoutEffect(() => {
     const el = log.current
@@ -354,6 +365,7 @@ export function OfficeHours({hook, agent = dean()}: {hook: OfficeHoursHook; agen
             ))}
           </div>
         )}
+        {!readOnly && notice && <div className="oh-notice">{notice}</div>}
         {!readOnly && (
           <form
             className="oh-compose"

@@ -22,6 +22,7 @@ import {View} from '@instructure/ui-view'
 import {type ChatAgent, OfficeHours} from './officeHours/OfficeHours'
 import type {OfficeHoursState} from './officeHours/types'
 import {useOfficeHours} from './officeHours/useOfficeHours'
+import {UsageLimitBanner} from './UsageLimitBanner'
 
 const I18n = createI18nScope('faculty')
 
@@ -76,5 +77,11 @@ function ProfessorThread(
   props: ThreadView & {base: string; agent: ChatAgent; onThread: (view: ThreadView) => void},
 ) {
   const {thread, seed, base, agent, onThread} = props
-  return <OfficeHours hook={useOfficeHours(thread, onThread, seed, base)} agent={agent} />
+  return (
+    <OfficeHours
+      hook={useOfficeHours(thread, onThread, seed, base)}
+      agent={agent}
+      notice={<UsageLimitBanner />}
+    />
+  )
 }

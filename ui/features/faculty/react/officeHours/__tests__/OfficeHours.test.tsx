@@ -163,6 +163,43 @@ describe('OfficeHours', () => {
     ).toHaveAttribute('href', '/courses/10/professor?thread=as_1')
   })
 
+  it('shows a notice just above the message box', () => {
+    const state: OfficeHoursState = {messages: [], run: null, updated_at: null}
+    render(<OfficeHours hook={makeHook(state)} notice={<div>Usage limit reached</div>} />)
+    const notice = screen.getByText('Usage limit reached')
+    const box = screen.getByRole('textbox')
+    expect(notice.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      screen.getByText('Teach me maths').compareDocumentPosition(notice) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('offers Try again after a failed turn, but not after one a usage limit paused', () => {
+    const messages = [
+      {id: 'm1', role: 'learner' as const, text: 'Plan my week', at: '2026-12-10T20:00:00Z'},
+      {
+        id: 'm2',
+        role: 'system' as const,
+        text: 'Paused: Anthropic usage limit reached.',
+        at: '2026-12-10T20:00:01Z',
+      },
+    ]
+    const failed: OfficeHoursState = {messages, run: null, updated_at: null}
+    const {unmount} = render(<OfficeHours hook={makeHook(failed)} />)
+    expect(screen.getByText('Try again')).toBeInTheDocument()
+    unmount()
+    render(
+      <OfficeHours
+        hook={makeHook({
+          ...failed,
+          interrupted: {provider: 'anthropic', at: '2026-12-10T20:00:01Z'},
+        })}
+      />,
+    )
+    expect(screen.queryByText('Try again')).toBeNull()
+  })
+
   it('prefers server-provided faculty activity labels', () => {
     expect(
       activityLabel([

@@ -25,6 +25,7 @@ import type {
   ProvidersOverview,
   Selection,
   Dreaming,
+  UsageOverview,
 } from './types'
 
 const BASE = '/faculty/agents'
@@ -71,6 +72,10 @@ async function call<T>(opts: {path: string; method?: string; body?: object}): Pr
 
 export function fetchProviders({fresh = false} = {}) {
   return call<ProvidersOverview>({path: `/providers${fresh ? '?fresh=1' : ''}`})
+}
+
+export function fetchUsage() {
+  return call<UsageOverview>({path: '/usage'})
 }
 
 export function startLogin(provider: ProviderId, method: LoginMethod, apiKey?: string) {

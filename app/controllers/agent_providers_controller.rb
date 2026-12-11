@@ -24,7 +24,7 @@
 class AgentProvidersController < ApplicationController
   before_action :require_user
   before_action :require_local_request
-  before_action :require_known_provider, except: %i[index update_settings]
+  before_action :require_known_provider, except: %i[index usage update_settings]
 
   LOGIN_METHODS = %w[chatgpt deviceCode apiKey claudeai console].freeze
   EFFORTS = %w[none minimal low medium high xhigh max ultra].freeze
@@ -32,6 +32,11 @@ class AgentProvidersController < ApplicationController
   def index
     fresh = value_to_boolean(params[:fresh]) ? "?fresh=1" : ""
     relay { runtime.get("/providers#{fresh}", timeout: 60) }
+  end
+
+  # Whether the faculty's provider is out of usage, when it resets, and the other provider's models.
+  def usage
+    relay { runtime.get("/usage", timeout: 30) }
   end
 
   def login

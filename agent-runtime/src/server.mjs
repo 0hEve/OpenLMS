@@ -3,12 +3,15 @@
 // browsers never reach it directly.
 import crypto from "node:crypto";
 import http from "node:http";
+import path from "node:path";
 
 import { buildSandboxPolicy, SandboxError } from "./sandbox.mjs";
 import { createCourseFeed } from "./course-feed.mjs";
 import { facultyInstructions, openlmsMcpServer } from "./mcp.mjs";
 import { findModel } from "./models.mjs";
 import { effectiveEnabledModels, PROVIDER_IDS, resolveDreamSelection, resolveSelection } from "./settings-store.mjs";
+import { UsageLimits } from "./usage-limits.mjs";
+import { Resumer } from "./resumer.mjs";
 import { FacultyNetwork } from "./faculty/network.mjs";
 import { createMemoryKeeper } from "./faculty/memory-keeper.mjs";
 import { createMissedWorkCheck } from "./faculty/missed-work.mjs";
@@ -68,8 +71,13 @@ function tokenMatches(expected, header) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export function createAgentServer({ config, token, providers, settings, runs, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
+export function createAgentServer({ config, token, providers, settings, runs, usageLimits = null, memoryOptions = {}, professorOptions = {}, canvas = null, log = () => {} }) {
   const statusCache = new Map();
+  // Canvas as the AI professor (tokens/professor.token), like the faculty's MCP server.
+  const canvasClient = canvas || new OpenLMSClient({ baseUrl: config.webUrl, openlmsHome: config.openlmsHome });
+  const limits = usageLimits || new UsageLimits(path.join(config.agentsHome, "usage-limits.json"));
+  const resumer = new Resumer({ limits, settings, log });
+  const whenUsageBack = (key, resume) => resumer.whenUsageBack(key, resume);
   const courseFeed = createCourseFeed({ webUrl: config.webUrl });
   let server;
   const getAgentsUrl = () => {
@@ -83,14 +91,14 @@ export function createAgentServer({ config, token, providers, settings, runs, me
     startRunCallback: (body) => startRun(body),
     getAgentsUrl,
     continueBuild: (courseId) => professors.continueBuild(courseId),
+    whenUsageBack,
     log,
   });
-  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), log, ...professorOptions });
+  const professors = createProfessors({ config, runs, startRun: (body) => startRun(body), cancelRun: (id) => cancelRunById(id), whenUsageBack, log, ...professorOptions });
   const dreamHour = () => settings.read().dreaming.hour;
   const missedWork = createMissedWorkCheck({
     professors,
-    // Canvas as the AI professor (tokens/professor.token), like the faculty's MCP server.
-    canvas: canvas || new OpenLMSClient({ baseUrl: config.webUrl, openlmsHome: config.openlmsHome }),
+    canvas: canvasClient,
     dreamHour,
     log,
   });
@@ -141,6 +149,72 @@ export function createAgentServer({ config, token, providers, settings, runs, me
 
   function invalidate(id) {
     statusCache.delete(id);
+  }
+
+  /** Remember a provider running out of usage, or getting it back. */
+  async function noteUsage(p, run, outcome) {
+    if (outcome?.usageLimit) {
+      let { resetsAt } = outcome.usageLimit;
+      if (!resetsAt && typeof p.usage === "function") resetsAt = (await p.usage().catch(() => null))?.resetsAt ?? null;
+      outcome.usageLimit = { provider: p.id, resetsAt: limits.record(p.id, { resetsAt }).resetsAt };
+      run.emit({ type: "usage.limit", ...outcome.usageLimit });
+      log(`[usage] ${p.id} is out of usage until ${outcome.usageLimit.resetsAt || "an unknown time"}`);
+      // The learner's chats (office hours, a Professor tab) keep their turns in OpenLMS, which resumes them.
+      if (isChatLane(run.lane)) whenUsageBack("chats", resumeChats);
+    } else if (outcome?.status === "completed") {
+      limits.clear(p.id);
+      resumer.check();
+    }
+    return outcome;
+  }
+
+  const isChatLane = (lane) => typeof lane === "string" && (lane === "office-hours" || lane.startsWith("office-hours:") || /^course-\d+:chat(:|$)/.test(lane));
+
+  /** Ask OpenLMS to resume the chat turns a usage limit cut off. Retries a few times while it is down. */
+  async function resumeChats(attempt = 1) {
+    try {
+      const { resumed = [] } = (await canvasClient.post("/api/v1/openlms/faculty/resume", {})) || {};
+      if (resumed.length) log(`[resume] OpenLMS resumed ${resumed.length} chat turn(s): ${resumed.join(", ")}`);
+    } catch (error) {
+      log(`[resume] OpenLMS could not resume chats (${error.message})`);
+      if (attempt < 5) setTimeout(() => resumeChats(attempt + 1), attempt * 60_000).unref?.();
+    }
+  }
+
+  /**
+   * Whether the faculty's provider is out of usage, and if so the other
+   * provider's enabled models when that one is signed in and has usage left.
+   */
+  async function usageOverview() {
+    const current = settings.read();
+    const provider = current.selection.provider;
+    const limit = limits.get(provider);
+    if (!limit) return { provider, limit: null, alternative: null };
+    const otherId = PROVIDER_IDS.find((id) => id !== provider);
+    return { provider, limit: { resetsAt: limit.resetsAt }, alternative: await alternative(otherId, current) };
+  }
+
+  async function alternative(id, current) {
+    const p = providers[id];
+    if (!p || limits.get(id)) return null;
+    const described = await describe(p);
+    if (described.auth?.status !== "authenticated") return null;
+    // Providers list their models best first: offer the best one enabled in Settings.
+    const enabled = effectiveEnabledModels(current, id, described.models);
+    const model = described.models.find((m) => enabled.includes(m.id));
+    if (!model) return null;
+    // Codex can say whether the account has usage left; Claude only says so when a turn hits the limit.
+    if (typeof p.usage === "function") {
+      const usage = await p.usage().catch((error) => {
+        log(`[usage] reading ${id} usage failed: ${error.message}`);
+        return null;
+      });
+      if (usage?.limited) {
+        limits.record(id, { resetsAt: usage.resetsAt });
+        return null;
+      }
+    }
+    return { provider: id, model };
   }
 
   async function startRun(body) {
@@ -244,15 +318,17 @@ export function createAgentServer({ config, token, providers, settings, runs, me
         workspace: policy.workspace,
       },
       (r) =>
-        p.runTurn(r, {
-          prompt: body.prompt,
-          model: selection.model,
-          effort: selection.effort,
-          policy,
-          mcpServer,
-          systemPrompt,
-          sessionId: resolveSession ? resolveSession() : sessionId,
-        }),
+        p
+          .runTurn(r, {
+            prompt: body.prompt,
+            model: selection.model,
+            effort: selection.effort,
+            policy,
+            mcpServer,
+            systemPrompt,
+            sessionId: resolveSession ? resolveSession() : sessionId,
+          })
+          .then((outcome) => noteUsage(p, r, outcome)),
     );
 
     if (tokenCtx) {
@@ -514,11 +590,17 @@ export function createAgentServer({ config, token, providers, settings, runs, me
       return send(res, 200, { title: null });
     }
 
+    // The banner shown while the faculty's provider is out of usage.
+    if (method === "GET" && url.pathname === "/usage") return send(res, 200, await usageOverview());
+
     if (parts[0] === "settings" && parts.length === 1) {
       if (method === "GET") return send(res, 200, settings.read());
       if (method === "PATCH" || method === "PUT") {
         const body = await readJson(req);
-        return send(res, 200, settings.update(body));
+        const saved = settings.update(body);
+        // A switch to a provider with usage resumes interrupted work now.
+        if (body.selection) resumer.check();
+        return send(res, 200, saved);
       }
     }
 
@@ -557,5 +639,12 @@ export function createAgentServer({ config, token, providers, settings, runs, me
   server.memoryKeeper = memoryKeeper;
   server.missedWork = missedWork;
   server.professors = professors;
+  server.usageLimits = limits;
+  server.resumer = resumer;
+  /** At startup: work a usage limit paused before the last quit. */
+  server.resumeInterrupted = () => {
+    network.resumePaused();
+    whenUsageBack("chats", resumeChats);
+  };
   return server;
 }

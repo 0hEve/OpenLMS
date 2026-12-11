@@ -82,6 +82,10 @@ const provider = (id) => ({
     if (hit >= 0) {
       // A turn that edited files before failing (Codex reports edits this way).
       if (opts.prompt.includes("EDITS")) run.emit({ type: "files.changed", files: ["artifacts/unit2.tex"] });
+      if (opts.prompt.includes("OUT OF USAGE")) {
+        run.emit({ type: "tool.started", tool: "mcp:openlms/grade_submission" });
+        return { status: "failed", error: "You've hit your limit", usageLimit: { resetsAt: Math.floor(Date.now() / 1000) + 3600 } };
+      }
       return { status: "failed", error: "could not resume" };
     }
     run.emit({ type: "session", sessionId: `sess-${calls.length}` });
@@ -509,6 +513,30 @@ test("a turn that keeps failing after doing work is parked, not retried forever"
   assert.equal(parked.lastError, "could not resume");
   assert.deepEqual(waiting(), []);
   failures.length = 0;
+});
+
+test("an event cut off by the usage limit waits uncounted, then carries on where it left off once usage is back", async () => {
+  failures.push((run, opts) => opts.prompt.includes("OUT OF USAGE"));
+  const before = calls.length;
+  const res = await api("/faculty/courses/242/events", { method: "POST", body: { type: "submission.submitted", summary: "OUT OF USAGE: handed in PS7" } });
+  await until(() => server.usageLimits.get("anthropic"), "the limit to be recorded");
+  await idle();
+  await new Promise((r) => setTimeout(r, 100));
+  const tries = () => calls.slice(before).filter((c) => c.prompt.includes("handed in PS7"));
+  assert.equal(tries().length, 1, "no retries while Anthropic is out");
+  const saved = JSON.parse(fs.readFileSync(path.join(inboxDir, `${res.body.id}.json`), "utf8"));
+  assert.equal(saved.interrupted, true);
+  assert.equal(saved.attempts, 0, "the limit is not the turn's fault");
+
+  // The learner picks OpenAI in the banner: the event carries on now.
+  await api("/settings", { method: "PATCH", body: { selection: { provider: "openai", model: null, effort: null } } });
+  await until(() => tries().length === 2, "the resumed turn");
+  await idle();
+  await until(() => waiting().length === 0, "the event to leave the inbox");
+  assert.equal(tries()[1].provider, "openai");
+  assert.match(tries()[1].prompt, /cut off when the model ran out of usage. Continue where you left off/);
+  await api("/settings", { method: "PATCH", body: { selection: { provider: "anthropic", model: null, effort: null } } });
+  server.usageLimits.clear("anthropic");
 });
 
 test("events left in the inbox when the app quit run at the next start", async () => {

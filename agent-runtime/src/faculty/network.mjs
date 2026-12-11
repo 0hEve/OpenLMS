@@ -22,6 +22,7 @@ import { facultyInstructions, openlmsMcpServer } from "../mcp.mjs";
 import { AssignmentLedger, CoordinationError } from "./assignments.mjs";
 import { assignmentEnvelope, consultationEnvelope, consultationReplyEnvelope, deanReplyEnvelope, escapeEnvelope } from "./envelope.mjs";
 import { buildFacultyRoster } from "./roster.mjs";
+import { INTERRUPTED_NOTE } from "../resumer.mjs";
 
 const cleanLine = (s, max = 300) => String(s ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
 
@@ -45,8 +46,9 @@ function readCapped(filePath, maxBytes = 2500) {
 }
 
 export class FacultyNetwork {
-  constructor({ config, runs, startRunCallback, getAgentsUrl, continueBuild = () => {}, log = () => {} }) {
+  constructor({ config, runs, startRunCallback, getAgentsUrl, continueBuild = () => {}, whenUsageBack = (key, resume) => setTimeout(resume, 60_000).unref?.(), log = () => {} }) {
     this.config = config;
+    this.whenUsageBack = whenUsageBack;
     this.runs = runs;
     this.startRunCallback = startRunCallback;
     this.continueBuild = continueBuild;
@@ -227,7 +229,8 @@ export class FacultyNetwork {
           // Dreams and chats leave the course's saved session alone.
           if (memory || chat) return;
           // A saved session that fails to resume would fail every later turn: forget it.
-          const forget = run.status === "failed" && resumeSession && run.provider;
+          // One cut off by a usage limit is fine, and its resumed turn carries on in it.
+          const forget = run.status === "failed" && !run.usageLimit && resumeSession && run.provider;
           if (forget || (run.sessionId && run.provider)) {
             try {
               const latest = loadCourseWorkspace({ courseId: ws.courseId, facultyRoot: this.config.facultyRoot, openlmsHome: this.config.openlmsHome });
@@ -376,7 +379,8 @@ export class FacultyNetwork {
     };
   }
 
-  async startAssignmentRun(assignment, agentSpec, prompt, label) {
+  /** `basePrompt`: the assignment's prompt without the interrupted note, for a later pause. */
+  async startAssignmentRun(assignment, agentSpec, prompt, label, basePrompt = prompt) {
     let childRun;
     try {
       childRun = await this.startRunCallback({
@@ -400,6 +404,11 @@ export class FacultyNetwork {
     this.ledger.attachRun(assignment.id, childRun.id);
 
     const finishAssignment = () => {
+      // Cut off by a usage limit: the assignment stays open and runs again when usage is back.
+      if (childRun.status === "failed" && childRun.usageLimit && !childRun.cancelRequested) {
+        const paused = this.ledger.pause(assignment.id, { agentSpec, prompt: basePrompt, label });
+        if (paused) return this.resumeWhenUsageBack(paused.id);
+      }
       const text =
         childRun.events.filter((e) => e.type === "message" && e.text).map((e) => String(e.text).trim()).filter(Boolean).join("\n\n") ||
         childRun.result ||
@@ -414,6 +423,20 @@ export class FacultyNetwork {
     };
     if (childRun.finished) finishAssignment();
     else childRun.once("finished", finishAssignment);
+  }
+
+  resumeWhenUsageBack(id) {
+    this.whenUsageBack(`assignment:${id}`, async () => {
+      const resume = this.ledger.unpause(id);
+      if (!resume) return; // cancelled or settled meanwhile
+      this.log(`[faculty] resuming assignment ${id} after the usage limit`);
+      await this.startAssignmentRun(this.ledger.get(id), resume.agentSpec, `${INTERRUPTED_NOTE}\n\n${resume.prompt}`, resume.label, resume.prompt);
+    });
+  }
+
+  /** At startup: assignments a usage limit paused before the last quit. */
+  resumePaused() {
+    for (const rec of this.ledger.list({ activeOnly: true })) if (rec.paused) this.resumeWhenUsageBack(rec.id);
   }
 
   /** The Dean answers a professor on an instruction: the professor resumes the same conversation. */

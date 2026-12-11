@@ -66,7 +66,8 @@ export class AssignmentLedger extends EventEmitter {
     }
     const now = new Date().toISOString();
     for (const rec of this.records.values()) {
-      if (!TERMINAL.has(rec.status) && rec.status !== WAITING) {
+      // Paused for usage: it resumes when usage is back (FacultyNetwork.resumePaused).
+      if (!TERMINAL.has(rec.status) && rec.status !== WAITING && !rec.paused) {
         const error = "The agent runtime restarted before this assignment finished.";
         this.save({ ...rec, status: "failed", error, turns: withTurn(rec, turn("system", error, { error: true })), finishedAt: now, updatedAt: now });
       }
@@ -157,6 +158,29 @@ export class AssignmentLedger extends EventEmitter {
     const rec = this.records.get(id);
     if (!rec || TERMINAL.has(rec.status)) return rec;
     return this.save({ ...rec, runId, status: "running", updatedAt: new Date().toISOString() });
+  }
+
+  /**
+   * The bot's turn was cut off when its model ran out of usage. The assignment stays open
+   * with what it needs to start again (`resume`: agent, prompt and label) until usage is back.
+   */
+  pause(id, resume) {
+    const rec = this.records.get(id);
+    if (!rec || TERMINAL.has(rec.status)) return null;
+    return this.save({
+      ...rec,
+      paused: resume,
+      turns: withTurn(rec, turn("system", "Paused: the model ran out of usage. This carries on when usage is back.")),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  /** Take a paused assignment's resume info to start it again, or null when it settled meanwhile. */
+  unpause(id) {
+    const rec = this.records.get(id);
+    if (!rec?.paused || TERMINAL.has(rec.status)) return null;
+    this.save({ ...rec, paused: null, updatedAt: new Date().toISOString() });
+    return rec.paused;
   }
 
   complete(id, { status, summary = null, error = null }) {

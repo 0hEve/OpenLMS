@@ -122,6 +122,26 @@ export function codexRunConfig({ policy, mcpServer, toolchain, network = false }
   };
 }
 
+/**
+ * When a rate-limit snapshot's used-up window resets (epoch seconds), or null.
+ * Without a full window, the latest reset of any window.
+ */
+export function codexResetsAt(snapshot) {
+  const windows = [snapshot?.primary, snapshot?.secondary].filter((w) => w && w.resetsAt);
+  const full = windows.filter((w) => w.usedPercent >= 100);
+  const pick = full.length ? full : windows;
+  return pick.length ? Math.max(...pick.map((w) => w.resetsAt)) : null;
+}
+
+/** Whether a rate-limit snapshot says ordinary usage is used up. */
+export function codexLimited(snapshot, ordinaryUsageAllowed = null) {
+  if (ordinaryUsageAllowed === false) return true;
+  if (snapshot?.rateLimitReachedType) return true;
+  return [snapshot?.primary, snapshot?.secondary].some((w) => w && w.usedPercent >= 100);
+}
+
+const isUsageLimit = (error) => error?.codexErrorInfo === "usageLimitExceeded";
+
 function textInput(text) {
   return [{ type: "text", text, text_elements: [] }];
 }
@@ -351,6 +371,17 @@ export class CodexProvider {
   }
 
   /**
+   * Whether this account can run a turn now: `{limited, resetsAt}`. Signed in with an API
+   * key, Codex reports no plan limits, so it counts as available.
+   */
+  async usage() {
+    const client = await this.connection();
+    const result = await client.request("account/rateLimits/read", { excludeResetCreditDetails: true }, { timeoutMs: 15_000 });
+    const limited = codexLimited(result?.rateLimits, result?.ordinaryUsageAllowed ?? null);
+    return { limited, resetsAt: limited ? codexResetsAt(result?.rateLimits) : null };
+  }
+
+  /**
    * Run one agent turn. Resolves when the turn ends.
    * @param {import("../../runs.mjs").Run} run
    */
@@ -380,6 +411,7 @@ export class CodexProvider {
 
     let onNotification;
     let onExit;
+    let usageLimited = false;
     const done = new Promise((resolve) => {
       onNotification = (method, params) => {
         if (params.threadId !== threadId) return;
@@ -403,13 +435,14 @@ export class CodexProvider {
             break;
           case "error":
             run.emit({ type: "error", message: params.error?.message || "Codex error", willRetry: Boolean(params.willRetry) });
+            if (isUsageLimit(params.error) && !params.willRetry) usageLimited = true;
             break;
           case "turn/completed": {
             const turn = params.turn || {};
-            resolve({
-              status: turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "cancelled" : "failed",
-              error: turn.error?.message || null,
-            });
+            const status = turn.status === "completed" ? "completed" : turn.status === "interrupted" ? "cancelled" : "failed";
+            // The runtime reads the reset time with usage().
+            const limited = status === "failed" && (usageLimited || isUsageLimit(turn.error));
+            resolve({ status, error: turn.error?.message || null, ...(limited ? { usageLimit: { resetsAt: null } } : {}) });
             break;
           }
           default:
