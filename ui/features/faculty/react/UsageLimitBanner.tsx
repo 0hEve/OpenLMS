@@ -37,6 +37,11 @@ import {
 
 const I18n = createI18nScope('faculty')
 
+// The frame is the ghost hover's grey, so hover one shade darker, like a secondary button.
+const hover = (_: unknown, theme: {colors: {contrasts: {grey1214: string}}}) => ({
+  secondaryGhostHoverBackground: theme.colors.contrasts.grey1214,
+})
+
 // The limit is noticed when a faculty turn hits it, so check now and then.
 const POLL_MS = 60_000
 
@@ -130,6 +135,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
               color="secondary"
               withBorder={false}
               withBackground={false}
+              themeOverride={hover}
               aria-expanded={open}
               onClick={() => setOpen(!open)}
               renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
@@ -145,7 +151,12 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
               </Flex>
             </BaseButton>
             {open && (
-              <div role="group" aria-label={providerName(alternative.provider)}>
+              <View
+                as="div"
+                role="group"
+                aria-label={providerName(alternative.provider)}
+                borderWidth="small 0 0"
+              >
                 {alternative.models.map(m => (
                   <BaseButton
                     key={m.id}
@@ -155,6 +166,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
                     color="secondary"
                     withBorder={false}
                     withBackground={false}
+                    themeOverride={hover}
                     interaction={saving ? 'disabled' : 'enabled'}
                     renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
                     onClick={() => switchTo(m.id)}
@@ -163,7 +175,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
                     {m.displayName}
                   </BaseButton>
                 ))}
-              </div>
+              </View>
             )}
           </View>
         )}
