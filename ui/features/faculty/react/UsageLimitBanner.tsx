@@ -19,10 +19,9 @@
 import {useCallback, useEffect, useState} from 'react'
 import {useScope as createI18nScope} from '@canvas/i18n'
 import {Alert} from '@instructure/ui-alerts'
-import {BaseButton} from '@instructure/ui-buttons'
+import {Button} from '@instructure/ui-buttons'
 import {Flex} from '@instructure/ui-flex'
 import {Text} from '@instructure/ui-text'
-import {View} from '@instructure/ui-view'
 import {showFlashError} from '@instructure/platform-alerts'
 import {
   fetchUsage,
@@ -35,11 +34,6 @@ import {
 } from '@canvas/ai-providers'
 
 const I18n = createI18nScope('faculty')
-
-// The frame is the ghost hover's grey, so hover one shade darker, like a secondary button.
-const hover = (_: unknown, theme: {colors: {contrasts: {grey1214: string}}}) => ({
-  secondaryGhostHoverBackground: theme.colors.contrasts.grey1214,
-})
 
 // The limit is noticed when a faculty turn hits it, so check now and then.
 const POLL_MS = 60_000
@@ -91,7 +85,8 @@ export type UsageLimitBannerProps = {
 
 /**
  * Shown while the faculty's provider is out of usage: when it resets, and,
- * when the other provider is signed in and has usage left, its models.
+ * when the other provider is signed in and has usage left, a switch to its best
+ * enabled model.
  */
 export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   const {usage, reload} = useUsage()
@@ -101,11 +96,15 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   const {provider, limit, alternative} = usage
   const name = providerName(provider)
 
-  const switchTo = (modelId: string) => {
+  const switchTo = () => {
     if (!alternative || saving) return
-    const model = alternative.models.find(m => m.id === modelId)
+    const {model} = alternative
     setSaving(true)
-    saveSelection({provider: alternative.provider, model: modelId, effort: pickEffort(model, null)})
+    saveSelection({
+      provider: alternative.provider,
+      model: model.id,
+      effort: pickEffort(model, null),
+    })
       .then(settings => {
         onSwitched?.(settings)
         reload()
@@ -117,7 +116,7 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
   return (
     <Alert variant="warning" hasShadow={false} margin="0" data-testid="usage-limit-banner">
       <Flex gap="small" alignItems="start" wrap="wrap">
-        {/* The models sit to the right until the text would get narrower than this. */}
+        {/* The button sits to the right until the text would get narrower than this. */}
         <Flex.Item shouldGrow shouldShrink size="16rem">
           <Text>
             {I18n.t('%{provider} usage limit reached.', {provider: name})}
@@ -125,39 +124,15 @@ export function UsageLimitBanner({onSwitched}: UsageLimitBannerProps) {
           </Text>
         </Flex.Item>
         {alternative && (
-          // Open from the start, so choosing a model never moves the chat.
-          <View
-            as="div"
-            borderWidth="small"
-            borderRadius="medium"
-            background="secondary"
-            role="group"
-            aria-label={I18n.t('Use a different model')}
+          <Button
+            size="small"
+            interaction={saving ? 'disabled' : 'enabled'}
+            renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
+            onClick={switchTo}
             data-testid="usage-limit-switch"
           >
-            <View as="div" padding="xx-small small">
-              <Text size="small">{I18n.t('Use a different model')}</Text>
-            </View>
-            {alternative.models.map(m => (
-              <View key={m.id} as="div" borderWidth="small 0 0">
-                <BaseButton
-                  size="small"
-                  display="block"
-                  textAlign="start"
-                  color="secondary"
-                  withBorder={false}
-                  withBackground={false}
-                  themeOverride={hover}
-                  interaction={saving ? 'disabled' : 'enabled'}
-                  renderIcon={<ProviderLogo provider={alternative.provider} size={16} />}
-                  onClick={() => switchTo(m.id)}
-                  data-testid={`usage-limit-model-${m.id}`}
-                >
-                  {m.displayName}
-                </BaseButton>
-              </View>
-            ))}
-          </View>
+            {I18n.t('Use %{model}', {model: alternative.model.displayName})}
+          </Button>
         )}
       </Flex>
     </Alert>

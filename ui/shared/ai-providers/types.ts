@@ -74,11 +74,11 @@ export type ProvidersOverview = {
   settings: AgentSettings
 }
 
-/** Whether the faculty's provider ran out of usage, and the other provider's models when it has usage left. */
+/** Whether the faculty's provider ran out of usage, and the other provider's best enabled model when it has usage left. */
 export type UsageOverview = {
   provider: ProviderId
   limit: {resetsAt: string | null} | null
-  alternative: {provider: ProviderId; models: ProviderModel[]} | null
+  alternative: {provider: ProviderId; model: ProviderModel} | null
 }
 
 export type LoginMethod = 'chatgpt' | 'deviceCode' | 'apiKey' | 'claudeai' | 'console'

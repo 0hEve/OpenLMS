@@ -199,9 +199,10 @@ export function createAgentServer({ config, token, providers, settings, runs, us
     if (!p || limits.get(id)) return null;
     const described = await describe(p);
     if (described.auth?.status !== "authenticated") return null;
+    // Providers list their models best first: offer the best one enabled in Settings.
     const enabled = effectiveEnabledModels(current, id, described.models);
-    const models = described.models.filter((m) => enabled.includes(m.id));
-    if (!models.length) return null;
+    const model = described.models.find((m) => enabled.includes(m.id));
+    if (!model) return null;
     // Codex can say whether the account has usage left; Claude only says so when a turn hits the limit.
     if (typeof p.usage === "function") {
       const usage = await p.usage().catch((error) => {
@@ -213,7 +214,7 @@ export function createAgentServer({ config, token, providers, settings, runs, us
         return null;
       }
     }
-    return { provider: id, models };
+    return { provider: id, model };
   }
 
   async function startRun(body) {

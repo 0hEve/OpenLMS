@@ -65,7 +65,7 @@ describe('UsageLimitBanner', () => {
     usage = {
       provider: 'anthropic',
       limit: {resetsAt: RESETS},
-      alternative: {provider: 'openai', models: [sol]},
+      alternative: {provider: 'openai', model: sol},
     }
     const onSwitched = vi.fn()
     const user = userEvent.setup()
@@ -75,9 +75,9 @@ describe('UsageLimitBanner', () => {
     expect(banner).toHaveTextContent('Anthropic usage limit reached.')
     expect(banner).toHaveTextContent(resetLabel(RESETS))
 
-    // The models show inside the banner from the start: nothing to open.
-    expect(banner).toContainElement(screen.getByTestId('usage-limit-model-gpt-sol'))
-    await user.click(screen.getByTestId('usage-limit-model-gpt-sol'))
+    const button = screen.getByTestId('usage-limit-switch')
+    expect(button).toHaveTextContent('Use GPT Sol')
+    await user.click(button)
     await waitFor(() => expect(onSwitched).toHaveBeenCalled())
     expect(saved).toEqual([{provider: 'openai', model: 'gpt-sol', effort: 'high'}])
     await waitFor(() => expect(screen.queryByTestId('usage-limit-banner')).toBeNull())

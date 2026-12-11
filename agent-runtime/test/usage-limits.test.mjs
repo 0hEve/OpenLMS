@@ -41,7 +41,7 @@ function fakeProvider(id, models) {
 }
 
 const anthropic = fakeProvider("anthropic", [model("opus")]);
-const openai = Object.assign(fakeProvider("openai", [model("gpt-sol"), model("gpt-luna")]), {
+const openai = Object.assign(fakeProvider("openai", [model("gpt-astra"), model("gpt-sol"), model("gpt-luna")]), {
   async usage() {
     return this.usageReply;
   },
@@ -53,7 +53,7 @@ before(async () => {
   const config = { host: "127.0.0.1", facultyRoot: path.join(root, "faculty"), nodeBinary: process.execPath, mcpEntrypoint: "/repo/mcp/bin/openlms-mcp", webUrl: "http://127.0.0.1:3939", openlmsHome: root, agentsHome: path.join(root, "agents") };
   fs.mkdirSync(path.join(config.facultyRoot, "courses", "c1"), { recursive: true });
   const settings = new SettingsStore(path.join(root, "settings.json"));
-  settings.update({ providers: { openai: { enabledModels: ["gpt-sol"] } } });
+  settings.update({ providers: { openai: { enabledModels: ["gpt-luna", "gpt-sol"] } } });
   server = createAgentServer({ config, token: TOKEN, providers: { openai, anthropic }, settings, runs: new RunRegistry({ runsDir: path.join(root, "runs") }) });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -92,7 +92,7 @@ test("a turn that runs out of usage shows the reset and offers the other provide
   const usage = await api("/usage");
   assert.equal(usage.limit.resetsAt, new Date(RESET * 1000).toISOString());
   assert.equal(usage.alternative.provider, "openai");
-  assert.deepEqual(usage.alternative.models.map((m) => m.id), ["gpt-sol"], "only the enabled models");
+  assert.equal(usage.alternative.model.id, "gpt-sol", "the first listed model that is enabled");
 });
 
 test("no alternative when the other provider is out of usage or signed out", async () => {
